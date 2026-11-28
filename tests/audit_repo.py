@@ -566,8 +566,10 @@ try:
             'EFI_BACKUP_DIR',
             '_sha256_file',
             'kushagra-oobe-pending',
+            'os.path.realpath(INSTALLED_MNT)',
         ])
         and '/:O' not in deploy_txt
+        and 'os.makedirs(os.path.join(INSTALLED_MNT, "boot"' not in deploy_txt
         and 'bootc_deploy.deploy_system' in backend_txt
         and '--cmdline' not in backend_txt
     )
@@ -676,6 +678,7 @@ except Exception as e:
 # 17. v0.2.1 LiveCD Systemd Guards, Bottles/Gaming & Branding Contract
 try:
     sf_svc = open('files/system/etc/systemd/system/system-flatpak-setup.service.d/10-skip-livecd.conf', 'r', encoding='utf-8').read()
+    sf_off = open('files/system/etc/systemd/system/system-flatpak-setup.service.d/20-kushagra-offline-safe.conf', 'r', encoding='utf-8').read()
     sf_tmr = open('files/system/etc/systemd/system/system-flatpak-setup.timer.d/10-skip-livecd.conf', 'r', encoding='utf-8').read()
     bl_svc = open('files/system/etc/systemd/system/bootloader-update.service.d/10-kushagra-live-guard.conf', 'r', encoding='utf-8').read()
     winrun_py = open('files/system/usr/share/kushagra-os/winrun/main.py', 'r', encoding='utf-8').read()
@@ -685,6 +688,8 @@ try:
 
     has_live_guards = (
         'ConditionKernelCommandLine=!rd.live.image' in sf_svc
+        and 'ExecCondition=' in sf_off
+        and 'flathub.flatpakrepo' in sf_off
         and 'ConditionKernelCommandLine=!rd.live.image' in sf_tmr
         and 'ConditionKernelCommandLine=!rd.live.image' in bl_svc
         and 'ConditionPathExists=/sysroot/ostree' in bl_svc

@@ -929,8 +929,7 @@ def _configure_installed_sysroot(
     os.makedirs(etc_dir, mode=0o755, exist_ok=True)
     os.makedirs(var_dir, mode=0o755, exist_ok=True)
 
-    # Ensure mountpoint directories exist inside the deployment
-    os.makedirs(os.path.join(INSTALLED_MNT, "boot", "efi"), mode=0o700, exist_ok=True)
+    # /mnt/installed is a read-only composefs mount; /boot/efi mountpoint already lives on SYSROOT_MNT/boot
     var_home_mnt = os.path.join(var_dir, "home")
     os.makedirs(var_home_mnt, mode=0o755, exist_ok=True)
     os.makedirs(os.path.join(var_dir, "lib"), mode=0o755, exist_ok=True)
@@ -984,7 +983,8 @@ def _configure_installed_sysroot(
 
     _sync_offline_flatpaks(INSTALLED_MNT, emit)
 
-    file_contexts = os.path.join(etc_dir, "selinux", "targeted", "contexts", "files", "file_contexts")
+    real_installed = os.path.realpath(INSTALLED_MNT)
+    file_contexts = os.path.join(real_installed, "etc", "selinux", "targeted", "contexts", "files", "file_contexts")
     if os.path.isfile(file_contexts) and os.access("/usr/sbin/setfiles", os.X_OK):
         subvol_mounted = False
         try:
@@ -993,22 +993,24 @@ def _configure_installed_sysroot(
             ])
             subvol_mounted = True
             os.chmod(var_home_mnt, 0o755)
+            candidate_rel = [
+                os.path.join("etc", "fstab"),
+                os.path.join("etc", "machine-id"),
+                os.path.join("etc", "plasmalogin.conf"),
+                os.path.join("etc", "plasmalogin.conf.d"),
+                os.path.join("etc", "plasma-setup-done"),
+                os.path.join("var", "lib", "kushagra-oobe-pending"),
+                os.path.join("var", "lib", "flatpak"),
+                os.path.join("var", "home"),
+            ]
             relabeled_targets = [
-                p for p in (
-                    fstab_path,
-                    os.path.join(etc_dir, "machine-id"),
-                    os.path.join(etc_dir, "plasmalogin.conf"),
-                    os.path.join(etc_dir, "plasmalogin.conf.d"),
-                    plasma_done,
-                    oobe_pending,
-                    os.path.join(var_dir, "lib", "flatpak"),
-                    var_home_mnt,
-                )
-                if os.path.exists(p)
+                os.path.join(real_installed, rel)
+                for rel in candidate_rel
+                if os.path.lexists(os.path.join(real_installed, rel))
             ]
             if relabeled_targets:
                 setfiles_res = subprocess.run(
-                    ["/usr/sbin/setfiles", "-F", "-r", INSTALLED_MNT, file_contexts, *relabeled_targets],
+                    ["/usr/sbin/setfiles", "-F", "-r", real_installed, file_contexts, *relabeled_targets],
                     capture_output=True, text=True, check=False,
                 )
                 if setfiles_res.returncode != 0:

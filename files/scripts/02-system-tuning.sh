@@ -50,6 +50,7 @@ for cfg in \
     /etc/xdg/autostart/org.kde.plasma-welcome.desktop \
     /etc/systemd/resolved.conf.d/10-dot-opportunistic.conf \
     /etc/systemd/system/system-flatpak-setup.service.d/10-skip-livecd.conf \
+    /etc/systemd/system/system-flatpak-setup.service.d/20-kushagra-offline-safe.conf \
     /etc/systemd/system/system-flatpak-setup.timer.d/10-skip-livecd.conf \
     /etc/systemd/system/bootloader-update.service.d/10-kushagra-live-guard.conf \
     /etc/systemd/system/usbguard.service.d/10-kushagra-safe.conf \
