@@ -19,6 +19,7 @@ OCI_SOURCE_DIR = "/run/initramfs/live/kushagra-oci"
 DEFAULT_TARGET_IMGREF = "ghcr.io/sgunjan2302-hash/kushagra-os:45"
 SYSROOT_MNT = "/mnt/sysroot"
 INSTALLED_MNT = "/mnt/installed"
+PODMAN_ROOTFS_MNT = "/run/kushagra-podman-rootfs"
 RUN_DIR = "/run/kushagra-installer"
 EFI_BACKUP_DIR = os.path.join(RUN_DIR, "efi-microsoft-backup")
 DUALBOOT_GRUB_BIN = "/usr/libexec/kushagra-dualboot-grub"
@@ -606,138 +607,155 @@ def _run_bootc_to_filesystem(
     target_imgref: str,
     emit: ProgressCallback | None,
 ) -> None:
-    """Run bootc install to-filesystem inside unconfined_t via podman direct rootfs."""
+    """Run bootc install to-filesystem inside unconfined_t via podman non-root rbind rootfs."""
     subprocess.run(["mount", "--make-rshared", SYSROOT_MNT], capture_output=True, check=False)
 
-    cmd = [
-        "podman",
-        "run",
-        "--rm",
-        "--privileged",
-        "--pid=host",
-        "--ipc=host",
-        "-v", "/dev:/dev",
-    ]
-    if os.path.isdir("/sys/fs/selinux"):
-        cmd.extend(["-v", "/sys/fs/selinux:/sys/fs/selinux"])
-    if os.path.isdir("/sys/firmware/efi/efivars"):
-        cmd.extend(["-v", "/sys/firmware/efi/efivars:/sys/firmware/efi/efivars"])
-    cmd.extend([
-        "-v", f"{SYSROOT_MNT}:{SYSROOT_MNT}:rshared",
-        "-v", f"{OCI_SOURCE_DIR}:{OCI_SOURCE_DIR}:ro",
-        "--security-opt", "label=type:unconfined_t",
-        "--rootfs", "/",
-        "/usr/bin/bootc",
-        "install",
-        "to-filesystem",
-        f"--source-imgref=oci:{OCI_SOURCE_DIR}",
-        "--target-transport=registry",
-        f"--target-imgref={target_imgref}",
-        "--enforce-container-sigpolicy",
-        "--skip-fetch-check",
-        f"--root-mount-spec=UUID={root_uuid}",
-    ])
-    if boot_uuid:
-        cmd.append(f"--boot-mount-spec=UUID={boot_uuid}")
+    if _is_mounted(PODMAN_ROOTFS_MNT):
+        _unmount_recursive(PODMAN_ROOTFS_MNT)
+    os.makedirs(PODMAN_ROOTFS_MNT, mode=0o755, exist_ok=True)
+    _run_checked(["mount", "--rbind", "/", PODMAN_ROOTFS_MNT])
+    _run_checked(["mount", "--make-rslave", PODMAN_ROOTFS_MNT])
 
-    cmd.extend([
-        "--bootloader=grub",
-        "--stateroot=default",
-        "--skip-finalize",
-        "--karg=rootflags=compress=zstd:1",
-        *[f"--karg={arg}" for arg in SILENT_OEM_KARGS],
-        SYSROOT_MNT,
-    ])
+    try:
+        cmd = [
+            "podman",
+            "run",
+            "--rm",
+            "--privileged",
+            "--pid=host",
+            "--ipc=host",
+            "-v", "/dev:/dev",
+        ]
+        if os.path.isdir("/sys/fs/selinux"):
+            cmd.extend(["-v", "/sys/fs/selinux:/sys/fs/selinux"])
+        if os.path.isdir("/sys/firmware/efi/efivars"):
+            cmd.extend(["-v", "/sys/firmware/efi/efivars:/sys/firmware/efi/efivars"])
+        cmd.extend([
+            "-v", f"{SYSROOT_MNT}:{SYSROOT_MNT}:rshared",
+            "-v", f"{OCI_SOURCE_DIR}:{OCI_SOURCE_DIR}:ro",
+            "--security-opt", "label=type:unconfined_t",
+            "--rootfs", PODMAN_ROOTFS_MNT,
+            "/usr/bin/bootc",
+            "install",
+            "to-filesystem",
+            f"--source-imgref=oci:{OCI_SOURCE_DIR}",
+            "--target-transport=registry",
+            f"--target-imgref={target_imgref}",
+            "--enforce-container-sigpolicy",
+            "--skip-fetch-check",
+            f"--root-mount-spec=UUID={root_uuid}",
+        ])
+        if boot_uuid:
+            cmd.append(f"--boot-mount-spec=UUID={boot_uuid}")
 
-    _emit(emit, 30, "Deploying offline Kushagra OS bootc image to Btrfs...", [
-        f"Running bootc install to-filesystem (target {target_imgref})...",
-    ])
+        cmd.extend([
+            "--bootloader=grub",
+            "--stateroot=default",
+            "--skip-finalize",
+            "--karg=rootflags=compress=zstd:1",
+            *[f"--karg={arg}" for arg in SILENT_OEM_KARGS],
+            SYSROOT_MNT,
+        ])
 
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        bufsize=0,
-    )
-    assert proc.stdout is not None
-    fd = proc.stdout.fileno()
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
-    pending_text = ""
+        _emit(emit, 30, "Deploying offline Kushagra OS bootc image to Btrfs...", [
+            f"Running bootc install to-filesystem (target {target_imgref})...",
+        ])
 
-    percent = 30
-    last_heartbeat = time.monotonic()
-    last_creep = last_heartbeat
-    tail_lines: list[str] = []
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+        assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        pending_text = ""
 
-    def _consume_text(text_chunk: str, flush_tail: bool = False) -> list[str]:
-        nonlocal pending_text
-        pending_text += text_chunk.replace("\r", "\n")
-        parts = pending_text.split("\n")
-        if flush_tail:
-            pending_text = ""
-        else:
-            pending_text = parts.pop()
-        return [p.strip() for p in parts if p.strip()]
+        percent = 30
+        last_heartbeat = time.monotonic()
+        last_creep = last_heartbeat
+        tail_lines: list[str] = []
 
-    eof_reached = False
-    while True:
-        new_lines: list[str] = []
-        if not eof_reached:
-            ready, _, _ = select.select([fd], [], [], 0.5)
-            if ready:
-                while True:
+        def _consume_text(text_chunk: str, flush_tail: bool = False) -> list[str]:
+            nonlocal pending_text
+            pending_text += text_chunk.replace("\r", "\n")
+            parts = pending_text.split("\n")
+            if flush_tail:
+                pending_text = ""
+            else:
+                pending_text = parts.pop()
+            return [p.strip() for p in parts if p.strip()]
+
+        eof_reached = False
+        while True:
+            new_lines: list[str] = []
+            if not eof_reached:
+                ready, _, _ = select.select([fd], [], [], 0.5)
+                if ready:
+                    while True:
+                        chunk = os.read(fd, 8192)
+                        if not chunk:
+                            eof_reached = True
+                            break
+                        new_lines.extend(_consume_text(decoder.decode(chunk, final=False)))
+                        if not select.select([fd], [], [], 0)[0]:
+                            break
+            else:
+                time.sleep(0.2)
+
+            now = time.monotonic()
+            if new_lines:
+                tail_lines.extend(new_lines)
+                tail_lines = tail_lines[-50:]
+                if percent < 78:
+                    percent = min(78, percent + 1)
+                    last_creep = now
+                _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", new_lines[-30:])
+                last_heartbeat = now
+            elif now - last_heartbeat >= 2.0:
+                if percent < 78 and (now - last_creep >= 6.0):
+                    percent += 1
+                    last_creep = now
+                _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", [])
+                last_heartbeat = now
+
+            ret = proc.poll()
+            if ret is not None:
+                while not eof_reached:
                     chunk = os.read(fd, 8192)
                     if not chunk:
                         eof_reached = True
                         break
-                    new_lines.extend(_consume_text(decoder.decode(chunk, final=False)))
-                    if not select.select([fd], [], [], 0)[0]:
-                        break
-        else:
-            time.sleep(0.2)
-
-        now = time.monotonic()
-        if new_lines:
-            tail_lines.extend(new_lines)
-            tail_lines = tail_lines[-50:]
-            if percent < 78:
-                percent = min(78, percent + 1)
-                last_creep = now
-            _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", new_lines[-30:])
-            last_heartbeat = now
-        elif now - last_heartbeat >= 2.0:
-            if percent < 78 and (now - last_creep >= 6.0):
-                percent += 1
-                last_creep = now
-            _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", [])
-            last_heartbeat = now
-
-        ret = proc.poll()
-        if ret is not None:
-            while not eof_reached:
-                chunk = os.read(fd, 8192)
-                if not chunk:
-                    eof_reached = True
-                    break
-                new_lines = _consume_text(decoder.decode(chunk, final=False))
-                if new_lines:
-                    tail_lines.extend(new_lines)
+                    new_lines = _consume_text(decoder.decode(chunk, final=False))
+                    if new_lines:
+                        tail_lines.extend(new_lines)
+                        tail_lines = tail_lines[-50:]
+                        _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", new_lines[-30:])
+                rem_lines = _consume_text(decoder.decode(b"", final=True), flush_tail=True)
+                if rem_lines:
+                    tail_lines.extend(rem_lines)
                     tail_lines = tail_lines[-50:]
-                    _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", new_lines[-30:])
-            rem_lines = _consume_text(decoder.decode(b"", final=True), flush_tail=True)
-            if rem_lines:
-                tail_lines.extend(rem_lines)
-                tail_lines = tail_lines[-50:]
-                _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", rem_lines[-30:])
-            break
+                    _emit(emit, percent, "Deploying offline Kushagra OS bootc image...", rem_lines[-30:])
+                break
 
-    if ret != 0:
-        detail = tail_lines[-1] if tail_lines else f"exit code {ret}"
-        raise RuntimeError(f"bootc install to-filesystem failed (rc={ret}): {detail}")
+        if ret != 0:
+            detail = tail_lines[-1] if tail_lines else f"exit code {ret}"
+            raise RuntimeError(f"bootc install to-filesystem failed (rc={ret}): {detail}")
 
-    _emit(emit, 80, "Offline bootc image staged to disk.", [
-        "bootc install to-filesystem completed cleanly.",
-    ])
+        _emit(emit, 80, "Offline bootc image staged to disk.", [
+            "bootc install to-filesystem completed cleanly.",
+        ])
+    finally:
+        try:
+            _unmount_recursive(PODMAN_ROOTFS_MNT)
+        except Exception:
+            subprocess.run(["umount", "-l", "-R", PODMAN_ROOTFS_MNT], capture_output=True, check=False)
+        try:
+            if os.path.isdir(PODMAN_ROOTFS_MNT) and not _is_mounted(PODMAN_ROOTFS_MNT):
+                os.rmdir(PODMAN_ROOTFS_MNT)
+        except OSError:
+            pass
 
 
 def _is_nonempty_flatpak_install_dir(path: str) -> bool:

@@ -569,6 +569,8 @@ try:
             '--skip-finalize',
             'label=type:unconfined_t',
             '--rootfs',
+            '/run/kushagra-podman-rootfs',
+            '--make-rslave',
             '/sys/fs/selinux:/sys/fs/selinux',
             '/sys/firmware/efi/efivars:/sys/firmware/efi/efivars',
             'bootc',
@@ -580,6 +582,7 @@ try:
             'os.path.realpath(INSTALLED_MNT)',
         ])
         and '/:O' not in deploy_txt
+        and '"--rootfs", "/"' not in deploy_txt
         and 'os.makedirs(os.path.join(INSTALLED_MNT, "boot"' not in deploy_txt
         and 'bootc_deploy.deploy_system' in backend_txt
         and '--cmdline' not in backend_txt

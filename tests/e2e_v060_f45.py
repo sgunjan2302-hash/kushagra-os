@@ -581,7 +581,7 @@ def find_account_fields(img_path: pathlib.Path) -> dict[str, tuple[int, int]]:
             )
 
         def scan_col(x_probes: list[int], rx0: int, rx1: int) -> list[tuple[int, int, int, int, int, int]]:
-            y0, y1 = int(h * 0.34), int(h * 0.60)
+            y0, y1 = int(h * 0.25), int(h * 0.68)
             bands = []
             in_band = False
             start_y = 0
@@ -650,7 +650,7 @@ def analyze_desktop_or_oobe(img_path: pathlib.Path) -> dict[str, Any]:
                 r, g, b = px[x, y]
                 if r > 170 and g > 170 and b > 170:
                     clock_px += 1
-        for y in range(int(130 * sy), min(h, int(175 * sy)), 2):
+        for y in range(int(90 * sy), min(h, int(175 * sy)), 2):
             for x in range(int(920 * sx), min(w, int(1055 * sx)), 2):
                 r, g, b = px[x, y]
                 if 10 < r < 60 and g > 110 and b < 50:
@@ -1156,7 +1156,7 @@ def run_boot1_oobe(
             finally:
                 q.close()
             after_weak = analyze_desktop_or_oobe(frame)
-            red_err = count_red_error_pixels(frame, 200, 470, 1080, 620)
+            red_err = count_red_error_pixels(frame, 180, 420, 1100, 660)
             shutil.copy2(frame, arts / f"{shot_prefix}_oobe_weak_rejected.png")
             assert after_weak["oobe_step"] == 3 and not after_weak["is_plasma"], (
                 "OOBE accepted weak password 'abcd' instead of rejecting!"
@@ -1270,6 +1270,7 @@ def run_gate2(args: argparse.Namespace, work: pathlib.Path, arts: pathlib.Path) 
                 echo ==GATE2_V060_START==
                 echo "# OS_RELEASE"
                 cat /etc/os-release
+                echo ""
                 echo "# BOOTC_STATUS_START"
                 S bootc status --json 2>&1; echo ""
                 echo "# BOOTC_STATUS_END"
