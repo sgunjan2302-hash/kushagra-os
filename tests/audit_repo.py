@@ -1625,6 +1625,8 @@ try:
         and 'KushagraOS-45.iso' in iso_yml_v6 and ':44' not in iso_yml_v6
         and 'Kushagra@2026!' in e2e_v6
         and os.path.exists('docs/ROADMAP_v06_v20.md')
+        and os.path.exists('files/system/etc/dnf/plugins/copr.conf')
+        and 'distribution = fedora' in open('files/system/etc/dnf/plugins/copr.conf', encoding='utf-8').read()
         and not v6_shell_true
     )
 
