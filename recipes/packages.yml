@@ -30,6 +30,7 @@ install:
     - pcsc-lite
     - pcsc-lite-ccid
     - p11-kit
+    - p11-kit-client
     - p11-kit-server
 
     # --- AT-SPI2 Accessibility & S0ix Power Profile Daemon ---

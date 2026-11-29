@@ -1696,7 +1696,7 @@ try:
         and 'pcscd_wd' in dpi_cf_raw and 'emSigner' in dpi_cf_raw and 'emBridge' in dpi_cf_raw and 'NICDSign' in dpi_cf_raw
         and all(str(p) in dpi_doc_raw for p in (1585, 2095, 2568, 2868, 4587))
         and 'enable p11-kit-server.socket' in dpi_preset
-        and all(pkg in pkgs_v7 for pkg in ['opensc', 'pcsc-lite', 'pcsc-lite-ccid', 'p11-kit', 'p11-kit-server'])
+        and all(pkg in pkgs_v7 for pkg in ['opensc', 'pcsc-lite', 'pcsc-lite-ccid', 'p11-kit', 'p11-kit-client', 'p11-kit-server'])
     )
 
     # Indian Business Productivity (TallyPrime Bottles & WinApps)
