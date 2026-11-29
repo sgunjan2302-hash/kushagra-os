@@ -30,6 +30,7 @@ LOCAL_MANIFEST_FALLBACK = (
 SIBLING_MANIFEST_FALLBACK = Path(__file__).resolve().with_name("voice_manifest.json")
 
 BASELINE_8GB_MIB = 8.0 * 1024.0
+STANDARD_MIN_RAM_GIB = 7.0
 PRO_MIN_RAM_GIB = 14.5
 ASSUMED_DESKTOP_BASELINE_MIB = 2560.0
 DEFAULT_MAX_PEAK_RSS_PCT_8GB = 71.0
@@ -819,6 +820,12 @@ def run_benchmark(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     for mid in target_ids:
         spec = models_cfg[mid]
         min_ram = float(spec.get("min_ram_gb") or 8.0)
+        # Allow usable MemTotal on nominal 8 GiB / 16 GiB hosts (e.g. 7.73 GiB inside VMs)
+        effective_min_ram = (
+            STANDARD_MIN_RAM_GIB
+            if abs(min_ram - 8.0) < 0.01
+            else (PRO_MIN_RAM_GIB if abs(min_ram - 16.0) < 0.01 else min_ram)
+        )
         est_rss = float(spec.get("est_peak_rss_mb") or 0.0)
         langs = list(spec.get("languages") or ["hi"])
         sample_rate = int(spec.get("sample_rate_hz") or (24000 if "kokoro" in mid else 22050))
@@ -827,7 +834,7 @@ def run_benchmark(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
         else:
             sentences = list(DEFAULT_SYNTH_TEXTS["hi" if "hi" in langs else "en"])
 
-        tier_compatible = hw["ram_gib"] >= min_ram
+        tier_compatible = hw["ram_gib"] >= effective_min_ram
         projected_model_8gb = ASSUMED_DESKTOP_BASELINE_MIB + est_rss
         within_8gb = (min_ram <= 8.0) and (projected_model_8gb < budget_8gb_mb)
 

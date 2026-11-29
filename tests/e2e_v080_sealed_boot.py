@@ -347,12 +347,15 @@ def start_qemu_with_swtpm(
     raise RuntimeError(f"Timed out waiting for QMP port {port}")
 
 
+_RAW_STOP_QEMU = harness.stop_qemu
+
+
 def stop_qemu_with_swtpm(proc: subprocess.Popen[bytes], use_powerdown: bool = False) -> None:
     """Stop QEMU/passt via harness.stop_qemu and tear down attached swtpm emulator."""
     swtpm_proc = getattr(proc, "_v080_swtpm_proc", None)
     swtpm_sock = getattr(proc, "_v080_swtpm_sock", None)
     try:
-        harness.stop_qemu(proc, use_powerdown=use_powerdown)
+        _RAW_STOP_QEMU(proc, use_powerdown=use_powerdown)
     finally:
         stop_swtpm_socket(swtpm_proc, swtpm_sock)
         proc._v080_swtpm_proc = None  # type: ignore[attr-defined]
@@ -548,7 +551,7 @@ def build_guest_verification_script(track: str = "auto") -> str:
 
         BOOT_PARTTYPE=""
         if [ -n "${BOOT_SRC}" ] && [ -b "${BOOT_SRC}" ]; then
-            BOOT_PARTTYPE="$(S blkid -s PART_ENTRY_TYPE -o value "${BOOT_SRC}" 2>/dev/null || S lsblk -no PARTTYPE "${BOOT_SRC}" 2>/dev/null | head -n1 || true)"
+            BOOT_PARTTYPE="$(S lsblk -no PARTTYPE "${BOOT_SRC}" 2>/dev/null | head -n1 || S blkid -p -s PART_ENTRY_TYPE -o value "${BOOT_SRC}" 2>/dev/null || true)"
         fi
         echo "BOOT_PARTTYPE=${BOOT_PARTTYPE}"
 
@@ -612,12 +615,12 @@ def build_guest_verification_script(track: str = "auto") -> str:
         echo "SECURE_BOOT_STATE=$(mokutil --sb-state 2>&1 || true)"
 
         echo "# BOOTCTL_STATUS_START"
-        S bootctl status 2>&1 || true
+        S bootctl --no-pager status 2>&1 || true
         echo ""
         echo "# BOOTCTL_STATUS_END"
 
         echo "# BOOTCTL_LIST_START"
-        S bootctl list 2>&1 || true
+        S bootctl --no-pager list 2>&1 || true
         echo ""
         echo "# BOOTCTL_LIST_END"
 
@@ -632,7 +635,7 @@ def build_guest_verification_script(track: str = "auto") -> str:
         echo "# LOADER_CONF_END"
 
         echo "# UKI_COMPOSEFS_START"
-        S python3 - <<'PY_UKI_CHECK'
+        cat <<'PY_UKI_CHECK' >/tmp/v8_uki_check.py
         import json, pathlib, struct, subprocess
 
         def pe_sections(efi_path: pathlib.Path) -> list[str]:
@@ -685,6 +688,8 @@ def build_guest_verification_script(track: str = "auto") -> str:
             "cmdline": pathlib.Path("/proc/cmdline").read_text(encoding="utf-8", errors="replace").strip(),
         }, indent=2))
         PY_UKI_CHECK
+        S python3 /tmp/v8_uki_check.py </dev/null 2>&1 || true
+        rm -f /tmp/v8_uki_check.py
         echo ""
         echo "# UKI_COMPOSEFS_END"
 
@@ -892,7 +897,13 @@ def _collect_rss_percentages(obj: Any) -> list[float]:
             for k, v in node.items():
                 kl = k.lower()
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    if ("rss" in kl or "ram" in kl) and ("pct" in kl or "percent" in kl) and "budget" not in kl and "max_" not in kl and "limit" not in kl:
+                    if (
+                        ("rss" in kl or "ram" in kl or "peak" in kl or "hwm" in kl)
+                        and ("pct" in kl or "percent" in kl)
+                        and "budget" not in kl
+                        and "max_" not in kl
+                        and "limit" not in kl
+                    ):
                         pcts.append(float(v))
                     elif kl in ("peak_rss_mb", "rss_mb", "max_rss_mb"):
                         mb_val = float(v)
@@ -1209,15 +1220,19 @@ def assert_guest_output(
 
 def _open_live_konsole(q: harness.QMP, ser: pathlib.Path, work: pathlib.Path, arts: pathlib.Path) -> None:
     """Open Konsole on the LiveCD Plasma desktop and validate /dev/ttyS0 output."""
-    for attempt in range(2):
+    for attempt in range(3):
         q.release_mods()
         if attempt == 0:
+            q.keys(["ctrl", "alt", "t"], after_sec=3.0)
+        elif attempt == 1:
             q.click(32, 775, 1280, 800)
             time.sleep(2.0)
+            q.slow_type("konsole\n")
+            time.sleep(5.0)
         else:
             q.keys(["alt", "f2"], after_sec=1.5)
-        q.slow_type("konsole\n")
-        time.sleep(5.0)
+            q.slow_type("konsole\n")
+            time.sleep(5.0)
         q.click(640, 400, 1280, 800)
         time.sleep(0.5)
         base = ser.stat().st_size if ser.exists() else 0
@@ -1288,21 +1303,29 @@ def run_live_sealed_install(
             raise RuntimeError("K-Installer Welcome screen did not appear on LiveCD")
         assert max_green == 0, f"Silent boot leaked {max_green} systemd [OK] pixels!"
 
-        # Switch to Try Live Desktop cleanly (right card button shares Y with left Install button)
-        try_y = btn[5]
-        for _ in range(3):
+        # Switch to Try Live Desktop cleanly (right card has 2 bullets so button sits around y=564)
+        try_ys: list[int] = []
+        with harness.Image.open(wel) as raw_w:
+            rgb_w = raw_w.convert("RGB")
+            px_w = rgb_w.load()
+            for yy in range(515, 615):
+                bright = sum(1 for xx in range(700, 1040, 2) if sum(px_w[xx, yy]) > 140)
+                if bright > 50:
+                    try_ys.append(yy)
+        try_y = (min(try_ys) + max(try_ys)) // 2 if try_ys else 564
+        for attempt_y in (try_y, 564, 570):
             q = harness.QMP(work, port)
             try:
-                q.click(870, try_y, 1280, 800)
+                q.click(870, attempt_y, 1280, 800)
             finally:
                 q.close()
-            time.sleep(3.0)
+            time.sleep(3.5)
             q = harness.QMP(work, port)
             try:
                 q.screendump(wel)
             finally:
                 q.close()
-            if not harness.find_orange_box(wel, 180, 520, 650, 680, min_pixels=80):
+            if not harness.find_orange_box(wel, 220, 578, 595, 625, min_pixels=40):
                 break
 
         live_desktop_png = work / "v080_live_desktop.png"
