@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Persistent Battery Charge Threshold Helper
+# Mitigates KDE Plasma PowerDevil Bug 450551 by persisting and restoring
+# /sys/class/power_supply/BAT*/charge_control_end_threshold across reboots.
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+CONF_FILE="${KUSHAGRA_BATTERY_LIMIT_CONF:-/etc/kushagra-battery-limit.conf}"
+POWER_SUPPLY_DIR="${KUSHAGRA_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+
+CHARGE_LIMIT_ENABLED="true"
+CHARGE_LIMIT_PERCENT="80"
+
+MODE="apply"
+SET_PCT=""
+DRY_RUN=0
+TEMP_FILES=()
+
+cleanup() {
+    if [ "${#TEMP_FILES[@]}" -gt 0 ]; then
+        rm -f "${TEMP_FILES[@]}" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-battery-limit [OPTIONS]
+
+Applies the configured battery charge threshold to
+/sys/class/power_supply/BAT*/charge_control_end_threshold (KDE Bug 450551 fix).
+
+Options:
+  --status         Show current config and battery sysfs threshold status.
+  --set <60..100>  Persist new CHARGE_LIMIT_PERCENT to config and apply now.
+  --dry-run, -n    Preview actions without modifying config or sysfs nodes.
+  --config <path>  Override config file path (default: /etc/kushagra-battery-limit.conf).
+  -h, --help       Show this help message.
+EOF
+}
+
+trim_ws() {
+    local val="$1"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    printf '%s' "$val"
+}
+
+strip_quotes() {
+    local val="$1"
+    if [[ "$val" =~ ^\"(.*)\"$ ]]; then
+        val="${BASH_REMATCH[1]}"
+    elif [[ "$val" =~ ^\'(.*)\'$ ]]; then
+        val="${BASH_REMATCH[1]}"
+    fi
+    printf '%s' "$val"
+}
+
+normalize_bool() {
+    local raw
+    raw="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "$raw" in
+        true|1|yes|on)
+            printf 'true'
+            return 0
+            ;;
+        false|0|no|off)
+            printf 'false'
+            return 0
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+validate_percent() {
+    local pct="$1"
+    if ! [[ "$pct" =~ ^[0-9]+$ ]]; then
+        return 1
+    fi
+    if [ "$((10#$pct))" -lt 60 ] || [ "$((10#$pct))" -gt 100 ]; then
+        return 1
+    fi
+    return 0
+}
+
+load_config() {
+    if [ ! -f "$CONF_FILE" ]; then
+        return 0
+    fi
+    local line key val norm_bool
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line//$'\r'/}"
+        line="$(trim_ws "$line")"
+        [[ -z "$line" || "$line" == \#* ]] && continue
+        if [[ "$line" == *=* ]]; then
+            key="$(trim_ws "${line%%=*}")"
+            val="$(strip_quotes "$(trim_ws "${line#*=}")")"
+            case "$key" in
+                CHARGE_LIMIT_ENABLED)
+                    if norm_bool="$(normalize_bool "$val")"; then
+                        CHARGE_LIMIT_ENABLED="$norm_bool"
+                    else
+                        echo "[WARN] Ignoring invalid CHARGE_LIMIT_ENABLED='${val}' in ${CONF_FILE}." >&2
+                    fi
+                    ;;
+                CHARGE_LIMIT_PERCENT)
+                    CHARGE_LIMIT_PERCENT="$val"
+                    ;;
+            esac
+        fi
+    done < "$CONF_FILE"
+}
+
+find_threshold_nodes() {
+    local -a found=()
+    local node
+    if [ -d "$POWER_SUPPLY_DIR" ]; then
+        shopt -s nullglob
+        for node in "${POWER_SUPPLY_DIR}"/BAT*/charge_control_end_threshold; do
+            if [ -e "$node" ]; then
+                found+=("$node")
+            fi
+        done
+        shopt -u nullglob
+    fi
+    if [ "${#found[@]}" -gt 0 ]; then
+        printf '%s\n' "${found[@]}"
+    fi
+}
+
+write_config() {
+    local enabled="$1"
+    local pct="$2"
+
+    if ! validate_percent "$pct"; then
+        echo "[FAIL] Charge limit must be an integer between 60 and 100 (got '${pct}')." >&2
+        exit 1
+    fi
+    pct="$((10#$pct))"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would update ${CONF_FILE}: CHARGE_LIMIT_ENABLED=${enabled}, CHARGE_LIMIT_PERCENT=${pct}"
+        return 0
+    fi
+
+    local conf_dir
+    conf_dir="$(dirname "$CONF_FILE")"
+    if [ "$(id -u)" -ne 0 ] && [ ! -w "$CONF_FILE" ] && [ ! -w "$conf_dir" ]; then
+        echo "[FAIL] Root privileges required to update ${CONF_FILE}." >&2
+        exit 1
+    fi
+
+    local tmp_conf
+    tmp_conf="$(mktemp)"
+    TEMP_FILES+=("$tmp_conf")
+
+    cat > "$tmp_conf" <<EOF
+# Kushagra OS - Persistent Battery Charge Threshold Configuration
+# Mitigates KDE Plasma PowerDevil Bug 450551 where charge_control_end_threshold
+# can be lost across reboots. Applied at boot by kushagra-battery-limit.service.
+# Customize via: kushagra-battery-tune set-limit <60..100> (or ujust tune-laptop-battery)
+
+CHARGE_LIMIT_ENABLED=${enabled}
+CHARGE_LIMIT_PERCENT=${pct}
+EOF
+
+    install -d -m 0755 "$conf_dir"
+    install -m 0644 "$tmp_conf" "$CONF_FILE"
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon "$CONF_FILE" 2>/dev/null || true
+    fi
+    echo "[PASS] Updated ${CONF_FILE}: CHARGE_LIMIT_ENABLED=${enabled}, CHARGE_LIMIT_PERCENT=${pct}"
+}
+
+apply_thresholds() {
+    if [ "$CHARGE_LIMIT_ENABLED" != "true" ]; then
+        echo "[INFO] Battery charge limit persistence is disabled in ${CONF_FILE} (CHARGE_LIMIT_ENABLED=false); exiting cleanly."
+        return 0
+    fi
+
+    if ! validate_percent "$CHARGE_LIMIT_PERCENT"; then
+        echo "[FAIL] Invalid CHARGE_LIMIT_PERCENT='${CHARGE_LIMIT_PERCENT}' in ${CONF_FILE} (allowed: 60..100)." >&2
+        exit 1
+    fi
+
+    local target_pct="$((10#$CHARGE_LIMIT_PERCENT))"
+    local -a nodes=()
+    local line
+    while IFS= read -r line; do
+        [ -n "$line" ] && nodes+=("$line")
+    done < <(find_threshold_nodes)
+
+    if [ "${#nodes[@]}" -eq 0 ]; then
+        echo "[INFO] No battery charge_control_end_threshold sysfs node present; exiting cleanly."
+        return 0
+    fi
+
+    local node current after write_err=0
+    for node in "${nodes[@]}"; do
+        current=""
+        if [ -r "$node" ]; then
+            current="$(tr -d '[:space:]' < "$node" 2>/dev/null || true)"
+        fi
+
+        if [ "$current" = "$target_pct" ]; then
+            echo "[PASS] ${node} already set to ${target_pct}%."
+            continue
+        fi
+
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "[DRY-RUN] Would write ${target_pct} to ${node} (current: ${current:-unknown}%)."
+            continue
+        fi
+
+        if [ ! -w "$node" ]; then
+            echo "[FAIL] Cannot write ${node} (insufficient permissions or read-only sysfs node)." >&2
+            write_err=1
+            continue
+        fi
+
+        if printf '%s\n' "$target_pct" > "$node" 2>/dev/null; then
+            after="$target_pct"
+            if [ -r "$node" ]; then
+                after="$(tr -d '[:space:]' < "$node" 2>/dev/null || echo "$target_pct")"
+            fi
+            if [ "$after" = "$target_pct" ]; then
+                echo "[PASS] Applied charge_control_end_threshold=${target_pct}% to ${node}."
+            else
+                echo "[WARN] Wrote ${target_pct} to ${node}, but kernel reported '${after}' (firmware step granularity)."
+            fi
+        else
+            echo "[WARN] Firmware/driver rejected charge_control_end_threshold=${target_pct} on ${node}." >&2
+            write_err=1
+        fi
+    done
+
+    if [ "$write_err" -ne 0 ]; then
+        exit 1
+    fi
+}
+
+cmd_status() {
+    load_config
+    echo "=== Kushagra OS Battery Charge Limit Status ==="
+    echo "Config File       : ${CONF_FILE}$( [ -f "$CONF_FILE" ] && echo " (present)" || echo " (missing, using defaults)" )"
+    echo "Persistence       : ${CHARGE_LIMIT_ENABLED}"
+    echo "Configured Limit  : ${CHARGE_LIMIT_PERCENT}%"
+
+    local -a nodes=()
+    local line
+    while IFS= read -r line; do
+        [ -n "$line" ] && nodes+=("$line")
+    done < <(find_threshold_nodes)
+
+    if [ "${#nodes[@]}" -eq 0 ]; then
+        echo "[INFO] No battery charge_control_end_threshold sysfs node present; exiting cleanly."
+        return 0
+    fi
+
+    local node bat_name cur
+    for node in "${nodes[@]}"; do
+        bat_name="$(basename "$(dirname "$node")")"
+        if [ -r "$node" ]; then
+            cur="$(tr -d '[:space:]' < "$node" 2>/dev/null || echo "unreadable")"
+        else
+            cur="unreadable"
+        fi
+        if [ "$CHARGE_LIMIT_ENABLED" = "true" ] && [ "$cur" = "$((10#$CHARGE_LIMIT_PERCENT))" ]; then
+            echo "[PASS] ${bat_name}: charge_control_end_threshold=${cur}% (matches config)"
+        else
+            echo "[WARN] ${bat_name}: charge_control_end_threshold=${cur}% (configured: ${CHARGE_LIMIT_PERCENT}%, enabled=${CHARGE_LIMIT_ENABLED})"
+        fi
+    done
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run|-n)
+            DRY_RUN=1
+            shift
+            ;;
+        --status)
+            MODE="status"
+            shift
+            ;;
+        --set)
+            if [ $# -lt 2 ]; then
+                echo "[FAIL] --set requires an integer percentage between 60 and 100." >&2
+                exit 1
+            fi
+            MODE="set"
+            SET_PCT="$2"
+            shift 2
+            ;;
+        --set=*)
+            MODE="set"
+            SET_PCT="${1#--set=}"
+            shift
+            ;;
+        --config)
+            if [ $# -lt 2 ]; then
+                echo "[FAIL] --config requires a file path." >&2
+                exit 1
+            fi
+            CONF_FILE="$2"
+            shift 2
+            ;;
+        --config=*)
+            CONF_FILE="${1#--config=}"
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "[FAIL] Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$MODE" in
+    status)
+        cmd_status
+        ;;
+    set)
+        if ! validate_percent "$SET_PCT"; then
+            echo "[FAIL] Charge limit must be an integer between 60 and 100 (got '${SET_PCT}')." >&2
+            exit 1
+        fi
+        SET_PCT="$((10#$SET_PCT))"
+        CHARGE_LIMIT_ENABLED="true"
+        CHARGE_LIMIT_PERCENT="$SET_PCT"
+        write_config "true" "$SET_PCT"
+        apply_thresholds
+        ;;
+    apply)
+        load_config
+        apply_thresholds
+        ;;
+esac
+
+exit 0

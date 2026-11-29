@@ -1,0 +1,752 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Laptop Battery S0ix, PowerDevil & Display Power Tuner
+# Invoked by: ujust tune-laptop-battery
+# Integrates:
+#   - tuned-ppd / PowerDevil profile & charge threshold persistence (KDE Bug 450551)
+#   - Opt-in AMDGPU ABM hook (/usr/share/kushagra-os/power/amd-abm-hook.sh)
+#   - Qt/GTK/Konsole cursor-blink=0 wakeup reduction for Intel GPU RC6 / PSR residency
+# Enforces Hard Guard #1 (never force deep sleep on AMD S0ix) &
+#          Hard Guard #2 (never block e1000e module on Intel S0ix).
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT_GUESS="$(cd "${SCRIPT_DIR}/../../.." 2>/dev/null && pwd || true)"
+
+resolve_tool() {
+    local primary="$1"
+    local fallback="$2"
+    if [ -x "$primary" ]; then
+        printf '%s' "$primary"
+    elif [ -n "$fallback" ] && [ -x "$fallback" ]; then
+        printf '%s' "$fallback"
+    else
+        printf '%s' "$primary"
+    fi
+}
+
+AUDIT_BIN="${KUSHAGRA_S0IX_AUDIT_BIN:-$(resolve_tool "/usr/bin/kushagra-s0ix-audit" "${SCRIPT_DIR}/kushagra-s0ix-audit")}"
+LIMIT_BIN="${KUSHAGRA_BATTERY_LIMIT_BIN:-$(resolve_tool "/usr/libexec/kushagra-battery-limit" "${REPO_ROOT_GUESS}/usr/libexec/kushagra-battery-limit")}"
+ABM_HOOK="${KUSHAGRA_AMD_ABM_HOOK:-$(resolve_tool "/usr/share/kushagra-os/power/amd-abm-hook.sh" "${REPO_ROOT_GUESS}/usr/share/kushagra-os/power/amd-abm-hook.sh")}"
+
+LIMIT_CONF="${KUSHAGRA_BATTERY_LIMIT_CONF:-/etc/kushagra-battery-limit.conf}"
+ABM_OPT_IN_CONF="${KUSHAGRA_ABM_OPT_IN_CONF:-/etc/kushagra-os/amd-abm.conf}"
+POWER_SUPPLY_DIR="${KUSHAGRA_POWER_SUPPLY_DIR:-/sys/class/power_supply}"
+DRM_DIR="${KUSHAGRA_DRM_DIR:-/sys/class/drm}"
+MODPROBE_DIR="${KUSHAGRA_MODPROBE_DIR:-/etc/modprobe.d}"
+PROC_CMDLINE="${KUSHAGRA_PROC_CMDLINE:-/proc/cmdline}"
+PROC_CPUINFO="${KUSHAGRA_PROC_CPUINFO:-/proc/cpuinfo}"
+SYS_ROOT="${KUSHAGRA_SYS_ROOT:-/sys}"
+MEM_SLEEP_FILE="${KUSHAGRA_MEM_SLEEP:-${SYS_ROOT}/power/mem_sleep}"
+
+DRY_RUN=0
+JSON_OUTPUT=0
+POSITIONAL=()
+TEMP_FILES=()
+
+cleanup() {
+    if [ "${#TEMP_FILES[@]}" -gt 0 ]; then
+        rm -f "${TEMP_FILES[@]}" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-battery-tune <command> [args] [OPTIONS]
+
+Commands:
+  status                 Show S0ix, PowerDevil, battery limit, ABM, and cursor-blink audit (default).
+  apply                  Apply tuned-ppd/PowerDevil tuning, battery charge limit persistence,
+                         cursor-blink wakeup reduction, and opt-in ABM (enforcing Hard Guards).
+  set-limit <60..100>    Persist battery charge_control_end_threshold across reboots (KDE Bug 450551).
+  abm <on|off|auto|status>
+                         Manage opt-in AMDGPU Adaptive Backlight Management (panel_power_savings).
+  cursor-blink <0|status>
+                         Reduce Qt/GTK/Konsole cursor blink to 0 to eliminate idle GPU wakeups.
+
+Options:
+  --dry-run, -n          Preview changes without modifying system or user configuration.
+  --json                 Emit JSON output (supported with 'status').
+  -h, --help             Show this help message.
+EOF
+}
+
+resolve_user_home() {
+    if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+        printf '%s' "${HOME}"
+        return 0
+    fi
+    if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ]; then
+        local sudo_home=""
+        sudo_home="$(getent passwd "${SUDO_USER}" 2>/dev/null | cut -d: -f6 || true)"
+        if [ -n "$sudo_home" ]; then
+            printf '%s' "$sudo_home"
+            return 0
+        fi
+    fi
+    printf '%s' "${HOME}"
+}
+
+USER_HOME="$(resolve_user_home)"
+if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ] && [ -z "${XDG_CONFIG_HOME:-}" ]; then
+    USER_CONFIG_DIR="${USER_HOME}/.config"
+    USER_DATA_DIR="${USER_HOME}/.local/share"
+else
+    USER_CONFIG_DIR="${XDG_CONFIG_HOME:-${USER_HOME}/.config}"
+    USER_DATA_DIR="${XDG_DATA_HOME:-${USER_HOME}/.local/share}"
+fi
+
+run_as_target_user() {
+    if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "${SUDO_USER}" != "root" ] && command -v runuser >/dev/null 2>&1; then
+        runuser -u "${SUDO_USER}" -- "$@"
+    else
+        "$@"
+    fi
+}
+
+run_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    elif command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        echo "[FAIL] Root privileges (sudo or pkexec) are required for system changes." >&2
+        exit 1
+    fi
+}
+
+run_abm_hook() {
+    local mode="$1"
+    local -a hook_args=("$mode")
+    if [ "$DRY_RUN" -eq 1 ]; then
+        hook_args+=(--dry-run)
+        KUSHAGRA_DRM_DIR="$DRM_DIR" KUSHAGRA_POWER_SUPPLY_DIR="$POWER_SUPPLY_DIR" "$ABM_HOOK" "${hook_args[@]}"
+        return 0
+    fi
+
+    local needs_root=0
+    if [ "$(id -u)" -ne 0 ] && [ -d "$DRM_DIR" ]; then
+        local cand
+        shopt -s nullglob
+        for cand in "${DRM_DIR}"/card*-eDP-*/amdgpu/panel_power_savings; do
+            if [ -e "$cand" ] && [ ! -w "$cand" ]; then
+                needs_root=1
+                break
+            fi
+        done
+        shopt -u nullglob
+    fi
+
+    if [ "$needs_root" -eq 1 ]; then
+        run_root env \
+            "KUSHAGRA_DRM_DIR=${DRM_DIR}" \
+            "KUSHAGRA_POWER_SUPPLY_DIR=${POWER_SUPPLY_DIR}" \
+            "$ABM_HOOK" "${hook_args[@]}"
+    else
+        KUSHAGRA_DRM_DIR="$DRM_DIR" KUSHAGRA_POWER_SUPPLY_DIR="$POWER_SUPPLY_DIR" "$ABM_HOOK" "${hook_args[@]}"
+    fi
+}
+
+run_limit_helper() {
+    local -a limit_args=("$@")
+    if [ "$DRY_RUN" -eq 1 ]; then
+        KUSHAGRA_POWER_SUPPLY_DIR="$POWER_SUPPLY_DIR" "$LIMIT_BIN" "${limit_args[@]}" --dry-run
+        return 0
+    fi
+
+    local needs_root=0
+    if [ "$(id -u)" -ne 0 ]; then
+        if [ ! -w "$LIMIT_CONF" ] && [ ! -w "$(dirname "$LIMIT_CONF")" ]; then
+            needs_root=1
+        fi
+        if [ -d "$POWER_SUPPLY_DIR" ]; then
+            local cand
+            shopt -s nullglob
+            for cand in "${POWER_SUPPLY_DIR}"/BAT*/charge_control_end_threshold; do
+                if [ -e "$cand" ] && [ ! -w "$cand" ]; then
+                    needs_root=1
+                    break
+                fi
+            done
+            shopt -u nullglob
+        fi
+    fi
+
+    if [ "$needs_root" -eq 1 ]; then
+        run_root env "KUSHAGRA_POWER_SUPPLY_DIR=${POWER_SUPPLY_DIR}" "$LIMIT_BIN" "${limit_args[@]}"
+    else
+        KUSHAGRA_POWER_SUPPLY_DIR="$POWER_SUPPLY_DIR" "$LIMIT_BIN" "${limit_args[@]}"
+    fi
+}
+
+ini_set() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local value="$4"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Set [${group}] ${key}=${value} in ${file}"
+        return 0
+    fi
+
+    run_as_target_user mkdir -p "$(dirname "$file")"
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        run_as_target_user kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value"
+    elif command -v python3 >/dev/null 2>&1; then
+        run_as_target_user python3 - "$file" "$group" "$key" "$value" <<'PYEOF'
+import configparser
+import os
+import sys
+
+path, group, key, value = sys.argv[1:5]
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8", errors="replace") as fp:
+        cp.read_file(fp)
+if not cp.has_section(group):
+    cp.add_section(group)
+cp.set(group, key, value)
+with open(path, "w", encoding="utf-8", newline="\n") as fp:
+    cp.write(fp, space_around_delimiters=False)
+PYEOF
+    else
+        echo "[FAIL] Neither kwriteconfig6 nor python3 is available to update ${file}." >&2
+        return 1
+    fi
+}
+
+ini_get() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local default_val="${4:-unset}"
+
+    if [ ! -f "$file" ]; then
+        printf '%s' "$default_val"
+        return 0
+    fi
+
+    if command -v kreadconfig6 >/dev/null 2>&1; then
+        local val=""
+        val="$(kreadconfig6 --file "$file" --group "$group" --key "$key" --default "$default_val" 2>/dev/null || true)"
+        printf '%s' "${val:-$default_val}"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 - "$file" "$group" "$key" "$default_val" <<'PYEOF'
+import configparser
+import sys
+
+path, group, key, default_val = sys.argv[1:5]
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+with open(path, "r", encoding="utf-8", errors="replace") as fp:
+    cp.read_file(fp)
+if cp.has_option(group, key):
+    sys.stdout.write(cp.get(group, key))
+else:
+    sys.stdout.write(default_val)
+PYEOF
+    else
+        printf '%s' "$default_val"
+    fi
+}
+
+check_hard_guards() {
+    local guard_failed=0
+
+    # Hard Guard #1: Never force 'deep' sleep on AMD S0ix laptops
+    local is_amd=0
+    if [ -r "$PROC_CPUINFO" ] && grep -q 'AuthenticAMD' "$PROC_CPUINFO" 2>/dev/null; then
+        is_amd=1
+    fi
+    if [ -d "${SYS_ROOT}/module/amd_pmc" ]; then
+        is_amd=1
+    fi
+
+    local mem_sleep_raw=""
+    if [ -r "$MEM_SLEEP_FILE" ]; then
+        mem_sleep_raw="$(tr -d '\r\n' < "$MEM_SLEEP_FILE" 2>/dev/null || true)"
+    fi
+
+    local cmdline_raw=""
+    if [ -r "$PROC_CMDLINE" ]; then
+        cmdline_raw="$(cat "$PROC_CMDLINE" 2>/dev/null || true)"
+    fi
+
+    local cmdline_deep=0
+    local tok
+    for tok in $cmdline_raw; do
+        if [ "${tok%%=*}" = "mem_sleep_default" ] && [ "${tok#*=}" = "deep" ]; then
+            cmdline_deep=1
+        fi
+    done
+
+    if [ "$is_amd" -eq 1 ] && { [[ "$mem_sleep_raw" == *"[deep]"* ]] || [ "$cmdline_deep" -eq 1 ]; }; then
+        echo "[FAIL] Hard Guard #1: AMD S0ix system has 'deep' sleep active/forced (breaks amd_pmc sleep/wake)." >&2
+        echo "       Remove any mem_sleep_default override forcing 'deep' so [s2idle] remains active." >&2
+        guard_failed=1
+    elif [[ "$mem_sleep_raw" == *"[s2idle]"* ]]; then
+        echo "[PASS] Hard Guard #1: mem_sleep is [s2idle] (no AMD 'deep' sleep override)."
+    else
+        echo "[PASS] Hard Guard #1: No AMD 'deep' sleep override detected."
+    fi
+
+    # Hard Guard #2: Never block e1000e module in /etc/modprobe.d/*
+    local blocked_hits=""
+    if [ -d "$MODPROBE_DIR" ]; then
+        local conf
+        shopt -s nullglob
+        for conf in "${MODPROBE_DIR}"/*; do
+            [ -f "$conf" ] || continue
+            local hit=""
+            hit="$(awk -v fn="$conf" '
+                {
+                    sub(/#.*/, "")
+                    if (NF >= 2 && $1 == "blacklist" && $2 == "e1000e") {
+                        printf "%s:%d ", fn, NR
+                    } else if (NF >= 3 && $1 == "install" && $2 == "e1000e" && ($3 ~ /(^|\/)(false|true)$/)) {
+                        printf "%s:%d ", fn, NR
+                    }
+                }
+            ' "$conf" 2>/dev/null || true)"
+            if [ -n "$hit" ]; then
+                blocked_hits+="$hit"
+            fi
+        done
+        shopt -u nullglob
+    fi
+
+    if [ -n "$blocked_hits" ]; then
+        echo "[FAIL] Hard Guard #2: e1000e is blocked in /etc/modprobe.d (${blocked_hits})." >&2
+        echo "       Intel S0ix requires e1000e bound to power-gate GbE PHY into D3cold (removing block unblocks SLP_S0)." >&2
+        guard_failed=1
+    else
+        echo "[PASS] Hard Guard #2: No e1000e modprobe block found in ${MODPROBE_DIR}."
+    fi
+
+    if [ "$guard_failed" -ne 0 ]; then
+        return 1
+    fi
+    return 0
+}
+
+read_configured_charge_limit() {
+    local pct="80"
+    if [ -f "$LIMIT_CONF" ]; then
+        local line key val
+        while IFS= read -r line || [ -n "$line" ]; do
+            line="${line//$'\r'/}"
+            [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+            if [[ "$line" == *=* ]]; then
+                key="${line%%=*}"
+                val="${line#*=}"
+                key="$(printf '%s' "$key" | xargs)"
+                val="$(printf '%s' "$val" | xargs)"
+                if [ "$key" = "CHARGE_LIMIT_PERCENT" ] && [[ "$val" =~ ^[0-9]+$ ]]; then
+                    pct="$((10#$val))"
+                fi
+            fi
+        done < "$LIMIT_CONF"
+    fi
+    printf '%s' "$pct"
+}
+
+sync_powerdevil_charge_limit() {
+    local pct="$1"
+    local powerdevilrc="${USER_CONFIG_DIR}/powerdevilrc"
+    ini_set "$powerdevilrc" "BatteryManagement" "ChargeStopThreshold" "$pct"
+    if [ "$DRY_RUN" -eq 0 ]; then
+        echo "[PASS] Synced PowerDevil ChargeStopThreshold=${pct}% in ${powerdevilrc}."
+    fi
+}
+
+read_abm_opt_in() {
+    local opt="false"
+    if [ -f "$ABM_OPT_IN_CONF" ]; then
+        local val=""
+        val="$(awk -F= '/^[[:space:]]*ABM_OPT_IN[[:space:]]*=/{print $2; exit}' "$ABM_OPT_IN_CONF" 2>/dev/null | tr -d '[:space:]\r' | tr '[:upper:]' '[:lower:]' || true)"
+        case "$val" in
+            true|1|yes|on) opt="true" ;;
+        esac
+    fi
+    printf '%s' "$opt"
+}
+
+write_abm_opt_in() {
+    local state="$1"
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would write ABM_OPT_IN=${state} to ${ABM_OPT_IN_CONF}"
+        return 0
+    fi
+    local tmp_abm
+    tmp_abm="$(mktemp)"
+    TEMP_FILES+=("$tmp_abm")
+    cat > "$tmp_abm" <<EOF
+# Kushagra OS - Opt-In AMDGPU Adaptive Backlight Management (ABM) Preference
+ABM_OPT_IN=${state}
+EOF
+    if [ "$(id -u)" -eq 0 ] || [ -w "$ABM_OPT_IN_CONF" ] || [ -w "$(dirname "$ABM_OPT_IN_CONF")" ]; then
+        install -d -m 0755 "$(dirname "$ABM_OPT_IN_CONF")"
+        install -m 0644 "$tmp_abm" "$ABM_OPT_IN_CONF"
+    else
+        run_root install -d -m 0755 "$(dirname "$ABM_OPT_IN_CONF")"
+        run_root install -m 0644 "$tmp_abm" "$ABM_OPT_IN_CONF"
+    fi
+}
+
+ensure_service_enabled() {
+    local unit="$1"
+    local start_too="${2:-0}"
+
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo "[INFO] systemctl unavailable; skipping ${unit} enablement."
+        return 0
+    fi
+    if ! systemctl list-unit-files "$unit" >/dev/null 2>&1; then
+        echo "[INFO] Unit ${unit} not registered in current environment; skipping systemctl enable."
+        return 0
+    fi
+
+    local is_en=""
+    is_en="$(systemctl is-enabled "$unit" 2>/dev/null || true)"
+    if [ "$is_en" = "enabled" ] || [ "$is_en" = "static" ]; then
+        echo "[PASS] Systemd unit ${unit} is ${is_en}."
+        if [ "$start_too" -eq 1 ] && ! systemctl is-active --quiet "$unit" 2>/dev/null; then
+            if [ "$DRY_RUN" -eq 1 ]; then
+                echo "[DRY-RUN] systemctl start ${unit}"
+            else
+                run_root systemctl start "$unit" || true
+            fi
+        fi
+        return 0
+    fi
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if [ "$start_too" -eq 1 ]; then
+            echo "[DRY-RUN] systemctl enable --now ${unit}"
+        else
+            echo "[DRY-RUN] systemctl enable ${unit}"
+        fi
+    else
+        if [ "$start_too" -eq 1 ]; then
+            run_root systemctl enable --now "$unit" || true
+        else
+            run_root systemctl enable "$unit" || true
+        fi
+        echo "[PASS] Enabled systemd unit ${unit}."
+    fi
+}
+
+apply_cursor_blink_zero() {
+    local kdeglobals="${USER_CONFIG_DIR}/kdeglobals"
+    local gtk3_ini="${USER_CONFIG_DIR}/gtk-3.0/settings.ini"
+    local gtk4_ini="${USER_CONFIG_DIR}/gtk-4.0/settings.ini"
+    local konsolerc="${USER_CONFIG_DIR}/konsolerc"
+    local konsole_dir="${USER_DATA_DIR}/konsole"
+
+    ini_set "$kdeglobals" "KDE" "CursorBlinkRate" "0"
+    ini_set "$gtk3_ini" "Settings" "gtk-cursor-blink" "0"
+    ini_set "$gtk4_ini" "Settings" "gtk-cursor-blink" "0"
+
+    local updated_konsole=0
+    local default_prof=""
+    default_prof="$(ini_get "$konsolerc" "Desktop Entry" "DefaultProfile" "")"
+    if [ -n "$default_prof" ] && [ -f "${konsole_dir}/${default_prof}" ]; then
+        ini_set "${konsole_dir}/${default_prof}" "Terminal Features" "BlinkingCursorEnabled" "false"
+        updated_konsole=1
+    fi
+
+    if [ -d "$konsole_dir" ]; then
+        local prof
+        shopt -s nullglob
+        for prof in "${konsole_dir}"/*.profile; do
+            if [ "$(basename "$prof")" != "$default_prof" ]; then
+                ini_set "$prof" "Terminal Features" "BlinkingCursorEnabled" "false"
+                updated_konsole=1
+            fi
+        done
+        shopt -u nullglob
+    fi
+
+    if [ "$updated_konsole" -eq 0 ]; then
+        local new_prof="${konsole_dir}/Kushagra.profile"
+        ini_set "$new_prof" "General" "Name" "Kushagra"
+        ini_set "$new_prof" "General" "Parent" "FALLBACK/"
+        ini_set "$new_prof" "Terminal Features" "BlinkingCursorEnabled" "false"
+        ini_set "$konsolerc" "Desktop Entry" "DefaultProfile" "Kushagra.profile"
+    fi
+
+    if [ "$DRY_RUN" -eq 0 ]; then
+        echo "[PASS] Cursor blink reduced to 0 across Qt/KDE (${kdeglobals}), GTK3/4, and Konsole."
+    fi
+}
+
+status_cursor_blink() {
+    local kdeglobals="${USER_CONFIG_DIR}/kdeglobals"
+    local gtk3_ini="${USER_CONFIG_DIR}/gtk-3.0/settings.ini"
+    local gtk4_ini="${USER_CONFIG_DIR}/gtk-4.0/settings.ini"
+    local konsolerc="${USER_CONFIG_DIR}/konsolerc"
+    local konsole_dir="${USER_DATA_DIR}/konsole"
+
+    local kde_val gtk3_val gtk4_val konsole_val default_prof
+    kde_val="$(ini_get "$kdeglobals" "KDE" "CursorBlinkRate" "unset")"
+    gtk3_val="$(ini_get "$gtk3_ini" "Settings" "gtk-cursor-blink" "unset")"
+    gtk4_val="$(ini_get "$gtk4_ini" "Settings" "gtk-cursor-blink" "unset")"
+    default_prof="$(ini_get "$konsolerc" "Desktop Entry" "DefaultProfile" "")"
+    konsole_val="unset"
+    if [ -n "$default_prof" ] && [ -f "${konsole_dir}/${default_prof}" ]; then
+        konsole_val="$(ini_get "${konsole_dir}/${default_prof}" "Terminal Features" "BlinkingCursorEnabled" "unset")"
+    elif [ -d "$konsole_dir" ]; then
+        local prof
+        shopt -s nullglob
+        for prof in "${konsole_dir}"/*.profile; do
+            konsole_val="$(ini_get "$prof" "Terminal Features" "BlinkingCursorEnabled" "unset")"
+            break
+        done
+        shopt -u nullglob
+    fi
+
+    echo "=== Cursor Blink & GPU RC6 Wakeup Reduction Status ==="
+    echo "Qt/KDE (kdeglobals)       : CursorBlinkRate=${kde_val}"
+    echo "GTK 3 (settings.ini)      : gtk-cursor-blink=${gtk3_val}"
+    echo "GTK 4 (settings.ini)      : gtk-cursor-blink=${gtk4_val}"
+    echo "Konsole (profile)         : BlinkingCursorEnabled=${konsole_val}"
+
+    local found_rc6=0
+    if [ -d "$DRM_DIR" ]; then
+        local rc6_node val
+        shopt -s nullglob
+        for rc6_node in "${DRM_DIR}"/card*/gt/gt*/rc6_residency_ms "${DRM_DIR}"/card*/power/rc6_residency_ms; do
+            [ -r "$rc6_node" ] || continue
+            val="$(tr -d '[:space:]' < "$rc6_node" 2>/dev/null || echo "unreadable")"
+            echo "Intel GPU RC6 Residency   : ${rc6_node}=${val} ms"
+            found_rc6=1
+        done
+        shopt -u nullglob
+    fi
+    if [ "$found_rc6" -eq 0 ]; then
+        echo "Intel GPU RC6 Residency   : Not present (non-Intel GPU or VM)"
+    fi
+}
+
+cmd_status() {
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        if [ -x "$AUDIT_BIN" ]; then
+            exec "$AUDIT_BIN" --json
+        else
+            echo "[FAIL] ${AUDIT_BIN} not found." >&2
+            exit 1
+        fi
+    fi
+
+    if [ -x "$AUDIT_BIN" ]; then
+        "$AUDIT_BIN"
+    else
+        echo "[WARN] ${AUDIT_BIN} not found; running inline checks."
+        check_hard_guards || true
+    fi
+
+    echo ""
+    if [ -x "$LIMIT_BIN" ]; then
+        KUSHAGRA_BATTERY_LIMIT_CONF="$LIMIT_CONF" KUSHAGRA_POWER_SUPPLY_DIR="$POWER_SUPPLY_DIR" "$LIMIT_BIN" --status || true
+    fi
+    echo ""
+    status_cursor_blink
+}
+
+cmd_set_limit() {
+    local pct="${1:-}"
+    if ! [[ "$pct" =~ ^[0-9]+$ ]] || [ "$((10#$pct))" -lt 60 ] || [ "$((10#$pct))" -gt 100 ]; then
+        echo "[FAIL] set-limit requires an integer between 60 and 100 (got '${pct}')." >&2
+        exit 1
+    fi
+    pct="$((10#$pct))"
+
+    if [ ! -x "$LIMIT_BIN" ]; then
+        echo "[FAIL] ${LIMIT_BIN} not found." >&2
+        exit 1
+    fi
+
+    run_limit_helper --set "$pct" --config "$LIMIT_CONF"
+
+    ensure_service_enabled "kushagra-battery-limit.service" 0
+    sync_powerdevil_charge_limit "$pct"
+}
+
+cmd_abm() {
+    local sub="${1:-status}"
+    if [ ! -x "$ABM_HOOK" ]; then
+        echo "[FAIL] ${ABM_HOOK} not found." >&2
+        exit 1
+    fi
+
+    case "$sub" in
+        status)
+            local opt_in
+            opt_in="$(read_abm_opt_in)"
+            echo "=== AMDGPU ABM (panel_power_savings) Status ==="
+            echo "Opt-In Policy (${ABM_OPT_IN_CONF}): ABM_OPT_IN=${opt_in}"
+            KUSHAGRA_DRM_DIR="$DRM_DIR" KUSHAGRA_POWER_SUPPLY_DIR="$POWER_SUPPLY_DIR" "$ABM_HOOK" status
+            ;;
+        on|enable)
+            write_abm_opt_in "true"
+            run_abm_hook on
+            ;;
+        auto)
+            write_abm_opt_in "true"
+            run_abm_hook auto
+            ;;
+        off|disable)
+            write_abm_opt_in "false"
+            run_abm_hook off
+            ;;
+        *)
+            echo "[FAIL] Unknown abm subcommand '${sub}' (expected: on|off|auto|status)." >&2
+            exit 1
+            ;;
+    esac
+}
+
+cmd_cursor_blink() {
+    local sub="${1:-status}"
+    case "$sub" in
+        status)
+            status_cursor_blink
+            ;;
+        0|off|disable)
+            apply_cursor_blink_zero
+            ;;
+        *)
+            echo "[FAIL] Unknown cursor-blink argument '${sub}' (expected: 0|status)." >&2
+            exit 1
+            ;;
+    esac
+}
+
+cmd_apply() {
+    echo "=== Kushagra OS Laptop Battery & S0ix Tuning ==="
+    if grep -qw "rd.live.image" "$PROC_CMDLINE" 2>/dev/null; then
+        echo "[INFO] LiveCD session detected (rd.live.image); /etc changes are ephemeral."
+    fi
+
+    check_hard_guards
+
+    # 1. tuned-ppd integration
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        ensure_service_enabled "tuned-ppd.service" 1
+        local cur_prof=""
+        cur_prof="$(powerprofilesctl get 2>/dev/null || true)"
+        echo "[PASS] tuned-ppd / powerprofilesctl active profile: ${cur_prof:-unknown}"
+    else
+        echo "[INFO] powerprofilesctl not installed in current environment; skipping tuned-ppd step."
+    fi
+
+    # 2. KDE Bug 450551 persistent battery charge threshold
+    ensure_service_enabled "kushagra-battery-limit.service" 0
+    if [ -x "$LIMIT_BIN" ]; then
+        run_limit_helper --config "$LIMIT_CONF"
+    fi
+
+    local cfg_pct
+    cfg_pct="$(read_configured_charge_limit)"
+    sync_powerdevil_charge_limit "$cfg_pct"
+
+    # 3. Cursor-blink wakeup reduction for GPU RC6 / PSR residency
+    apply_cursor_blink_zero
+
+    # 4. Opt-in AMDGPU ABM hook
+    if [ "$(read_abm_opt_in)" = "true" ] && [ -x "$ABM_HOOK" ]; then
+        run_abm_hook auto
+    else
+        echo "[INFO] Opt-in AMDGPU ABM is disabled (run 'kushagra-battery-tune abm on' to enable)."
+    fi
+
+    echo "[PASS] Kushagra OS battery & S0ix tuning complete."
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run|-n)
+            DRY_RUN=1
+            shift
+            ;;
+        --json)
+            JSON_OUTPUT=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            while [ $# -gt 0 ]; do
+                POSITIONAL+=("$1")
+                shift
+            done
+            ;;
+        -*)
+            echo "[FAIL] Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        *)
+            POSITIONAL+=("$1")
+            shift
+            ;;
+    esac
+done
+
+CMD="${POSITIONAL[0]:-status}"
+ARG1="${POSITIONAL[1]:-}"
+
+case "$CMD" in
+    status)
+        if [ "${#POSITIONAL[@]}" -gt 1 ]; then
+            echo "[FAIL] Unexpected argument '${ARG1}' for 'status'." >&2
+            exit 1
+        fi
+        cmd_status
+        ;;
+    apply)
+        if [ "${#POSITIONAL[@]}" -gt 1 ]; then
+            echo "[FAIL] Unexpected argument '${ARG1}' for 'apply'." >&2
+            exit 1
+        fi
+        cmd_apply
+        ;;
+    set-limit)
+        if [ -z "$ARG1" ] || [ "${#POSITIONAL[@]}" -gt 2 ]; then
+            echo "[FAIL] Usage: kushagra-battery-tune set-limit <60..100>" >&2
+            exit 1
+        fi
+        cmd_set_limit "$ARG1"
+        ;;
+    abm)
+        if [ "${#POSITIONAL[@]}" -gt 2 ]; then
+            echo "[FAIL] Usage: kushagra-battery-tune abm <on|off|auto|status>" >&2
+            exit 1
+        fi
+        cmd_abm "${ARG1:-status}"
+        ;;
+    cursor-blink)
+        if [ "${#POSITIONAL[@]}" -gt 2 ]; then
+            echo "[FAIL] Usage: kushagra-battery-tune cursor-blink <0|status>" >&2
+            exit 1
+        fi
+        cmd_cursor_blink "${ARG1:-status}"
+        ;;
+    *)
+        echo "[FAIL] Unknown command: ${CMD}" >&2
+        usage >&2
+        exit 1
+        ;;
+esac
+
+exit 0

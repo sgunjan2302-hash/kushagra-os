@@ -1,0 +1,20 @@
+[Unit]
+Description=Kushagra OS In-Memory KDE Connect OTP Notification Watcher
+Documentation=file:///usr/share/kushagra-os/continuity/README.md
+ConditionUser=!kushagra-oobe
+ConditionKernelCommandLine=!rd.live.image
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/kushagra-otp-watch
+Restart=on-failure
+RestartSec=5s
+Slice=background.slice
+MemoryHigh=32M
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=graphical-session.target

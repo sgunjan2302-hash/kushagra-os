@@ -1,0 +1,741 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - KDE Plasma 6 Wayland Accessibility Setup & Toggle (AT-SPI2)
+# Commands:
+#   enable | disable | status | --status | high-contrast <on|off> | magnifier <on|off> | --check
+# Options:
+#   --json       Emit machine-readable JSON output.
+#   -h, --help   Show this help message.
+#
+# Honesty Guard:
+#   Uses AT-SPI2 on Qt6 / KDE Plasma 6 Wayland today (kaccessrc, org.a11y.Bus,
+#   QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1, Orca, speech-dispatcher). Kushagra OS
+#   does NOT ship or depend on the unreleased/experimental Newton Wayland
+#   accessibility protocol.
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
+STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/kushagra-accessibility"
+ENV_D_DIR="${CONFIG_DIR}/environment.d"
+ENV_A11Y_FILE="${ENV_D_DIR}/90-kushagra-accessibility.conf"
+A11Y_STATE_FILE="${CONFIG_DIR}/kushagra-accessibility.conf"
+PREV_SCHEME_FILE="${STATE_DIR}/prev-colorscheme"
+KACCESSRC="${CONFIG_DIR}/kaccessrc"
+KWINRC="${CONFIG_DIR}/kwinrc"
+KDEGLOBALS="${CONFIG_DIR}/kdeglobals"
+
+HONESTY_NOTICE="Uses AT-SPI2 on Qt6 / KDE Plasma 6 Wayland today (kaccessrc, org.a11y.Bus, Orca, speech-dispatcher). Kushagra OS does NOT ship or depend on the unreleased/experimental Newton accessibility protocol."
+
+ACTION=""
+ARG_VAL=""
+JSON_OUTPUT=0
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-accessibility <command> [options]
+
+Commands:
+  enable                  Enable Qt6/Plasma 6 AT-SPI2 accessibility, Orca, and speech-dispatcher readiness.
+  disable                 Disable AT-SPI2 session toggles, environment.d flag, and stop Orca if running.
+  status, --status        Inspect current AT-SPI2, Orca, speech-dispatcher, high-contrast, and magnifier state.
+  high-contrast <on|off>  Toggle opaque high-contrast palette (disables glass blur when on).
+  magnifier <on|off>      Toggle KWin desktop Zoom magnifier plugin (zoomEnabled + live reload).
+  --check                 Read-only readiness check for AT-SPI2, Orca, speech-dispatcher, and KDE tools.
+
+Options:
+  --json                  Emit structured JSON telemetry.
+  -h, --help              Show this help message.
+
+Honesty Disclosure:
+  Kushagra OS uses AT-SPI2 on Qt6 / KDE Plasma 6 Wayland today.
+  Kushagra OS does NOT ship or depend on the unreleased/experimental Newton accessibility protocol.
+EOF
+}
+
+parse_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            enable|on)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="enable"
+                shift
+                ;;
+            disable|off)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="disable"
+                shift
+                ;;
+            status|--status)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="status"
+                shift
+                ;;
+            --check|check)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="check"
+                shift
+                ;;
+            high-contrast)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="high-contrast"
+                shift
+                if [ $# -lt 1 ]; then
+                    echo "[FAIL] Missing argument for high-contrast. Usage: kushagra-accessibility high-contrast <on|off>" >&2
+                    exit 1
+                fi
+                ARG_VAL="$1"
+                shift
+                ;;
+            magnifier)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="magnifier"
+                shift
+                if [ $# -lt 1 ]; then
+                    echo "[FAIL] Missing argument for magnifier. Usage: kushagra-accessibility magnifier <on|off>" >&2
+                    exit 1
+                fi
+                ARG_VAL="$1"
+                shift
+                ;;
+            --json)
+                JSON_OUTPUT=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "[FAIL] Unknown option or command: $1" >&2
+                usage >&2
+                exit 1
+                ;;
+        esac
+    done
+
+    if [ -z "$ACTION" ]; then
+        ACTION="status"
+    fi
+}
+
+normalize_on_off() {
+    local raw
+    raw="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "$raw" in
+        on|enable|true|1) printf 'on\n' ;;
+        off|disable|false|0) printf 'off\n' ;;
+        *)
+            echo "[FAIL] Invalid toggle value '$1' (expected 'on' or 'off')." >&2
+            exit 1
+            ;;
+    esac
+}
+
+ini_set() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local value="$4"
+    mkdir -p "$(dirname "$file")"
+
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 - "$file" "$group" "$key" "$value" <<'PYEOF'
+import configparser
+import os
+import sys
+
+path, group, key, value = sys.argv[1:5]
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8", errors="replace") as fp:
+        cp.read_file(fp)
+if not cp.has_section(group):
+    cp.add_section(group)
+cp.set(group, key, value)
+with open(path, "w", encoding="utf-8", newline="\n") as fp:
+    cp.write(fp, space_around_delimiters=False)
+PYEOF
+    else
+        echo "[FAIL] Neither kwriteconfig6 nor python3 is available to update ${file}." >&2
+        return 1
+    fi
+}
+
+ini_get() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local default_val="${4:-}"
+
+    if [ ! -f "$file" ]; then
+        printf '%s' "$default_val"
+        return 0
+    fi
+
+    if command -v kreadconfig6 >/dev/null 2>&1; then
+        local val=""
+        val="$(kreadconfig6 --file "$file" --group "$group" --key "$key" --default "$default_val" 2>/dev/null || true)"
+        printf '%s' "$val"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 - "$file" "$group" "$key" "$default_val" <<'PYEOF'
+import configparser
+import sys
+
+path, group, key, default_val = sys.argv[1:5]
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+with open(path, "r", encoding="utf-8", errors="replace") as fp:
+    cp.read_file(fp)
+if cp.has_option(group, key):
+    sys.stdout.write(cp.get(group, key))
+else:
+    sys.stdout.write(default_val)
+PYEOF
+    else
+        printf '%s' "$default_val"
+    fi
+}
+
+find_qdbus_bin() {
+    local candidate
+    for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
+        if command -v "$candidate" >/dev/null 2>&1 || [ -x "$candidate" ]; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+reconfigure_kwin() {
+    local qdbus_bin=""
+    qdbus_bin="$(find_qdbus_bin || true)"
+    if [ -n "$qdbus_bin" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        timeout 2 "$qdbus_bin" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    fi
+}
+
+has_graphical_session() {
+    [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]
+}
+
+set_a11y_dbus_status() {
+    local bool_val="$1" # "true" or "false"
+    [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || return 0
+
+    if command -v gdbus >/dev/null 2>&1; then
+        timeout 2 gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+            --method org.freedesktop.DBus.Properties.Set org.a11y.Status IsEnabled "<${bool_val}>" >/dev/null 2>&1 || true
+        timeout 2 gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+            --method org.freedesktop.DBus.Properties.Set org.a11y.Status ScreenReaderEnabled "<${bool_val}>" >/dev/null 2>&1 || true
+    elif command -v busctl >/dev/null 2>&1; then
+        timeout 2 busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b "$bool_val" >/dev/null 2>&1 || true
+        timeout 2 busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status ScreenReaderEnabled b "$bool_val" >/dev/null 2>&1 || true
+    fi
+}
+
+get_a11y_dbus_prop() {
+    local prop="$1"
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        printf 'unavailable'
+        return 0
+    fi
+    local out=""
+    if command -v gdbus >/dev/null 2>&1; then
+        out="$(timeout 2 gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+            --method org.freedesktop.DBus.Properties.Get org.a11y.Status "$prop" 2>/dev/null || true)"
+        if printf '%s' "$out" | grep -q 'true'; then
+            printf 'true'
+            return 0
+        elif printf '%s' "$out" | grep -q 'false'; then
+            printf 'false'
+            return 0
+        fi
+    elif command -v busctl >/dev/null 2>&1; then
+        out="$(timeout 2 busctl --user get-property org.a11y.Bus /org/a11y/bus org.a11y.Status "$prop" 2>/dev/null || true)"
+        if printf '%s' "$out" | grep -q 'true'; then
+            printf 'true'
+            return 0
+        elif printf '%s' "$out" | grep -q 'false'; then
+            printf 'false'
+            return 0
+        fi
+    fi
+    printf 'unavailable'
+}
+
+sync_gsettings_a11y() {
+    local bool_val="$1"
+    if command -v gsettings >/dev/null 2>&1; then
+        timeout 2 gsettings set org.gnome.desktop.interface toolkit-accessibility "$bool_val" >/dev/null 2>&1 || true
+        timeout 2 gsettings set org.gnome.desktop.a11y.applications screen-reader-enabled "$bool_val" >/dev/null 2>&1 || true
+    fi
+}
+
+find_bin_or_path() {
+    local name="$1"
+    shift
+    if command -v "$name" >/dev/null 2>&1; then
+        command -v "$name"
+        return 0
+    fi
+    local p
+    for p in "$@"; do
+        if [ -x "$p" ]; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+collect_state() {
+    ORCA_PATH="$(find_bin_or_path orca /usr/bin/orca || true)"
+    ORCA_PRESENT="false"
+    [ -n "$ORCA_PATH" ] && ORCA_PRESENT="true"
+
+    ORCA_RUNNING="false"
+    if command -v pgrep >/dev/null 2>&1 && pgrep -u "$(id -u)" -x orca >/dev/null 2>&1; then
+        ORCA_RUNNING="true"
+    fi
+
+    SD_PATH="$(find_bin_or_path speech-dispatcher /usr/bin/speech-dispatcher /usr/sbin/speech-dispatcher || true)"
+    SPD_SAY_PATH="$(find_bin_or_path spd-say /usr/bin/spd-say || true)"
+    SD_CONF_PRESENT="false"
+    if [ -f /etc/speech-dispatcher/speechd.conf ] || [ -f "${CONFIG_DIR}/speech-dispatcher/speechd.conf" ]; then
+        SD_CONF_PRESENT="true"
+    fi
+    SD_PRESENT="false"
+    if [ -n "$SD_PATH" ] || [ -n "$SPD_SAY_PATH" ]; then
+        SD_PRESENT="true"
+    fi
+
+    KWRITECONFIG6_PATH="$(find_bin_or_path kwriteconfig6 /usr/bin/kwriteconfig6 || true)"
+    KWRITECONFIG6_PRESENT="false"
+    [ -n "$KWRITECONFIG6_PATH" ] && KWRITECONFIG6_PRESENT="true"
+
+    ATSPI_BUS_LAUNCHER_PATH="$(find_bin_or_path at-spi-bus-launcher /usr/libexec/at-spi-bus-launcher /usr/lib/at-spi2-core/at-spi-bus-launcher || true)"
+    ATSPI_PRESENT="false"
+    [ -n "$ATSPI_BUS_LAUNCHER_PATH" ] && ATSPI_PRESENT="true"
+
+    KACCESS_SR_RAW="$(ini_get "$KACCESSRC" "ScreenReader" "Enabled" "false")"
+    KACCESS_SR="false"
+    [ "$KACCESS_SR_RAW" = "true" ] && KACCESS_SR="true"
+
+    QT_ENV_CONFIGURED="false"
+    if [ -f "$ENV_A11Y_FILE" ] && grep -q 'QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1' "$ENV_A11Y_FILE" 2>/dev/null; then
+        QT_ENV_CONFIGURED="true"
+    fi
+
+    DBUS_IS_ENABLED="$(get_a11y_dbus_prop IsEnabled)"
+    DBUS_SR_ENABLED="$(get_a11y_dbus_prop ScreenReaderEnabled)"
+    DBUS_AVAILABLE="false"
+    if [ "$DBUS_IS_ENABLED" != "unavailable" ] || [ "$DBUS_SR_ENABLED" != "unavailable" ]; then
+        DBUS_AVAILABLE="true"
+    fi
+
+    MAGNIFIER_RAW="$(ini_get "$KWINRC" "Plugins" "zoomEnabled" "false")"
+    MAGNIFIER_ENABLED="false"
+    [ "$MAGNIFIER_RAW" = "true" ] && MAGNIFIER_ENABLED="true"
+
+    HC_STATE_RAW="$(ini_get "$A11Y_STATE_FILE" "Accessibility" "HighContrast" "false")"
+    COLOR_SCHEME="$(ini_get "$KDEGLOBALS" "General" "ColorScheme" "")"
+    if [ -z "$COLOR_SCHEME" ] && [ -f /etc/xdg/kdeglobals ]; then
+        COLOR_SCHEME="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "BreezeDark")"
+    fi
+    HIGH_CONTRAST_ENABLED="false"
+    if [ "$HC_STATE_RAW" = "true" ] || [ "$COLOR_SCHEME" = "HighContrast" ]; then
+        HIGH_CONTRAST_ENABLED="true"
+    fi
+
+    A11Y_ENABLED="false"
+    if [ "$KACCESS_SR" = "true" ] || [ "$QT_ENV_CONFIGURED" = "true" ] || [ "$DBUS_IS_ENABLED" = "true" ]; then
+        A11Y_ENABLED="true"
+    fi
+
+    SESSION_TYPE="${XDG_SESSION_TYPE:-unknown}"
+}
+
+emit_json() {
+    local cmd_label="$1"
+    local check_ready="${2:-true}"
+    collect_state
+
+    python3 - \
+        "$cmd_label" \
+        "$A11Y_ENABLED" \
+        "$KACCESS_SR" \
+        "$QT_ENV_CONFIGURED" \
+        "$ENV_A11Y_FILE" \
+        "$DBUS_AVAILABLE" \
+        "$DBUS_IS_ENABLED" \
+        "$DBUS_SR_ENABLED" \
+        "$ORCA_PRESENT" \
+        "$ORCA_PATH" \
+        "$ORCA_RUNNING" \
+        "$SD_PRESENT" \
+        "$SD_PATH" \
+        "$SPD_SAY_PATH" \
+        "$SD_CONF_PRESENT" \
+        "$KWRITECONFIG6_PRESENT" \
+        "$KWRITECONFIG6_PATH" \
+        "$ATSPI_PRESENT" \
+        "$ATSPI_BUS_LAUNCHER_PATH" \
+        "$HIGH_CONTRAST_ENABLED" \
+        "$COLOR_SCHEME" \
+        "$MAGNIFIER_ENABLED" \
+        "$SESSION_TYPE" \
+        "$check_ready" \
+        "$HONESTY_NOTICE" <<'PYEOF'
+import json
+import sys
+
+(
+    command,
+    enabled,
+    kaccess_sr,
+    qt_env_configured,
+    env_file,
+    dbus_available,
+    dbus_is_enabled,
+    dbus_sr_enabled,
+    orca_present,
+    orca_path,
+    orca_running,
+    sd_present,
+    sd_path,
+    spd_say_path,
+    sd_conf_present,
+    kwriteconfig6_present,
+    kwriteconfig6_path,
+    atspi_present,
+    atspi_path,
+    high_contrast_enabled,
+    color_scheme,
+    magnifier_enabled,
+    session_type,
+    check_ready,
+    honesty_notice,
+) = sys.argv[1:26]
+
+def to_bool(v):
+    return v == "true"
+
+def opt_bool(v):
+    if v == "true":
+        return True
+    if v == "false":
+        return False
+    return None
+
+payload = {
+    "schema_version": 1,
+    "command": command,
+    "session_type": session_type,
+    "protocol_backend": "AT-SPI2",
+    "newton_protocol_used": False,
+    "newton_protocol_status": "unreleased/experimental — not shipped or depended upon",
+    "enabled": to_bool(enabled),
+    "kaccess_screen_reader_enabled": to_bool(kaccess_sr),
+    "qt_accessibility_env_configured": to_bool(qt_env_configured),
+    "qt_accessibility_env_file": env_file,
+    "dbus_a11y_bus": {
+        "available": to_bool(dbus_available),
+        "is_enabled": opt_bool(dbus_is_enabled),
+        "screen_reader_enabled": opt_bool(dbus_sr_enabled),
+    },
+    "components": {
+        "orca": {
+            "present": to_bool(orca_present),
+            "path": orca_path or None,
+            "running": to_bool(orca_running),
+        },
+        "speech_dispatcher": {
+            "present": to_bool(sd_present),
+            "path": sd_path or None,
+            "spd_say_path": spd_say_path or None,
+            "config_present": to_bool(sd_conf_present),
+        },
+        "kwriteconfig6": {
+            "present": to_bool(kwriteconfig6_present),
+            "path": kwriteconfig6_path or None,
+        },
+        "at_spi2": {
+            "bus_launcher_present": to_bool(atspi_present),
+            "bus_launcher_path": atspi_path or None,
+        },
+    },
+    "high_contrast": {
+        "enabled": to_bool(high_contrast_enabled),
+        "color_scheme": color_scheme or "default",
+    },
+    "magnifier": {
+        "enabled": to_bool(magnifier_enabled),
+        "plugin_key": "zoomEnabled",
+        "shortcuts": ["Meta+=", "Meta+-", "Meta+0"],
+    },
+    "readiness_ok": to_bool(check_ready),
+    "honesty_notice": honesty_notice,
+}
+print(json.dumps(payload, indent=2))
+PYEOF
+}
+
+cmd_enable() {
+    ini_set "$KACCESSRC" "ScreenReader" "Enabled" "true"
+    ini_set "$A11Y_STATE_FILE" "Accessibility" "Enabled" "true"
+
+    mkdir -p "$ENV_D_DIR"
+    cat <<'EOF' > "$ENV_A11Y_FILE"
+# Kushagra OS AT-SPI2 Qt6/Wayland Accessibility (user opt-in)
+QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
+QT_ACCESSIBILITY=1
+EOF
+    chmod 0644 "$ENV_A11Y_FILE"
+
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v systemctl >/dev/null 2>&1; then
+        timeout 2 systemctl --user set-environment QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_ACCESSIBILITY=1 >/dev/null 2>&1 || true
+    fi
+
+    set_a11y_dbus_status "true"
+    sync_gsettings_a11y "true"
+
+    mkdir -p "${CONFIG_DIR}/orca" "${CONFIG_DIR}/speech-dispatcher"
+
+    local orca_bin=""
+    orca_bin="$(find_bin_or_path orca /usr/bin/orca || true)"
+    if [ -n "$orca_bin" ] && has_graphical_session; then
+        if ! pgrep -u "$(id -u)" -x orca >/dev/null 2>&1; then
+            nohup "$orca_bin" --replace >/dev/null 2>&1 &
+            disown || true
+        fi
+    fi
+
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "enable"
+        return 0
+    fi
+
+    collect_state
+    echo "=== Kushagra OS Accessibility (AT-SPI2): ENABLED ==="
+    echo "[PASS] kaccessrc [ScreenReader] Enabled=true (${KACCESSRC})"
+    echo "[PASS] Qt6 AT-SPI2 env staged: ${ENV_A11Y_FILE} (QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1)"
+    echo "[INFO] Orca present=${ORCA_PRESENT} (${ORCA_PATH:-not installed}) | speech-dispatcher present=${SD_PRESENT}"
+    if [ "$ORCA_PRESENT" = "false" ] || [ "$SD_PRESENT" = "false" ]; then
+        echo "[WARN] Install/verify 'orca' and 'speech-dispatcher' for spoken screen reader output."
+    fi
+    echo "[INFO] Shortcut: Meta+Alt+S toggles Orca screen reader in Plasma 6 Wayland."
+    echo "[HONESTY] ${HONESTY_NOTICE}"
+}
+
+cmd_disable() {
+    ini_set "$KACCESSRC" "ScreenReader" "Enabled" "false"
+    ini_set "$A11Y_STATE_FILE" "Accessibility" "Enabled" "false"
+    rm -f "$ENV_A11Y_FILE"
+
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v systemctl >/dev/null 2>&1; then
+        timeout 2 systemctl --user unset-environment QT_LINUX_ACCESSIBILITY_ALWAYS_ON QT_ACCESSIBILITY >/dev/null 2>&1 || true
+    fi
+
+    set_a11y_dbus_status "false"
+    sync_gsettings_a11y "false"
+
+    if command -v pkill >/dev/null 2>&1; then
+        pkill -u "$(id -u)" -x orca >/dev/null 2>&1 || true
+    fi
+
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "disable"
+        return 0
+    fi
+
+    echo "=== Kushagra OS Accessibility (AT-SPI2): DISABLED ==="
+    echo "[PASS] kaccessrc [ScreenReader] Enabled=false (${KACCESSRC})"
+    echo "[PASS] Removed ${ENV_A11Y_FILE}"
+    echo "[HONESTY] ${HONESTY_NOTICE}"
+}
+
+cmd_high_contrast() {
+    local mode
+    mode="$(normalize_on_off "$ARG_VAL")"
+
+    if [ "$mode" = "on" ]; then
+        local cur_scheme=""
+        cur_scheme="$(ini_get "$KDEGLOBALS" "General" "ColorScheme" "")"
+        if [ -z "$cur_scheme" ] && [ -f /etc/xdg/kdeglobals ]; then
+            cur_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGlassDark")"
+        fi
+        mkdir -p "$STATE_DIR"
+        if [ -n "$cur_scheme" ] && [ "$cur_scheme" != "BreezeDark" ] && [ "$cur_scheme" != "HighContrast" ]; then
+            printf '%s\n' "$cur_scheme" > "$PREV_SCHEME_FILE"
+        fi
+
+        local target_scheme="BreezeDark"
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            if timeout 2 plasma-apply-colorscheme --list-schemes 2>/dev/null | grep -qw "HighContrast"; then
+                target_scheme="HighContrast"
+            fi
+            timeout 2 plasma-apply-colorscheme "$target_scheme" >/dev/null 2>&1 || true
+        fi
+        ini_set "$KDEGLOBALS" "General" "ColorScheme" "$target_scheme"
+        ini_set "$A11Y_STATE_FILE" "Accessibility" "HighContrast" "true"
+        ini_set "$KWINRC" "Plugins" "blurEnabled" "false"
+        ini_set "$KWINRC" "Plugins" "kwin4_effect_translucencyEnabled" "false"
+
+        if [ -x /usr/bin/kushagra-glass-toggle ]; then
+            /usr/bin/kushagra-glass-toggle off >/dev/null 2>&1 || true
+        fi
+        if command -v gsettings >/dev/null 2>&1; then
+            timeout 2 gsettings set org.gnome.desktop.interface high-contrast true >/dev/null 2>&1 || true
+            timeout 2 gsettings set org.gnome.desktop.interface color-scheme "prefer-dark" >/dev/null 2>&1 || true
+        fi
+        reconfigure_kwin
+    else
+        local restore_scheme="KushagraGlassDark"
+        if [ -f "$PREV_SCHEME_FILE" ]; then
+            local saved=""
+            saved="$(tr -d '\r\n' < "$PREV_SCHEME_FILE" 2>/dev/null || true)"
+            [ -n "$saved" ] && restore_scheme="$saved"
+        elif [ -f /etc/xdg/kdeglobals ]; then
+            restore_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGlassDark")"
+        fi
+
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            timeout 2 plasma-apply-colorscheme "$restore_scheme" >/dev/null 2>&1 || true
+        fi
+        ini_set "$KDEGLOBALS" "General" "ColorScheme" "$restore_scheme"
+        ini_set "$A11Y_STATE_FILE" "Accessibility" "HighContrast" "false"
+        if [ -x /usr/bin/kushagra-glass-toggle ]; then
+            /usr/bin/kushagra-glass-toggle auto >/dev/null 2>&1 || true
+        fi
+        if command -v gsettings >/dev/null 2>&1; then
+            timeout 2 gsettings set org.gnome.desktop.interface high-contrast false >/dev/null 2>&1 || true
+        fi
+        reconfigure_kwin
+    fi
+
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "high-contrast:${mode}"
+        return 0
+    fi
+
+    collect_state
+    echo "=== Kushagra OS High-Contrast Mode: ${mode^^} ==="
+    echo "[PASS] high_contrast=${HIGH_CONTRAST_ENABLED}, color_scheme=${COLOR_SCHEME}"
+    if [ "$mode" = "on" ]; then
+        echo "[INFO] Glass blur/translucency disabled for maximum text contrast."
+    fi
+}
+
+cmd_magnifier() {
+    local mode
+    mode="$(normalize_on_off "$ARG_VAL")"
+    local qdbus_bin=""
+    qdbus_bin="$(find_qdbus_bin || true)"
+
+    if [ "$mode" = "on" ]; then
+        ini_set "$KWINRC" "Plugins" "zoomEnabled" "true"
+        ini_set "$KWINRC" "Effect-zoom" "InitialZoom" "1"
+        local zf=""
+        zf="$(ini_get "$KWINRC" "Effect-zoom" "ZoomFactor" "")"
+        if [ -z "$zf" ]; then
+            ini_set "$KWINRC" "Effect-zoom" "ZoomFactor" "2"
+        fi
+        reconfigure_kwin
+        if [ -n "$qdbus_bin" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            timeout 2 "$qdbus_bin" org.kde.KWin /Effects org.kde.kwin.Effects.loadEffect zoom >/dev/null 2>&1 || true
+        fi
+    else
+        ini_set "$KWINRC" "Plugins" "zoomEnabled" "false"
+        reconfigure_kwin
+        if [ -n "$qdbus_bin" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            timeout 2 "$qdbus_bin" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect zoom >/dev/null 2>&1 || true
+            timeout 2 "$qdbus_bin" org.kde.KWin /Effects org.kde.kwin.Effects.unloadEffect kwin4_effect_zoom >/dev/null 2>&1 || true
+        fi
+    fi
+
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "magnifier:${mode}"
+        return 0
+    fi
+
+    collect_state
+    echo "=== Kushagra OS KWin Zoom Magnifier: ${mode^^} ==="
+    echo "[PASS] kwinrc [Plugins] zoomEnabled=${MAGNIFIER_ENABLED} (${KWINRC})"
+    echo "[INFO] Zoom controls: Meta+= (zoom in), Meta+- (zoom out), Meta+0 (reset)."
+}
+
+cmd_status() {
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "status"
+        return 0
+    fi
+
+    collect_state
+    echo "================================================================================"
+    echo "          Kushagra OS KDE Plasma 6 Wayland Accessibility Status                 "
+    echo "================================================================================"
+    echo "Protocol Backend          : AT-SPI2 (Newton protocol NOT shipped / NOT used)"
+    echo "Session Type              : ${SESSION_TYPE}"
+    echo "Accessibility Enabled     : ${A11Y_ENABLED}"
+    echo "kaccessrc ScreenReader    : ${KACCESS_SR} (${KACCESSRC})"
+    echo "Qt6 Env (AT-SPI2)         : ${QT_ENV_CONFIGURED} (${ENV_A11Y_FILE})"
+    echo "AT-SPI2 D-Bus (org.a11y)  : available=${DBUS_AVAILABLE}, IsEnabled=${DBUS_IS_ENABLED}, ScreenReader=${DBUS_SR_ENABLED}"
+    echo "Orca Screen Reader        : present=${ORCA_PRESENT} (${ORCA_PATH:-missing}), running=${ORCA_RUNNING}"
+    echo "speech-dispatcher         : present=${SD_PRESENT} (${SD_PATH:-${SPD_SAY_PATH:-missing}}), config=${SD_CONF_PRESENT}"
+    echo "High-Contrast Mode        : ${HIGH_CONTRAST_ENABLED} (ColorScheme=${COLOR_SCHEME:-default})"
+    echo "KWin Magnifier (Zoom)     : ${MAGNIFIER_ENABLED} (zoomEnabled)"
+    echo "--------------------------------------------------------------------------------"
+    echo "[HONESTY] ${HONESTY_NOTICE}"
+    echo "================================================================================"
+}
+
+cmd_check() {
+    collect_state
+    local ready="true"
+    if [ "$ORCA_PRESENT" != "true" ] || [ "$SD_PRESENT" != "true" ]; then
+        ready="false"
+    fi
+
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "check" "$ready"
+        [ "$ready" = "true" ] && return 0 || return 1
+    fi
+
+    echo "=== Kushagra OS Accessibility Readiness Check (AT-SPI2) ==="
+    [ "$ORCA_PRESENT" = "true" ] \
+        && echo "[PASS] orca              : ${ORCA_PATH}" \
+        || echo "[FAIL] orca              : not installed"
+    [ "$SD_PRESENT" = "true" ] \
+        && echo "[PASS] speech-dispatcher : ${SD_PATH:-${SPD_SAY_PATH}} (config=${SD_CONF_PRESENT})" \
+        || echo "[FAIL] speech-dispatcher : not installed"
+    [ "$ATSPI_PRESENT" = "true" ] \
+        && echo "[PASS] at-spi-bus        : ${ATSPI_BUS_LAUNCHER_PATH}" \
+        || echo "[WARN] at-spi-bus        : at-spi-bus-launcher not found in standard paths"
+    [ "$KWRITECONFIG6_PRESENT" = "true" ] \
+        && echo "[PASS] kwriteconfig6     : ${KWRITECONFIG6_PATH}" \
+        || echo "[WARN] kwriteconfig6     : missing (Python configparser fallback active)"
+    echo "[HONESTY] ${HONESTY_NOTICE}"
+
+    [ "$ready" = "true" ] && return 0 || return 1
+}
+
+parse_args "$@"
+
+case "$ACTION" in
+    enable) cmd_enable ;;
+    disable) cmd_disable ;;
+    status) cmd_status ;;
+    check) cmd_check ;;
+    high-contrast) cmd_high_contrast ;;
+    magnifier) cmd_magnifier ;;
+    *)
+        echo "[FAIL] Unhandled action: ${ACTION}" >&2
+        exit 1
+        ;;
+esac

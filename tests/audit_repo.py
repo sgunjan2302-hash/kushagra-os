@@ -714,11 +714,11 @@ try:
     )
     cfg_issue_raw = open('config/issue.net', 'r', encoding='utf-8').read()
     has_v060_branding = (
-        'v0.6.0' in recipe_raw
+        bool(re.search(r'v0\.[6-9]\.0', recipe_raw))
         and 'v0.1 Prototype' not in recipe_raw
-        and 'v0.6.0' in issue_raw
+        and bool(re.search(r'v0\.[6-9]\.0', issue_raw))
         and 'v0.1 Prototype' not in issue_raw
-        and 'v0.6.0' in cfg_issue_raw
+        and bool(re.search(r'v0\.[6-9]\.0', cfg_issue_raw))
     )
 
     if has_live_guards and has_app_fixes and has_v060_branding:
@@ -1647,5 +1647,122 @@ try:
         )
 except Exception as e:
     record('v0.6.0 F45 Rebase, Voice, Semantic RAG & Security Contract', 'FAIL', str(e))
+
+# 29. v0.7.0 India DPI, Continuity, Business, S0ix & Accessibility Contract
+try:
+    import json as _json_v7
+
+    rec_v7_raw = open('recipes/recipe.yml', 'r', encoding='utf-8').read()
+    rec_v7 = yaml.safe_load(rec_v7_raw)
+    pkgs_v7 = yaml.safe_load(open('recipes/packages.yml', 'r', encoding='utf-8')).get('install', {}).get('packages', [])
+    just_v7 = open('files/system/usr/share/ublue-os/just/60-custom.just', 'r', encoding='utf-8').read()
+    tuning_v7 = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
+    hc_v7 = open('files/system/usr/bin/kushagra-health-check', 'r', encoding='utf-8').read()
+    sys_en_v7 = next((m for m in rec_v7.get('modules', []) if m.get('type') == 'systemd'), {}).get('system', {}).get('enabled', [])
+
+    # Continuity & OTP zero-disk-logging AST guard
+    phone_mirror_raw = open('files/system/usr/bin/kushagra-phone-mirror', 'r', encoding='utf-8').read()
+    otp_watch_raw = open('files/system/usr/libexec/kushagra-otp-watch', 'r', encoding='utf-8').read()
+    kde_conn_conf = open('files/system/etc/xdg/kdeconnect/kushagra-continuity-defaults.conf', 'r', encoding='utf-8').read()
+    otp_tree = ast.parse(otp_watch_raw, filename='kushagra-otp-watch')
+    otp_forbidden_calls = [
+        n.func.id for n in ast.walk(otp_tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ('open',)
+    ] + [
+        n.func.attr for n in ast.walk(otp_tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ('FileHandler', 'write_text', 'write_bytes')
+    ]
+    has_w1_continuity = (
+        'rust_binder' in phone_mirror_raw
+        and 'org.kde.kdeconnect' in otp_watch_raw
+        and 'autoShare=false' in kde_conn_conf
+        and not otp_forbidden_calls
+        and os.path.exists('files/system/usr/lib/systemd/user/kushagra-otp-watch.service')
+        and 'systemctl --global enable kushagra-otp-watch.service' in tuning_v7
+    )
+
+    # Zero-Friction India DPI
+    dpi_setup_raw = open('files/system/usr/bin/kushagra-india-dpi', 'r', encoding='utf-8').read()
+    dpi_doc_raw = open('files/system/usr/bin/kushagra-dpi-doctor', 'r', encoding='utf-8').read()
+    dpi_fp_raw = open('files/system/usr/share/kushagra-os/dpi/p11-kit-flatpak-setup.sh', 'r', encoding='utf-8').read()
+    dpi_cf_raw = open('files/system/usr/share/kushagra-os/dpi/Containerfile.dpi-sidecar', 'r', encoding='utf-8').read()
+    dpi_preset = open('files/system/usr/lib/systemd/user-preset/86-kushagra-dpi.preset', 'r', encoding='utf-8').read()
+    has_w1_dpi = (
+        'pcscd.socket' in dpi_setup_raw and 'p11-kit-server.socket' in dpi_setup_raw
+        and 'p11-kit-client.so' in dpi_fp_raw and '#6740' in dpi_fp_raw
+        and 'opensc-onepin' in dpi_fp_raw and '1745920' in dpi_fp_raw
+        and 'xdg-run/p11-kit/pkcs11' in dpi_fp_raw
+        and '510008' in dpi_fp_raw
+        and 'pcscd_wd' in dpi_cf_raw and 'emSigner' in dpi_cf_raw and 'emBridge' in dpi_cf_raw and 'NICDSign' in dpi_cf_raw
+        and all(str(p) in dpi_doc_raw for p in (1585, 2095, 2568, 2868, 4587))
+        and 'enable p11-kit-server.socket' in dpi_preset
+        and all(pkg in pkgs_v7 for pkg in ['opensc', 'pcsc-lite', 'pcsc-lite-ccid', 'p11-kit', 'p11-kit-server'])
+    )
+
+    # Indian Business Productivity (TallyPrime Bottles & WinApps)
+    tally_raw = open('files/system/usr/bin/kushagra-tally-setup', 'r', encoding='utf-8').read()
+    tally_yml = yaml.safe_load(open('files/system/usr/share/kushagra-os/business/tally-bottles-profile.yaml', 'r', encoding='utf-8'))
+    ca_guide = open('files/system/usr/share/kushagra-os/business/winapps-ca-guide.md', 'r', encoding='utf-8').read()
+    has_w1_biz = (
+        isinstance(tally_yml, dict) and 'vcrun2015' in tally_yml.get('Dependencies', []) and 'dotnet48' in tally_yml.get('Dependencies', [])
+        and 'Excel COM' in tally_raw and 'setup-winapps' in tally_raw and 'setup-winapps' in ca_guide
+    )
+
+    # Laptop Battery S0ix & KDE Bug 450551 Hard Guards
+    s0ix_raw = open('files/system/usr/bin/kushagra-s0ix-audit', 'r', encoding='utf-8').read()
+    bat_tune_raw = open('files/system/usr/bin/kushagra-battery-tune', 'r', encoding='utf-8').read()
+    bat_lim_raw = open('files/system/usr/libexec/kushagra-battery-limit', 'r', encoding='utf-8').read()
+    bat_svc_raw = open('files/system/usr/lib/systemd/system/kushagra-battery-limit.service', 'r', encoding='utf-8').read()
+    bat_conf_raw = open('files/system/etc/kushagra-battery-limit.conf', 'r', encoding='utf-8').read()
+    deep_sleep_set = [
+        p for p in glob.glob('files/system/etc/**/*', recursive=True) + glob.glob('files/system/usr/lib/bootc/kargs.d/*') + glob.glob('files/scripts/*.sh')
+        if os.path.isfile(p) and re.search(r'(^|\s)mem_sleep_default=deep(\s|$)', open(p, 'r', encoding='utf-8', errors='ignore').read())
+    ]
+    e1000e_bl = [
+        p for p in glob.glob('files/system/etc/modprobe.d/*')
+        if os.path.isfile(p) and re.search(r'^\s*blacklist\s+e1000e\b', open(p, 'r', encoding='utf-8', errors='ignore').read(), re.M)
+    ]
+    has_w1_power = (
+        'amd_pmc' in s0ix_raw and 'charge_control_end_threshold' in bat_lim_raw
+        and 'kushagra-battery-limit.service' in sys_en_v7
+        and 'CHARGE_LIMIT_PERCENT=80' in bat_conf_raw
+        and 'kushagra-battery-limit' in bat_svc_raw
+        and not deep_sleep_set and not e1000e_bl
+        and 'tuned-ppd' in pkgs_v7
+    )
+
+    # Accessibility, Passkeys Preview & E2E
+    a11y_raw = open('files/system/usr/bin/kushagra-accessibility', 'r', encoding='utf-8').read()
+    pk_raw = open('files/system/usr/bin/kushagra-passkeys-preview', 'r', encoding='utf-8').read()
+    e2e_v7 = open('tests/e2e_v070_india_dpi.py', 'r', encoding='utf-8').read()
+    has_w1_a11y_e2e = (
+        'AT-SPI2' in a11y_raw and 'orca' in a11y_raw and 'orca' in pkgs_v7 and 'speech-dispatcher' in pkgs_v7
+        and 'credentialsd' in pk_raw and 'libwebauthn' in pk_raw
+        and 'V070_INDIA_DPI_E2E_PASS' in e2e_v7
+        and 'kushagra-india-dpi' in hc_v7 and 'kushagra-battery-limit.service' in hc_v7
+        and all(r in just_v7 for r in ['setup-phone-mirror *ARGS:', 'setup-india-dpi *ARGS:', 'setup-tally-bottles *ARGS:', 'tune-laptop-battery *ARGS:', 'setup-accessibility *ARGS:', 'enable-passkeys-preview *ARGS:'])
+    )
+
+    # AST parse new v0.7.0 Python scripts & zero shell=True
+    v7_shell_true = []
+    for vp in [
+        'files/system/usr/libexec/kushagra-otp-watch',
+        'files/system/usr/bin/kushagra-dpi-doctor',
+        'files/system/usr/bin/kushagra-s0ix-audit',
+        'tests/e2e_v070_india_dpi.py',
+    ]:
+        _t7 = ast.parse(open(vp, 'r', encoding='utf-8').read(), filename=vp)
+        for _n7 in ast.walk(_t7):
+            if isinstance(_n7, ast.Call):
+                for _kw7 in _n7.keywords:
+                    if _kw7.arg == 'shell' and isinstance(_kw7.value, ast.Constant) and _kw7.value.value is True:
+                        v7_shell_true.append(vp)
+
+    if has_w1_continuity and has_w1_dpi and has_w1_biz and has_w1_power and has_w1_a11y_e2e and not v7_shell_true:
+        record('v0.7.0 India DPI, Continuity, Business, S0ix & Accessibility Contract', 'PASS', 'Zero-disk-log OTP, PKCS#11 #6740/1745920, Tally Bottles/WinApps, S0ix hard guards, a11y & E2E verified')
+    else:
+        record('v0.7.0 India DPI, Continuity, Business, S0ix & Accessibility Contract', 'FAIL', f'cont={has_w1_continuity}, dpi={has_w1_dpi}, biz={has_w1_biz}, power={has_w1_power}, a11y={has_w1_a11y_e2e}, shell_true={v7_shell_true}, otp_calls={otp_forbidden_calls}, deep={deep_sleep_set}, e1000e={e1000e_bl}')
+except Exception as e:
+    record('v0.7.0 India DPI, Continuity, Business, S0ix & Accessibility Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

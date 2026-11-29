@@ -41,6 +41,7 @@ modules:
         - kushagra-dualboot-detect.service
         - kushagra-flatpak-verified-init.service
         - kushagra-podman6-migrate.service
+        - kushagra-battery-limit.service
       disabled:
         - plasma-setup.service
 
@@ -51,7 +52,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 45 (v0.6.0)"
+      PRETTY_NAME: "Kushagra OS 45 (v0.7.0)"
       DEFAULT_HOSTNAME: "kushagra-pc"
       HOME_URL: "https://github.com/kushagra-os"
       SUPPORT_URL: "https://github.com/kushagra-os/kushagra-os/issues"

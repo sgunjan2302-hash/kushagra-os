@@ -1,0 +1,16 @@
+[Unit]
+Description=Kushagra OS Persistent Battery Charge Limit (KDE Bug 450551 Workaround)
+Documentation=https://bugs.kde.org/show_bug.cgi?id=450551
+ConditionKernelCommandLine=!rd.live.image
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/kushagra-battery-limit.conf
+ExecStart=/usr/libexec/kushagra-battery-limit
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

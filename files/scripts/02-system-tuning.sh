@@ -83,6 +83,16 @@ for cfg in \
     /etc/kmscon/kmscon.conf \
     /etc/udev/rules.d/85-kushagra-usb-lock.rules \
     /etc/xdg/baloofilerc \
+    /etc/xdg/kdeconnect/kushagra-continuity-defaults.conf \
+    /etc/kushagra-battery-limit.conf \
+    /usr/lib/systemd/system/kushagra-battery-limit.service \
+    /usr/lib/systemd/user/kushagra-otp-watch.service \
+    /usr/lib/systemd/user-preset/86-kushagra-dpi.preset \
+    /usr/share/kushagra-os/continuity/README.md \
+    /usr/share/kushagra-os/dpi/Containerfile.dpi-sidecar \
+    /usr/share/kushagra-os/dpi/README.md \
+    /usr/share/kushagra-os/business/tally-bottles-profile.yaml \
+    /usr/share/kushagra-os/business/winapps-ca-guide.md \
     /usr/share/kio/servicemenus/kushagra-kavach-scan.desktop \
     /usr/share/kio/servicemenus/kushagra-resolve-convert.desktop \
     /usr/share/applications/kushagra-apkrun.desktop \
@@ -111,9 +121,11 @@ for cfg in \
     fi
 done
 
-if [ -d /usr/share/kushagra-os/kai ]; then
-    chmod 0755 /usr/share/kushagra-os/kai
-fi
+for shared_dir in /usr/share/kushagra-os/kai /usr/share/kushagra-os/continuity /usr/share/kushagra-os/dpi /usr/share/kushagra-os/business /usr/share/kushagra-os/power; do
+    if [ -d "$shared_dir" ]; then
+        chmod 0755 "$shared_dir"
+    fi
+done
 
 # 3. Enforce executable permissions on Kushagra OS system binaries & OOBE/Installer helpers
 echo "Setting executable permissions on Kushagra OS scripts..."
@@ -157,6 +169,18 @@ for bin in \
     /usr/libexec/kushagra-podman6-migrate \
     /usr/libexec/k-ai-voice \
     /usr/libexec/k-ai-ragd \
+    /usr/bin/kushagra-phone-mirror \
+    /usr/libexec/kushagra-otp-watch \
+    /usr/bin/kushagra-india-dpi \
+    /usr/bin/kushagra-dpi-doctor \
+    /usr/share/kushagra-os/dpi/p11-kit-flatpak-setup.sh \
+    /usr/bin/kushagra-tally-setup \
+    /usr/bin/kushagra-s0ix-audit \
+    /usr/bin/kushagra-battery-tune \
+    /usr/libexec/kushagra-battery-limit \
+    /usr/share/kushagra-os/power/amd-abm-hook.sh \
+    /usr/bin/kushagra-accessibility \
+    /usr/bin/kushagra-passkeys-preview \
     /usr/lib/greenboot/check/required.d/10_kushagra_core.sh \
     /usr/lib/greenboot/check/required.d/20_kushagra_graphics.sh \
     /usr/lib/greenboot/check/wanted.d/10_kushagra_desktop_sanity.sh \
@@ -217,6 +241,10 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl enable kushagra-dualboot-detect.service 2>/dev/null || true
     systemctl enable kushagra-flatpak-verified-init.service 2>/dev/null || true
     systemctl enable kushagra-podman6-migrate.service 2>/dev/null || true
+    systemctl enable kushagra-battery-limit.service 2>/dev/null || true
+    systemctl --global enable kushagra-otp-watch.service 2>/dev/null || true
+    systemctl --global enable p11-kit-server.socket 2>/dev/null || true
+    systemctl --global preset p11-kit-server.socket 2>/dev/null || true
     systemctl unmask fwupd.service 2>/dev/null || true
     systemctl enable fwupd.service fwupd-refresh.timer 2>/dev/null || true
     systemctl --global enable kushagra-fwupd-notify.timer 2>/dev/null || true

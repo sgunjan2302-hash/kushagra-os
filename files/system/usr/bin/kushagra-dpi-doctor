@@ -1,0 +1,690 @@
+#!/usr/bin/env python3
+"""Kushagra OS India DPI & DSC Diagnostic Tool (kushagra-dpi-doctor).
+
+Read-only diagnostic inspector for Indian Digital Signature (DSC) token
+subsystems and local DPI portal signers on Fedora Atomic / Kinoite 45:
+  - System pcscd.socket status (active/enabled)
+  - User p11-kit-server.socket status and ${XDG_RUNTIME_DIR}/p11-kit/pkcs11
+  - OpenSC module (/usr/lib64/opensc-pkcs11.so)
+  - Flatpak Bug #6740 mitigation (/usr/lib64/pkcs11/p11-kit-client.so,
+    p11-kit-proxy.module, and Flatpak xdg-run/p11-kit/pkcs11 overrides)
+  - RHBZ 1745920 mitigation (opensc-onepin Firefox-only scoping)
+  - Hardware reader/token scan via opensc-tool -l (graceful when absent)
+  - Localhost port scan/collisions across 1585, 2095, 2568, 2868, 4587
+  - Chromium localhost TLS & Private Network Access + KDE Bug 510008 advisories
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+OPENSC_MODULE_PATH = Path("/usr/lib64/opensc-pkcs11.so")
+P11_CLIENT_PATH = Path("/usr/lib64/pkcs11/p11-kit-client.so")
+ANCHORS_DIR = Path("/etc/pki/ca-trust/source/anchors")
+DPI_PORTS: tuple[tuple[int, str], ...] = (
+    (1585, "Primary GST / MCA V3 emSigner & emBridge HTTPS/WebSocket"),
+    (2095, "Fallback GST / e-Procurement / EPFO local signer"),
+    (2568, "Fallback emSigner / MCA / Income Tax portal bridge"),
+    (2868, "Fallback emSigner / DGFT / state portal bridge"),
+    (4587, "Fallback emSigner / multi-instance signer listener"),
+)
+FLATPAK_BROWSER_IDS: tuple[str, ...] = (
+    "org.mozilla.firefox",
+    "org.chromium.Chromium",
+)
+
+
+def run_cmd(cmd: list[str], timeout: float = 4.0) -> tuple[int, str, str]:
+    """Run a diagnostic command safely without raising on missing tools."""
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+    except FileNotFoundError:
+        return 127, "", f"command not found: {cmd[0]}"
+    except subprocess.TimeoutExpired:
+        return 124, "", f"command timed out: {' '.join(cmd)}"
+    except OSError as exc:
+        return 126, "", str(exc)
+
+
+def get_xdg_config_dir() -> Path:
+    """Return user XDG config directory respecting HOME / XDG_CONFIG_HOME."""
+    cfg = os.environ.get("XDG_CONFIG_HOME")
+    if cfg:
+        return Path(cfg)
+    return Path(os.environ.get("HOME") or os.path.expanduser("~")) / ".config"
+
+
+def get_p11_socket_path() -> Path:
+    """Return expected user p11-kit server Unix socket path."""
+    xdg_rt = os.environ.get("XDG_RUNTIME_DIR")
+    if not xdg_rt:
+        uid = os.getuid() if hasattr(os, "getuid") else 1000
+        xdg_rt = f"/run/user/{uid}"
+    return Path(xdg_rt) / "p11-kit" / "pkcs11"
+
+
+def check_systemd_unit(unit: str, user_scope: bool = False) -> dict[str, Any]:
+    """Inspect active and enabled state for a systemd unit gracefully."""
+    if not shutil.which("systemctl"):
+        return {
+            "unit": unit,
+            "scope": "user" if user_scope else "system",
+            "available": False,
+            "active": "unavailable",
+            "enabled": "unavailable",
+            "status": "advisory",
+            "detail": "systemctl not available in current environment",
+        }
+
+    base = ["systemctl"] + (["--user"] if user_scope else [])
+    rc_act, out_act, err_act = run_cmd([*base, "is-active", unit])
+    rc_ena, out_ena, err_ena = run_cmd([*base, "is-enabled", unit])
+
+    active_state = (out_act or err_act or "unknown").splitlines()[0].strip()
+    enabled_state = (out_ena or err_ena or "unknown").splitlines()[0].strip()
+
+    is_active = rc_act == 0 and active_state == "active"
+    is_enabled = rc_ena == 0 and enabled_state in {"enabled", "enabled-runtime", "static", "alias"}
+
+    if is_active and is_enabled:
+        status = "pass"
+        detail = f"{unit} is active and {enabled_state}"
+    elif is_active or is_enabled:
+        status = "advisory"
+        detail = f"{unit} active={active_state}, enabled={enabled_state}"
+    else:
+        status = "advisory"
+        detail = f"{unit} inactive/not enabled (active={active_state}, enabled={enabled_state})"
+
+    return {
+        "unit": unit,
+        "scope": "user" if user_scope else "system",
+        "available": True,
+        "active": active_state,
+        "enabled": enabled_state,
+        "status": status,
+        "detail": detail,
+    }
+
+
+def check_p11_socket_endpoint() -> dict[str, Any]:
+    """Check user p11-kit-server.socket and Unix socket endpoint presence."""
+    unit_info = check_systemd_unit("p11-kit-server.socket", user_scope=True)
+    sock_path = get_p11_socket_path()
+    sock_exists = False
+    is_sock = False
+    try:
+        st = sock_path.stat()
+        sock_exists = True
+        is_sock = stat.S_ISSOCK(st.st_mode)
+    except OSError:
+        pass
+
+    preset_path = Path("/usr/lib/systemd/user-preset/86-kushagra-dpi.preset")
+    preset_ok = preset_path.is_file() and "p11-kit-server.socket" in preset_path.read_text(
+        encoding="utf-8", errors="ignore"
+    )
+
+    if unit_info["active"] == "active" and is_sock:
+        status = "pass"
+        detail = f"p11-kit-server.socket active; socket ready at {sock_path}"
+    elif sock_exists and is_sock:
+        status = "pass"
+        detail = f"Socket present at {sock_path} (unit state: {unit_info['active']})"
+    else:
+        status = "advisory"
+        detail = (
+            f"Socket not active at {sock_path} "
+            f"(unit active={unit_info['active']}, enabled={unit_info['enabled']})"
+        )
+
+    return {
+        **unit_info,
+        "socket_path": str(sock_path),
+        "socket_exists": sock_exists,
+        "is_unix_socket": is_sock,
+        "preset_configured": preset_ok,
+        "status": status,
+        "detail": detail,
+    }
+
+
+def parse_p11_module_fields(path: Path) -> dict[str, str]:
+    """Parse key: value directives from a p11-kit .module config file."""
+    fields: dict[str, str] = {}
+    try:
+        for raw_line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or ":" not in line:
+                continue
+            key, val = line.split(":", 1)
+            fields[key.strip().lower()] = val.strip()
+    except OSError:
+        pass
+    return fields
+
+
+def check_flatpak_bug_6740() -> dict[str, Any]:
+    """Verify p11-kit-client.so, p11-kit-proxy.module, and Flatpak overrides (#6740)."""
+    client_exists = P11_CLIENT_PATH.is_file()
+    user_proxy = get_xdg_config_dir() / "pkcs11" / "modules" / "p11-kit-proxy.module"
+    sys_proxy = Path("/etc/pkcs11/modules/p11-kit-proxy.module")
+
+    active_proxy = user_proxy if user_proxy.is_file() else (sys_proxy if sys_proxy.is_file() else None)
+    proxy_fields = parse_p11_module_fields(active_proxy) if active_proxy else {}
+    proxy_uses_client = "p11-kit-client.so" in proxy_fields.get("module", "")
+
+    overrides: dict[str, Any] = {}
+    flatpak_bin = shutil.which("flatpak")
+    if flatpak_bin:
+        for app_id in FLATPAK_BROWSER_IDS:
+            rc, out, _ = run_cmd([flatpak_bin, "override", "--user", "--show", app_id])
+            has_socket_perm = rc == 0 and "xdg-run/p11-kit/pkcs11" in out
+            overrides[app_id] = {
+                "checked": True,
+                "has_p11_kit_socket_override": has_socket_perm,
+            }
+    else:
+        for app_id in FLATPAK_BROWSER_IDS:
+            overrides[app_id] = {
+                "checked": False,
+                "has_p11_kit_socket_override": False,
+            }
+
+    all_overrides_ok = bool(flatpak_bin) and all(
+        v["has_p11_kit_socket_override"] for v in overrides.values()
+    )
+
+    if client_exists and proxy_uses_client and (all_overrides_ok or not flatpak_bin):
+        status = "pass"
+        detail = (
+            f"p11-kit-client.so present ({P11_CLIENT_PATH}) and configured via "
+            f"{active_proxy} (Flatpak #6740 mitigated)"
+        )
+    elif client_exists:
+        status = "advisory"
+        missing_parts = []
+        if not proxy_uses_client:
+            missing_parts.append(f"write {user_proxy} with p11-kit-client.so")
+        if flatpak_bin and not all_overrides_ok:
+            missing_parts.append("apply xdg-run/p11-kit/pkcs11 Flatpak overrides")
+        detail = (
+            f"p11-kit-client.so found at {P11_CLIENT_PATH}; run 'ujust setup-india-dpi' to "
+            + " and ".join(missing_parts or ["complete Flatpak #6740 bridge setup"])
+        )
+    else:
+        status = "advisory"
+        detail = (
+            f"{P11_CLIENT_PATH} not found on current host; Flatpak #6740 requires "
+            "p11-kit / p11-kit-client.so inside Fedora host & Flatpak runtime"
+        )
+
+    return {
+        "bug_ref": "flatpak/flatpak#6740",
+        "p11_kit_client_path": str(P11_CLIENT_PATH),
+        "p11_kit_client_exists": client_exists,
+        "proxy_module_path": str(active_proxy) if active_proxy else str(user_proxy),
+        "proxy_module_configured": proxy_uses_client,
+        "flatpak_available": bool(flatpak_bin),
+        "flatpak_overrides": overrides,
+        "status": status,
+        "detail": detail,
+    }
+
+
+def check_rhbz_1745920() -> dict[str, Any]:
+    """Verify opensc-onepin is strictly scoped with enable-in: firefox (RHBZ 1745920)."""
+    candidates = [
+        get_xdg_config_dir() / "pkcs11" / "modules" / "opensc-onepin.module",
+        Path("/etc/pkcs11/modules/opensc-onepin.module"),
+        Path("/usr/share/p11-kit/modules/opensc-onepin.module"),
+    ]
+
+    found_path: Path | None = None
+    for cand in candidates:
+        if cand.is_file():
+            found_path = cand
+            break
+
+    if found_path is None:
+        return {
+            "bug_ref": "RHBZ 1745920",
+            "module_path": str(candidates[0]),
+            "configured": False,
+            "enable_in": None,
+            "firefox_only": False,
+            "status": "advisory",
+            "detail": (
+                "opensc-onepin.module not yet configured in ~/.config/pkcs11/modules/; "
+                "run 'kushagra-india-dpi setup' to enforce 'enable-in: firefox'"
+            ),
+        }
+
+    fields = parse_p11_module_fields(found_path)
+    enable_in = fields.get("enable-in", "")
+    tokens = [tok.strip().lower() for tok in enable_in.split(",") if tok.strip()]
+    firefox_only = bool(tokens) and all(tok in {"firefox", "firefox-bin"} for tok in tokens)
+
+    opensc_user = get_xdg_config_dir() / "pkcs11" / "modules" / "opensc.module"
+    opensc_fields = parse_p11_module_fields(opensc_user) if opensc_user.is_file() else {}
+    opensc_separated = "firefox" in opensc_fields.get("disable-in", "").lower()
+
+    if firefox_only:
+        status = "pass"
+        detail = (
+            f"{found_path} scopes opensc-onepin strictly to '{enable_in}' "
+            f"(multi-PIN DSC tokens safe; opensc.module separated={opensc_separated})"
+        )
+    else:
+        status = "warn"
+        detail = (
+            f"{found_path} has enable-in='{enable_in or 'unset'}' — unrestricted "
+            "opensc-onepin can lock/break multi-PIN DSC tokens (RHBZ 1745920)"
+        )
+
+    return {
+        "bug_ref": "RHBZ 1745920",
+        "module_path": str(found_path),
+        "configured": True,
+        "enable_in": enable_in or None,
+        "firefox_only": firefox_only,
+        "opensc_full_separated": opensc_separated,
+        "status": status,
+        "detail": detail,
+    }
+
+
+def check_opensc_readers() -> dict[str, Any]:
+    """Scan PC/SC readers and USB tokens using opensc-tool -l without failing when empty."""
+    opensc_bin = shutil.which("opensc-tool")
+    if not opensc_bin:
+        return {
+            "available": False,
+            "readers_detected": 0,
+            "readers": [],
+            "status": "advisory",
+            "detail": "opensc-tool not installed in PATH",
+        }
+
+    rc, out, err = run_cmd([opensc_bin, "-l"], timeout=5.0)
+    combined = "\n".join(part for part in (out, err) if part).strip()
+
+    if "no smart card readers found" in combined.lower() or "no readers" in combined.lower():
+        return {
+            "available": True,
+            "readers_detected": 0,
+            "readers": [],
+            "status": "advisory",
+            "detail": "No smart card reader / USB DSC token currently attached",
+        }
+
+    if rc != 0 and not out:
+        return {
+            "available": True,
+            "readers_detected": 0,
+            "readers": [],
+            "status": "advisory",
+            "detail": f"opensc-tool -l returned non-zero ({combined or f'exit {rc}'})",
+        }
+
+    reader_lines = []
+    for line in out.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.lower().startswith("nr"):
+            continue
+        if re.match(r"^\d+\s+", stripped):
+            reader_lines.append(stripped)
+
+    if reader_lines:
+        return {
+            "available": True,
+            "readers_detected": len(reader_lines),
+            "readers": reader_lines,
+            "status": "pass",
+            "detail": f"Detected {len(reader_lines)} PC/SC reader(s)",
+        }
+
+    return {
+        "available": True,
+        "readers_detected": 0,
+        "readers": [],
+        "status": "advisory",
+        "detail": combined or "No smart card readers reported",
+    }
+
+
+def collect_ss_listeners() -> dict[int, list[str]]:
+    """Query listening TCP sockets via ss (if available) to identify port owners."""
+    listeners: dict[int, list[str]] = {}
+    ss_bin = shutil.which("ss")
+    if not ss_bin:
+        return listeners
+
+    rc, out, _ = run_cmd([ss_bin, "-H", "-ltnp"])
+    if rc != 0:
+        rc, out, _ = run_cmd([ss_bin, "-H", "-ltn"])
+    if rc != 0 or not out:
+        return listeners
+
+    for line in out.splitlines():
+        cols = line.split()
+        if len(cols) < 4:
+            continue
+        local_addr = cols[3]
+        port_str = local_addr.rsplit(":", 1)[-1]
+        if not port_str.isdigit():
+            continue
+        port = int(port_str)
+        proc_info = " ".join(cols[5:]) if len(cols) > 5 else "listener active"
+        listeners.setdefault(port, []).append(proc_info)
+    return listeners
+
+
+def probe_loopback_port(port: int) -> bool:
+    """Return True if a TCP listener accepts connections on 127.0.0.1 or ::1."""
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.settimeout(0.15)
+                if sock.connect_ex((host, port)) == 0:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def check_dpi_ports() -> list[dict[str, Any]]:
+    """Scan primary (1585) and fallback (2095, 2568, 2868, 4587) DPI signer ports."""
+    ss_map = collect_ss_listeners()
+    results: list[dict[str, Any]] = []
+    known_signers = ("emsigner", "embridge", "nicdsign", "java", "proxkey", "mtoken")
+
+    for port, role in DPI_PORTS:
+        ss_procs = ss_map.get(port, [])
+        active = probe_loopback_port(port) or bool(ss_procs)
+        proc_text = "; ".join(ss_procs) if ss_procs else ""
+
+        if not active:
+            state = "free"
+            status = "pass"
+            detail = f"Port {port} is free and available ({role})"
+        elif any(tok in proc_text.lower() for tok in known_signers):
+            state = "signer_active"
+            status = "pass"
+            detail = f"Port {port} active signer listener ({proc_text})"
+        else:
+            state = "occupied"
+            status = "advisory"
+            detail = (
+                f"Port {port} already bound ({proc_text or 'active loopback listener'}) — "
+                "verify whether emSigner/emBridge or a colliding app owns it"
+            )
+
+        results.append(
+            {
+                "port": port,
+                "role": role,
+                "state": state,
+                "occupied": active,
+                "process": proc_text or None,
+                "status": status,
+                "detail": detail,
+            }
+        )
+    return results
+
+
+def check_cca_anchors() -> dict[str, Any]:
+    """Check whether CCA India Root CA trust anchors exist on the host."""
+    found: list[str] = []
+    if ANCHORS_DIR.is_dir():
+        for entry in sorted(ANCHORS_DIR.iterdir()):
+            if "cca" in entry.name.lower() or "kushagra-cca" in entry.name.lower():
+                found.append(str(entry))
+
+    return {
+        "anchors_dir": str(ANCHORS_DIR),
+        "cca_anchors": found,
+        "status": "pass" if found else "advisory",
+        "detail": (
+            f"Found {len(found)} CCA trust anchor(s) in {ANCHORS_DIR}"
+            if found
+            else "No CCA India Root CA anchor detected yet (download from https://cca.gov.in/ and run 'kushagra-india-dpi import-cca <cert>')"
+        ),
+    }
+
+
+def check_sidecar() -> dict[str, Any]:
+    """Inspect isolated Podman DPI sidecar container/image state if podman exists."""
+    podman_bin = shutil.which("podman")
+    if not podman_bin:
+        return {
+            "podman_available": False,
+            "image_present": False,
+            "container_state": "unavailable",
+            "status": "advisory",
+            "detail": "podman command not found",
+        }
+
+    rc_img, _, _ = run_cmd([podman_bin, "image", "exists", "localhost/kushagra-dpi-sidecar:latest"])
+    rc_ps, out_ps, _ = run_cmd(
+        [
+            podman_bin,
+            "ps",
+            "-a",
+            "--filter",
+            "name=^kushagra-dpi-sidecar$",
+            "--format",
+            "{{.State}}",
+        ]
+    )
+    container_state = out_ps.splitlines()[0].strip() if (rc_ps == 0 and out_ps) else "not_created"
+
+    return {
+        "podman_available": True,
+        "image_present": rc_img == 0,
+        "container_state": container_state,
+        "status": "pass" if container_state == "running" else "advisory",
+        "detail": (
+            f"kushagra-dpi-sidecar state={container_state}, "
+            f"image_built={rc_img == 0}"
+        ),
+    }
+
+
+def build_report() -> dict[str, Any]:
+    """Collect full read-only diagnostics into a structured report dictionary."""
+    pcscd = check_systemd_unit("pcscd.socket", user_scope=False)
+    p11_socket = check_p11_socket_endpoint()
+    opensc_so_exists = OPENSC_MODULE_PATH.is_file()
+    opensc_so = {
+        "path": str(OPENSC_MODULE_PATH),
+        "exists": opensc_so_exists,
+        "status": "pass" if opensc_so_exists else "advisory",
+        "detail": (
+            f"OpenSC PKCS#11 module present at {OPENSC_MODULE_PATH}"
+            if opensc_so_exists
+            else f"OpenSC PKCS#11 module missing at {OPENSC_MODULE_PATH}"
+        ),
+    }
+    flatpak_6740 = check_flatpak_bug_6740()
+    rhbz_1745920 = check_rhbz_1745920()
+    readers = check_opensc_readers()
+    ports = check_dpi_ports()
+    cca = check_cca_anchors()
+    sidecar = check_sidecar()
+
+    advisories = [
+        {
+            "id": "chromium-localhost-tls",
+            "title": "Chromium Localhost TLS & Private Network Access (PNA)",
+            "guidance": (
+                "Local GST/MCA/ITR/DGFT signers (ports 1585/2095/2568/2868/4587) serve "
+                "self-signed TLS on 127.0.0.1. Enable chrome://flags/#allow-insecure-localhost "
+                "(or visit https://127.0.0.1:1585 once to trust the session cert) and allow "
+                "Private Network Access prompts when HTTPS sites connect to loopback."
+            ),
+        },
+        {
+            "id": "kde-bug-510008",
+            "title": "KDE Bug 510008 (Flatpak Okular PDF DSC Validation)",
+            "guidance": (
+                "Flatpak Okular (org.kde.okular) hits KDE Bug 510008 when validating DSC PDF "
+                "digital signatures unless an NSS/Flatpak bridge or native Firefox / "
+                "Acrobat-bridge / WinApps is used."
+            ),
+        },
+        {
+            "id": "watchdata-proxkey-isolation",
+            "title": "Watchdata ProxKey & mToken Sidecar Boundary",
+            "guidance": (
+                "Watchdata ProxKey requires proprietary pcscd_wd which clashes with host pcscd "
+                "and immutable /usr. Run Watchdata ProxKey / mToken / emSigner / emBridge / "
+                "NICDSign inside 'kushagra-india-dpi sidecar setup' (--net=host, --device /dev/bus/usb)."
+            ),
+        },
+    ]
+
+    statuses = [
+        pcscd["status"],
+        p11_socket["status"],
+        opensc_so["status"],
+        flatpak_6740["status"],
+        rhbz_1745920["status"],
+        readers["status"],
+        cca["status"],
+        *[p["status"] for p in ports],
+    ]
+    if "fail" in statuses:
+        overall = "degraded"
+    elif "warn" in statuses or "advisory" in statuses:
+        overall = "advisory"
+    else:
+        overall = "healthy"
+
+    return {
+        "tool": "kushagra-dpi-doctor",
+        "overall_status": overall,
+        "checks": {
+            "pcscd_socket": pcscd,
+            "p11_kit_server_socket": p11_socket,
+            "opensc_pkcs11": opensc_so,
+            "flatpak_bug_6740": flatpak_6740,
+            "rhbz_1745920": rhbz_1745920,
+            "opensc_readers": readers,
+            "cca_root_anchors": cca,
+            "sidecar": sidecar,
+        },
+        "localhost_ports": ports,
+        "advisories": advisories,
+    }
+
+
+def status_tag(status: str) -> str:
+    """Format uniform console status tag."""
+    return {
+        "pass": "[PASS]",
+        "warn": "[WARN]",
+        "fail": "[FAIL]",
+        "advisory": "[INFO]",
+    }.get(status.lower(), "[INFO]")
+
+
+def print_human_report(report: dict[str, Any]) -> None:
+    """Render human-readable diagnostic summary to stdout."""
+    checks = report["checks"]
+    print("================================================================================")
+    print("                   Kushagra OS India DPI & DSC Diagnostics                      ")
+    print("================================================================================")
+    print(f"Overall Status: {report['overall_status'].upper()}")
+    print("")
+    print("--- Host Smartcard & PKCS#11 Stack ---")
+    for key in (
+        "pcscd_socket",
+        "p11_kit_server_socket",
+        "opensc_pkcs11",
+        "flatpak_bug_6740",
+        "rhbz_1745920",
+        "opensc_readers",
+        "cca_root_anchors",
+        "sidecar",
+    ):
+        item = checks[key]
+        print(f"  {status_tag(item['status'])} {key}: {item['detail']}")
+
+    if checks["opensc_readers"]["readers"]:
+        for reader in checks["opensc_readers"]["readers"]:
+            print(f"         Reader: {reader}")
+
+    print("")
+    print("--- Localhost Signer Ports (emSigner / emBridge / NICDSign) ---")
+    for port_entry in report["localhost_ports"]:
+        print(f"  {status_tag(port_entry['status'])} {port_entry['detail']}")
+
+    print("")
+    print("--- Browser & Compatibility Advisories ---")
+    for adv in report["advisories"]:
+        print(f"  * {adv['title']}:")
+        print(f"    {adv['guidance']}")
+    print("================================================================================")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse CLI arguments."""
+    parser = argparse.ArgumentParser(
+        prog="kushagra-dpi-doctor",
+        description="Read-only diagnostics for Kushagra OS Indian DSC tokens and DPI signers.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON diagnostic report.",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero if any warn/fail check is detected.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint."""
+    args = parse_args(argv)
+    report = build_report()
+
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print_human_report(report)
+
+    if args.strict:
+        checks = report["checks"]
+        has_issue = any(
+            item["status"] in {"warn", "fail"}
+            for item in [*checks.values(), *report["localhost_ports"]]
+        )
+        if has_issue:
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

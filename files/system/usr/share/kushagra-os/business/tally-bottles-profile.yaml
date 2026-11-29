@@ -1,0 +1,56 @@
+# Kushagra OS - TallyPrime 7.2 Bottles Compatibility Profile (8 GB Standard Tier)
+# Read and validated by /usr/bin/kushagra-tally-setup (`ujust setup-tally-bottles`).
+# Note: Never bundles proprietary TallyPrime installers or Windows/Microsoft binaries.
+
+Name: TallyPrime-7.2
+Environment: Application
+Runner: soda-9.0-1
+Arch: win64
+Target_Tier: 8gb_standard
+Min_Host_Ram_MiB: 7680
+Pro_CA_Escalation_Ram_MiB: 14848
+Pro_CA_Command: ujust setup-winapps
+
+Dependencies:
+  - vcrun2015
+  - dotnet48
+  - allfonts
+  - corefonts
+
+System_Fonts:
+  - Liberation Sans
+  - Liberation Serif
+  - Liberation Mono
+  - Noto Sans Devanagari
+
+Parameters:
+  dxvk: false
+  vkd3d: false
+  nvapi: false
+  renderer: gl
+  windows_version: win10
+  sandbox: false
+  take_focus: true
+
+CUPS_Bridge:
+  enabled: true
+  spooler_mode: wineps_cups
+  cups_socket: /run/cups/cups.sock
+  systemd_unit: cups.socket
+  flatpak_permissions:
+    - --socket=cups
+  supported_printers:
+    - CUPS thermal POS receipt and voucher printers
+    - CUPS laser and inkjet A4 invoice printers (IPP Everywhere / AirScan)
+
+Honest_Compatibility:
+  supported:
+    - Offline ledger accounting, inventory, daybooks, and company books
+    - GST returns JSON export (GSTR-1 / GSTR-3B) for manual GST portal upload
+    - CUPS thermal POS and laser voucher printing via Wine PostScript/CUPS bridge
+    - Built-in Tally XML and PDF report export with Liberation + Noto Sans Devanagari fonts
+  unsupported_or_fragile:
+    - No native Windows Excel COM automation export
+    - No Microsoft Print to PDF + USB DSC PDF signing workflow
+    - Fragile Chromium/WebView2 Embedded GST and Connected Banking flows
+  escalation_guide: /usr/share/kushagra-os/business/winapps-ca-guide.md

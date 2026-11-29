@@ -1,0 +1,1063 @@
+#!/usr/bin/env python3
+"""Kushagra OS S0ix Power, Display & Battery Persistence Diagnostic (kushagra-s0ix-audit).
+
+Read-only audit inspecting:
+- Hardware vs VM / no-PMC environment (safe exit 0 inside VMs with environment="vm_or_no_pmc")
+- PMC driver (amd_pmc vs intel_pmc_core) and cpu scaling driver (amd-pstate / intel_pstate)
+- /sys/power/mem_sleep and Hard Guard #1 (never force 'deep' sleep on AMD S0ix)
+- /etc/modprobe.d/* and Hard Guard #2 (never block e1000e on Intel S0ix)
+- tuned-ppd / powerprofilesctl / tuned-adm active power profile
+- /sys/class/drm/*/amdgpu/* (ABM panel_power_savings, DPM/PerfOpt, HDMI 2.1 FRL notes)
+- /sys/class/power_supply/BAT*/charge_control_end_threshold & KDE Bug 450551 persistence
+- Qt/GTK/Konsole cursor-blink idle wakeup reduction & Intel GPU RC6 residency hints
+- Secure Boot & /sys/kernel/security/lockdown debugfs / suspend-then-hibernate warnings
+"""
+
+from __future__ import annotations
+
+import argparse
+import configparser
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+
+DEFAULT_BATTERY_CONF = Path("/etc/kushagra-battery-limit.conf")
+DEFAULT_ABM_CONF = Path("/etc/kushagra-os/amd-abm.conf")
+
+
+def read_text_safe(path: Path) -> str | None:
+    """Read UTF-8 text from a sysfs/procfs/config file without raising."""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+
+
+def read_int_safe(path: Path) -> int | None:
+    """Read an integer value from a file, returning None if absent/unreadable."""
+    raw = read_text_safe(path)
+    if raw is None:
+        return None
+    try:
+        return int(raw.splitlines()[0].strip())
+    except (ValueError, IndexError):
+        return None
+
+
+def run_cmd_safe(argv: list[str], timeout: float = 3.0) -> tuple[int, str, str]:
+    """Run an external diagnostic command without shell=True and never raise."""
+    exe = shutil.which(argv[0])
+    if not exe:
+        return 127, "", f"{argv[0]} not found"
+    try:
+        proc = subprocess.run(
+            [exe, *argv[1:]],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", str(exc)
+
+
+def parse_kernel_version(release: str) -> tuple[int, int]:
+    """Extract (major, minor) from uname release string."""
+    match = re.match(r"^(\d+)\.(\d+)", release.strip())
+    if not match:
+        return 0, 0
+    return int(match.group(1)), int(match.group(2))
+
+
+def detect_cpu_info(proc_cpuinfo: Path, sys_root: Path) -> dict[str, Any]:
+    """Inspect CPU vendor, model, hypervisor flag, and cpufreq scaling driver."""
+    vendor_id = "unknown"
+    model_name = "unknown"
+    has_hypervisor_flag = False
+
+    raw_cpu = read_text_safe(proc_cpuinfo) or ""
+    for line in raw_cpu.splitlines():
+        if ":" not in line:
+            continue
+        key, val = [part.strip() for part in line.split(":", 1)]
+        if key == "vendor_id" and vendor_id == "unknown":
+            vendor_id = val
+        elif key == "model name" and model_name == "unknown":
+            model_name = val
+        elif key == "flags":
+            tokens = set(val.split())
+            if "hypervisor" in tokens:
+                has_hypervisor_flag = True
+
+    if vendor_id == "AuthenticAMD":
+        vendor = "amd"
+    elif vendor_id == "GenuineIntel":
+        vendor = "intel"
+    else:
+        vendor = "unknown"
+
+    cpufreq_dir = sys_root / "devices" / "system" / "cpu" / "cpu0" / "cpufreq"
+    scaling_driver = read_text_safe(cpufreq_dir / "scaling_driver") or "unavailable"
+    epp = read_text_safe(cpufreq_dir / "energy_performance_preference")
+    amd_pstate_status = read_text_safe(
+        sys_root / "devices" / "system" / "cpu" / "amd_pstate" / "status"
+    )
+
+    return {
+        "vendor_id": vendor_id,
+        "vendor": vendor,
+        "model_name": model_name,
+        "has_hypervisor_flag": has_hypervisor_flag,
+        "scaling_driver": scaling_driver,
+        "amd_pstate_status": amd_pstate_status,
+        "epp": epp,
+    }
+
+
+def detect_virtualization_and_pmc(
+    sys_root: Path, proc_modules: Path, has_hypervisor_flag: bool
+) -> dict[str, Any]:
+    """Detect VM environment and amd_pmc / intel_pmc_core presence."""
+    virt_name = "none"
+    is_vm = False
+
+    rc, out, _ = run_cmd_safe(["systemd-detect-virt", "--vm"])
+    if rc == 0 and out and out != "none":
+        is_vm = True
+        virt_name = out.splitlines()[0].strip()
+    elif rc == 1 and out == "none":
+        is_vm = False
+    else:
+        dmi_dir = sys_root / "class" / "dmi" / "id"
+        dmi_blob = " ".join(
+            filter(
+                None,
+                [
+                    read_text_safe(dmi_dir / "sys_vendor"),
+                    read_text_safe(dmi_dir / "product_name"),
+                    read_text_safe(dmi_dir / "board_name"),
+                ],
+            )
+        ).lower()
+        for marker, label in (
+            ("qemu", "qemu"),
+            ("kvm", "kvm"),
+            ("bochs", "bochs"),
+            ("vmware", "vmware"),
+            ("virtualbox", "oracle"),
+            ("xen", "xen"),
+            ("parallels", "parallels"),
+            ("virtual machine", "microsoft"),
+        ):
+            if marker in dmi_blob:
+                is_vm = True
+                virt_name = label
+                break
+        if not is_vm and has_hypervisor_flag:
+            is_vm = True
+            virt_name = "hypervisor"
+
+    modules_raw = read_text_safe(proc_modules) or ""
+    loaded_modules = {
+        line.split()[0] for line in modules_raw.splitlines() if line.strip()
+    }
+
+    platform_dir = sys_root / "devices" / "platform"
+    platform_entries = []
+    if platform_dir.is_dir():
+        try:
+            platform_entries = [p.name for p in platform_dir.iterdir()]
+        except OSError:
+            platform_entries = []
+
+    amd_pmc_present = (
+        (sys_root / "module" / "amd_pmc").is_dir()
+        or "amd_pmc" in loaded_modules
+        or (sys_root / "bus" / "platform" / "drivers" / "amd_pmc").is_dir()
+        or any(name.startswith("AMDI000") for name in platform_entries)
+    )
+    intel_pmc_core_present = (
+        (sys_root / "module" / "intel_pmc_core").is_dir()
+        or "intel_pmc_core" in loaded_modules
+        or (sys_root / "bus" / "platform" / "drivers" / "intel_pmc_core").is_dir()
+        or any(name.startswith("INT33A1") for name in platform_entries)
+    )
+
+    if amd_pmc_present:
+        pmc_driver = "amd_pmc"
+    elif intel_pmc_core_present:
+        pmc_driver = "intel_pmc_core"
+    else:
+        pmc_driver = "none"
+
+    if is_vm or pmc_driver == "none":
+        environment = "vm_or_no_pmc"
+    elif pmc_driver == "amd_pmc":
+        environment = "bare_metal_amd_pmc"
+    else:
+        environment = "bare_metal_intel_pmc"
+
+    return {
+        "environment": environment,
+        "is_vm": is_vm,
+        "virtualization": virt_name,
+        "pmc_driver": pmc_driver,
+        "amd_pmc_present": amd_pmc_present,
+        "intel_pmc_core_present": intel_pmc_core_present,
+    }
+
+
+def extract_mem_sleep_default(tokens: list[str]) -> str | None:
+    """Return value of any mem_sleep_default=<val> kernel arg token."""
+    for tok in tokens:
+        cleaned = tok.strip().strip('"').strip("'")
+        if cleaned.startswith("mem_sleep_default="):
+            return cleaned.split("=", 1)[1].strip().lower()
+    return None
+
+
+def inspect_sleep_state(
+    sys_root: Path, proc_cmdline: Path, etc_root: Path, kargs_dir: Path
+) -> dict[str, Any]:
+    """Inspect /sys/power/mem_sleep, /sys/power/state, /sys/power/disk, and cmdline/kargs."""
+    mem_sleep_raw = read_text_safe(sys_root / "power" / "mem_sleep")
+    available_modes: list[str] = []
+    active_mode = "unavailable"
+    if mem_sleep_raw:
+        for tok in mem_sleep_raw.split():
+            if tok.startswith("[") and tok.endswith("]") and len(tok) > 2:
+                mode_name = tok[1:-1]
+                active_mode = mode_name
+                available_modes.append(mode_name)
+            else:
+                available_modes.append(tok)
+        if active_mode == "unavailable" and len(available_modes) == 1:
+            active_mode = available_modes[0]
+
+    cmdline_raw = read_text_safe(proc_cmdline) or ""
+    cmdline_default = extract_mem_sleep_default(cmdline_raw.split())
+
+    etc_cmdline_raw = read_text_safe(etc_root / "kernel" / "cmdline") or ""
+    etc_cmdline_default = extract_mem_sleep_default(etc_cmdline_raw.split())
+
+    kargs_defaults: list[str] = []
+    if kargs_dir.is_dir():
+        for toml_path in sorted(kargs_dir.glob("*.toml")):
+            content = read_text_safe(toml_path) or ""
+            for match in re.finditer(r"mem_sleep_default=([A-Za-z0-9_-]+)", content):
+                kargs_defaults.append(f"{toml_path}:{match.group(1).lower()}")
+
+    power_states_raw = read_text_safe(sys_root / "power" / "state") or ""
+    power_states = power_states_raw.split() if power_states_raw else []
+    disk_modes_raw = read_text_safe(sys_root / "power" / "disk") or ""
+    disk_modes = disk_modes_raw.split() if disk_modes_raw else []
+
+    return {
+        "mem_sleep_raw": mem_sleep_raw,
+        "active_mode": active_mode,
+        "available_modes": available_modes,
+        "cmdline_mem_sleep_default": cmdline_default or etc_cmdline_default,
+        "kargs_mem_sleep_default": kargs_defaults,
+        "power_states": power_states,
+        "disk_modes": disk_modes,
+    }
+
+
+def audit_e1000e_modprobe(sys_root: Path, etc_root: Path) -> dict[str, Any]:
+    """Audit /etc/modprobe.d/* for blocked e1000e and inspect active e1000e PCI devices."""
+    modprobe_dir = etc_root / "modprobe.d"
+    blocked_entries: list[dict[str, Any]] = []
+
+    if modprobe_dir.is_dir():
+        for conf_path in sorted(modprobe_dir.iterdir()):
+            if not conf_path.is_file():
+                continue
+            raw = read_text_safe(conf_path)
+            if not raw:
+                continue
+            for line_no, line in enumerate(raw.splitlines(), 1):
+                clean = line.split("#", 1)[0].strip()
+                if not clean:
+                    continue
+                parts = clean.split()
+                if len(parts) >= 2 and parts[0] == "blacklist" and parts[1] == "e1000e":
+                    blocked_entries.append(
+                        {"file": str(conf_path), "line": line_no, "directive": clean}
+                    )
+                elif (
+                    len(parts) >= 3
+                    and parts[0] == "install"
+                    and parts[1] == "e1000e"
+                    and any(
+                        tok in parts[2:]
+                        for tok in ("/bin/false", "/usr/bin/false", "/bin/true", "/usr/bin/true", "false", "true")
+                    )
+                ):
+                    blocked_entries.append(
+                        {"file": str(conf_path), "line": line_no, "directive": clean}
+                    )
+
+    e1000e_pci_devices: list[dict[str, Any]] = []
+    pci_devices_dir = sys_root / "bus" / "pci" / "devices"
+    if pci_devices_dir.is_dir():
+        try:
+            dev_dirs = sorted(pci_devices_dir.iterdir())
+        except OSError:
+            dev_dirs = []
+        for dev_dir in dev_dirs:
+            uevent = read_text_safe(dev_dir / "uevent") or ""
+            driver_link = dev_dir / "driver"
+            driver_name = ""
+            try:
+                if driver_link.is_symlink():
+                    driver_name = driver_link.resolve().name
+            except OSError:
+                driver_name = ""
+            if driver_name == "e1000e" or "DRIVER=e1000e" in uevent:
+                e1000e_pci_devices.append(
+                    {
+                        "bdf": dev_dir.name,
+                        "power_control": read_text_safe(dev_dir / "power" / "control"),
+                        "runtime_status": read_text_safe(dev_dir / "power" / "runtime_status"),
+                    }
+                )
+
+    e1000e_driver_present = (
+        (sys_root / "module" / "e1000e").is_dir()
+        or (sys_root / "bus" / "pci" / "drivers" / "e1000e").is_dir()
+        or len(e1000e_pci_devices) > 0
+    )
+
+    return {
+        "e1000e_driver_present": e1000e_driver_present,
+        "e1000e_pci_devices": e1000e_pci_devices,
+        "blocked_entries": blocked_entries,
+    }
+
+
+def inspect_power_profiles() -> dict[str, Any]:
+    """Query tuned-ppd / powerprofilesctl / tuned-adm power profile state."""
+    backend = "unavailable"
+    tuned_ppd_active = False
+
+    if shutil.which("systemctl"):
+        for svc, label in (
+            ("tuned-ppd.service", "tuned-ppd"),
+            ("power-profiles-daemon.service", "power-profiles-daemon"),
+            ("tuned.service", "tuned"),
+        ):
+            rc, out, _ = run_cmd_safe(["systemctl", "is-active", svc])
+            if rc == 0 and out == "active":
+                backend = label
+                if label == "tuned-ppd":
+                    tuned_ppd_active = True
+                break
+
+    active_profile = "unknown"
+    available_profiles: list[str] = []
+
+    if shutil.which("powerprofilesctl"):
+        rc_get, out_get, _ = run_cmd_safe(["powerprofilesctl", "get"])
+        if rc_get == 0 and out_get:
+            active_profile = out_get.splitlines()[0].strip()
+            if backend == "unavailable":
+                backend = "powerprofilesctl"
+        rc_list, out_list, _ = run_cmd_safe(["powerprofilesctl", "list"])
+        if rc_list == 0 and out_list:
+            for line in out_list.splitlines():
+                match = re.match(r"^\s*\*?\s*([A-Za-z0-9_-]+):\s*$", line)
+                if match:
+                    available_profiles.append(match.group(1))
+
+    if active_profile == "unknown" and shutil.which("tuned-adm"):
+        rc_ta, out_ta, _ = run_cmd_safe(["tuned-adm", "active"])
+        if rc_ta == 0 and out_ta:
+            if ":" in out_ta:
+                active_profile = out_ta.split(":", 1)[1].strip()
+            else:
+                active_profile = out_ta.strip()
+            if backend == "unavailable":
+                backend = "tuned"
+
+    return {
+        "backend": backend,
+        "tuned_ppd_active": tuned_ppd_active,
+        "active_profile": active_profile,
+        "available_profiles": available_profiles,
+    }
+
+
+def read_ini_key(path: Path, section: str, key: str) -> str | None:
+    """Read a key from a KDE/GTK/Konsole INI-style config file safely."""
+    if not path.is_file():
+        return None
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    try:
+        cp.read(path, encoding="utf-8")
+    except (configparser.Error, OSError):
+        return None
+    if cp.has_option(section, key):
+        return cp.get(section, key).strip()
+    return None
+
+
+def inspect_cursor_blink(
+    etc_root: Path, user_config_dir: Path, user_data_dir: Path
+) -> dict[str, Any]:
+    """Inspect Qt/KDE, GTK3/4, and Konsole cursor blink wakeup reduction settings."""
+    kde_val = read_ini_key(user_config_dir / "kdeglobals", "KDE", "CursorBlinkRate")
+    if kde_val is None:
+        kde_val = read_ini_key(etc_root / "xdg" / "kdeglobals", "KDE", "CursorBlinkRate")
+
+    gtk3_val = read_ini_key(
+        user_config_dir / "gtk-3.0" / "settings.ini", "Settings", "gtk-cursor-blink"
+    )
+    if gtk3_val is None:
+        gtk3_val = read_ini_key(
+            etc_root / "xdg" / "gtk-3.0" / "settings.ini", "Settings", "gtk-cursor-blink"
+        )
+
+    gtk4_val = read_ini_key(
+        user_config_dir / "gtk-4.0" / "settings.ini", "Settings", "gtk-cursor-blink"
+    )
+
+    konsole_val: str | None = None
+    konsole_dir = user_data_dir / "konsole"
+    default_prof = read_ini_key(user_config_dir / "konsolerc", "Desktop Entry", "DefaultProfile")
+    if default_prof and (konsole_dir / default_prof).is_file():
+        konsole_val = read_ini_key(
+            konsole_dir / default_prof, "Terminal Features", "BlinkingCursorEnabled"
+        )
+    elif konsole_dir.is_dir():
+        for prof in sorted(konsole_dir.glob("*.profile")):
+            val = read_ini_key(prof, "Terminal Features", "BlinkingCursorEnabled")
+            if val is not None:
+                konsole_val = val
+                break
+
+    kde_zero = kde_val == "0"
+    gtk_off = (gtk3_val or "").lower() in ("0", "false")
+    low_wakeup_optimized = kde_zero and gtk_off
+
+    return {
+        "kde_cursor_blink_rate": kde_val,
+        "gtk3_cursor_blink": gtk3_val,
+        "gtk4_cursor_blink": gtk4_val,
+        "konsole_blinking_cursor": konsole_val,
+        "low_wakeup_optimized": low_wakeup_optimized,
+    }
+
+
+def inspect_display_and_gpu(
+    sys_root: Path,
+    etc_root: Path,
+    user_config_dir: Path,
+    user_data_dir: Path,
+    kernel_7_4_plus: bool,
+) -> dict[str, Any]:
+    """Inspect AMDGPU ABM/PerfOpt/HDMI 2.1 FRL sysfs, Intel RC6, and cursor blink."""
+    drm_dir = sys_root / "class" / "drm"
+    amdgpu_present = (sys_root / "module" / "amdgpu").is_dir()
+    intel_gpu_present = (sys_root / "module" / "i915").is_dir() or (
+        sys_root / "module" / "xe"
+    ).is_dir()
+
+    abm_nodes: list[dict[str, Any]] = []
+    amdgpu_sysfs_attrs: list[dict[str, Any]] = []
+    dpm_levels: list[dict[str, Any]] = []
+    pp_power_profiles: list[dict[str, Any]] = []
+    hdmi_connectors: list[dict[str, Any]] = []
+    intel_rc6: list[dict[str, Any]] = []
+
+    if drm_dir.is_dir():
+        try:
+            entries = sorted(drm_dir.iterdir())
+        except OSError:
+            entries = []
+
+        for entry in entries:
+            name = entry.name
+            if re.fullmatch(r"card\d+", name):
+                vendor_hex = (read_text_safe(entry / "device" / "vendor") or "").lower()
+                if vendor_hex == "0x1002":
+                    amdgpu_present = True
+                    dpm_path = entry / "device" / "power_dpm_force_performance_level"
+                    if dpm_path.exists():
+                        dpm_levels.append(
+                            {"card": name, "path": str(dpm_path), "level": read_text_safe(dpm_path)}
+                        )
+                    pp_path = entry / "device" / "pp_power_profile_mode"
+                    if pp_path.exists():
+                        pp_raw = read_text_safe(pp_path) or ""
+                        active_mode_line = next(
+                            (ln.strip() for ln in pp_raw.splitlines() if "*" in ln), None
+                        )
+                        pp_power_profiles.append(
+                            {"card": name, "path": str(pp_path), "active_mode": active_mode_line}
+                        )
+                elif vendor_hex == "0x8086":
+                    intel_gpu_present = True
+                    for rc6_cand in (
+                        entry / "gt" / "gt0" / "rc6_residency_ms",
+                        entry / "power" / "rc6_residency_ms",
+                    ):
+                        if rc6_cand.exists():
+                            intel_rc6.append(
+                                {
+                                    "card": name,
+                                    "path": str(rc6_cand),
+                                    "residency_ms": read_int_safe(rc6_cand),
+                                }
+                            )
+                            break
+
+            amdgpu_sub = entry / "amdgpu"
+            if amdgpu_sub.is_dir():
+                amdgpu_present = True
+                try:
+                    attrs = sorted(amdgpu_sub.iterdir())
+                except OSError:
+                    attrs = []
+                for attr in attrs:
+                    val = read_text_safe(attr)
+                    amdgpu_sysfs_attrs.append(
+                        {"connector": name, "attr": attr.name, "path": str(attr), "value": val}
+                    )
+                    if attr.name == "panel_power_savings":
+                        abm_nodes.append(
+                            {
+                                "connector": name,
+                                "path": str(attr),
+                                "value": read_int_safe(attr),
+                            }
+                        )
+
+            if "-HDMI-" in name:
+                status_val = read_text_safe(entry / "status")
+                max_bpc = read_text_safe(entry / "max_bpc")
+                modes_raw = read_text_safe(entry / "modes") or ""
+                top_mode = modes_raw.splitlines()[0].strip() if modes_raw else None
+                hdmi_connectors.append(
+                    {
+                        "connector": name,
+                        "status": status_val,
+                        "max_bpc": max_bpc,
+                        "top_mode": top_mode,
+                    }
+                )
+
+    abm_opt_in = False
+    abm_conf_raw = read_text_safe(etc_root / "kushagra-os" / "amd-abm.conf") or ""
+    for line in abm_conf_raw.splitlines():
+        clean = line.split("#", 1)[0].strip()
+        if clean.startswith("ABM_OPT_IN="):
+            abm_opt_in = clean.split("=", 1)[1].strip().lower() in ("true", "1", "yes", "on")
+
+    cursor_blink = inspect_cursor_blink(etc_root, user_config_dir, user_data_dir)
+
+    return {
+        "amdgpu_present": amdgpu_present,
+        "intel_gpu_present": intel_gpu_present,
+        "abm_opt_in": abm_opt_in,
+        "abm_nodes": abm_nodes,
+        "amdgpu_sysfs_attrs": amdgpu_sysfs_attrs,
+        "amd_perfopt": {
+            "kernel_7_4_or_newer": kernel_7_4_plus,
+            "dpm_levels": dpm_levels,
+            "pp_power_profile_nodes": pp_power_profiles,
+            "hdmi_connectors": hdmi_connectors,
+            "hdmi_frl_note": (
+                "Linux 7.4+ kernel active; AMDGPU HDMI 2.1 FRL / PerfOpt depends on connected sink and board firmware."
+                if kernel_7_4_plus
+                else "Kernel < 7.4 detected; Linux 7.4+ display/HDMI 2.1 FRL & AMD PerfOpt updates not present."
+            ),
+        },
+        "intel_rc6_residency_ms": intel_rc6,
+        "cursor_blink": cursor_blink,
+    }
+
+
+def inspect_battery_limit(sys_root: Path, etc_root: Path) -> dict[str, Any]:
+    """Inspect /etc/kushagra-battery-limit.conf, systemd service, and BAT* sysfs."""
+    conf_path = etc_root / "kushagra-battery-limit.conf"
+    enabled = True
+    configured_percent: int | None = 80
+
+    raw_conf = read_text_safe(conf_path)
+    if raw_conf is not None:
+        for line in raw_conf.splitlines():
+            clean = line.split("#", 1)[0].strip()
+            if "=" not in clean:
+                continue
+            key, val = [part.strip().strip('"').strip("'") for part in clean.split("=", 1)]
+            if key == "CHARGE_LIMIT_ENABLED":
+                enabled = val.lower() in ("true", "1", "yes", "on")
+            elif key == "CHARGE_LIMIT_PERCENT":
+                try:
+                    configured_percent = int(val)
+                except ValueError:
+                    configured_percent = None
+
+    service_enabled = "unavailable"
+    service_active = "unavailable"
+    if shutil.which("systemctl"):
+        _, out_en, _ = run_cmd_safe(["systemctl", "is-enabled", "kushagra-battery-limit.service"])
+        if out_en:
+            service_enabled = out_en.splitlines()[0].strip()
+        _, out_act, _ = run_cmd_safe(["systemctl", "is-active", "kushagra-battery-limit.service"])
+        if out_act:
+            service_active = out_act.splitlines()[0].strip()
+
+    ps_dir = sys_root / "class" / "power_supply"
+    sysfs_nodes: list[dict[str, Any]] = []
+    if ps_dir.is_dir():
+        try:
+            bat_dirs = sorted(p for p in ps_dir.iterdir() if p.name.startswith("BAT"))
+        except OSError:
+            bat_dirs = []
+        for bat_dir in bat_dirs:
+            thresh_path = bat_dir / "charge_control_end_threshold"
+            if thresh_path.exists():
+                sysfs_nodes.append(
+                    {
+                        "battery": bat_dir.name,
+                        "path": str(thresh_path),
+                        "end_threshold": read_int_safe(thresh_path),
+                        "status": read_text_safe(bat_dir / "status"),
+                        "capacity": read_int_safe(bat_dir / "capacity"),
+                    }
+                )
+
+    persisted: bool | None = None
+    if sysfs_nodes and enabled and configured_percent is not None:
+        all_match = all(n["end_threshold"] == configured_percent for n in sysfs_nodes)
+        persisted = all_match and service_enabled == "enabled"
+
+    return {
+        "config_path": str(conf_path),
+        "config_present": conf_path.is_file(),
+        "config_enabled": enabled,
+        "configured_percent": configured_percent,
+        "service_enabled": service_enabled,
+        "service_active": service_active,
+        "sysfs_nodes": sysfs_nodes,
+        "kde_bug_450551_persisted": persisted,
+    }
+
+
+def inspect_security_and_lockdown(sys_root: Path) -> dict[str, Any]:
+    """Inspect UEFI Secure Boot and /sys/kernel/security/lockdown restrictions."""
+    uefi = (sys_root / "firmware" / "efi").is_dir()
+    sb_state = "unknown"
+    if not uefi:
+        sb_state = "unsupported"
+    else:
+        if shutil.which("mokutil"):
+            _, out, _ = run_cmd_safe(["mokutil", "--sb-state"])
+            low = out.lower()
+            if "secureboot enabled" in low:
+                sb_state = "enabled"
+            elif "secureboot disabled" in low:
+                sb_state = "disabled"
+        if sb_state == "unknown" and shutil.which("bootctl"):
+            _, out, _ = run_cmd_safe(["bootctl", "--no-pager", "status"])
+            low = out.lower()
+            if re.search(r"secure boot:\s*enabled", low):
+                sb_state = "enabled"
+            elif re.search(r"secure boot:\s*disabled", low):
+                sb_state = "disabled"
+        if sb_state == "unknown":
+            efivars = sys_root / "firmware" / "efi" / "efivars"
+            if efivars.is_dir():
+                for sb_var in sorted(efivars.glob("SecureBoot-*")):
+                    try:
+                        raw = sb_var.read_bytes()
+                        if len(raw) >= 5:
+                            sb_state = "enabled" if raw[4] == 1 else "disabled"
+                            break
+                    except OSError:
+                        pass
+
+    lockdown_raw = read_text_safe(sys_root / "kernel" / "security" / "lockdown") or "unavailable"
+    lockdown_mode = "unavailable"
+    match = re.search(r"\[([A-Za-z0-9_-]+)\]", lockdown_raw)
+    if match:
+        lockdown_mode = match.group(1)
+    elif lockdown_raw != "unavailable":
+        lockdown_mode = lockdown_raw
+
+    lockdown_active = lockdown_mode in ("integrity", "confidentiality")
+    debugfs_restricted = lockdown_active or sb_state == "enabled"
+    hibernation_restricted = lockdown_active or sb_state == "enabled"
+
+    warning = None
+    if debugfs_restricted:
+        warning = (
+            f"Secure Boot ({sb_state}) / kernel lockdown ([{lockdown_mode}]) restricts "
+            "/sys/kernel/debug (debugfs s0ix residency counters) and unsigned/unencrypted "
+            "suspend-then-hibernate hibernation images; s2idle S0ix sleep still functions."
+        )
+
+    return {
+        "uefi": uefi,
+        "secure_boot_state": sb_state,
+        "lockdown_raw": lockdown_raw,
+        "lockdown_mode": lockdown_mode,
+        "debugfs_s0ix_restricted": debugfs_restricted,
+        "hibernation_restricted": hibernation_restricted,
+        "warning": warning,
+    }
+
+
+def evaluate_findings(report: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Evaluate Hard Guards #1/#2 and all subsystem health findings."""
+    findings: list[dict[str, str]] = []
+    cpu = report["cpu"]
+    virt = report["virtualization_pmc"]
+    sleep = report["sleep"]
+    e1000e = report["e1000e"]
+    ppd = report["power_profiles"]
+    disp = report["display_and_gpu"]
+    bat = report["battery_limit"]
+    sec = report["security_and_lockdown"]
+
+    # Hard Guard #1: Never force deep sleep on AMD S0ix
+    is_amd = cpu["vendor"] == "amd" or virt["amd_pmc_present"]
+    cmdline_def = sleep["cmdline_mem_sleep_default"]
+    kargs_deep = [k for k in sleep["kargs_mem_sleep_default"] if k.endswith(":deep")]
+    if is_amd and (sleep["active_mode"] == "deep" or cmdline_def == "deep" or kargs_deep):
+        hg1_status = "FAIL"
+        hg1_detail = (
+            "HARD GUARD #1 VIOLATION: S3 'deep' sleep is active or forced on AMD S0ix hardware "
+            "(breaks amd_pmc sleep/wake). Remove any mem_sleep_default kernel override forcing 'deep'."
+        )
+    elif cmdline_def == "deep" or kargs_deep:
+        hg1_status = "WARN"
+        hg1_detail = (
+            "Kernel parameter mem_sleep_default is forcing 'deep'. Verify non-AMD hardware supports S3; "
+            "never force 'deep' on AMD S0ix systems."
+        )
+    elif sleep["active_mode"] == "s2idle":
+        hg1_status = "PASS"
+        hg1_detail = "mem_sleep active mode is [s2idle]; no 'deep' sleep override detected."
+    elif sleep["active_mode"] == "deep" and virt["intel_pmc_core_present"]:
+        hg1_status = "WARN"
+        hg1_detail = "Intel intel_pmc_core present while mem_sleep is [deep]; check BIOS sleep mode if S0ix expected."
+    else:
+        hg1_status = "INFO"
+        hg1_detail = f"mem_sleep={sleep['active_mode']} (environment={virt['environment']})."
+    findings.append({"id": "hard_guard_1_amd_s0ix_mem_sleep", "status": hg1_status, "message": hg1_detail})
+
+    # Hard Guard #2: Never block e1000e module in /etc/modprobe.d/*
+    if e1000e["blocked_entries"]:
+        files_str = ", ".join(f"{e['file']}:{e['line']}" for e in e1000e["blocked_entries"])
+        hg2_status = "FAIL"
+        hg2_detail = (
+            f"HARD GUARD #2 VIOLATION: e1000e is blocked in /etc/modprobe.d ({files_str}). "
+            "Intel S0ix requires e1000e bound to power-gate the GbE PHY into D3cold; removing the block prevents SLP_S0 traps."
+        )
+    else:
+        hg2_status = "PASS"
+        if e1000e["e1000e_pci_devices"]:
+            devs = ", ".join(
+                f"{d['bdf']}(ctrl={d['power_control']})" for d in e1000e["e1000e_pci_devices"]
+            )
+            hg2_detail = f"No e1000e blacklist in /etc/modprobe.d/*; bound PCI device(s): {devs}."
+        else:
+            hg2_detail = "No e1000e modprobe blacklist detected in /etc/modprobe.d/*."
+    findings.append({"id": "hard_guard_2_e1000e_modprobe", "status": hg2_status, "message": hg2_detail})
+
+    # CPU scaling driver
+    drv = cpu["scaling_driver"]
+    if virt["environment"] == "vm_or_no_pmc" and drv == "unavailable":
+        findings.append(
+            {
+                "id": "cpu_scaling_driver",
+                "status": "INFO",
+                "message": "cpufreq scaling_driver unavailable (VM / virtualized CPU).",
+            }
+        )
+    elif cpu["vendor"] == "amd":
+        if drv == "amd-pstate-epp":
+            findings.append(
+                {
+                    "id": "cpu_scaling_driver",
+                    "status": "PASS",
+                    "message": f"AMD scaling driver is {drv} (status={cpu['amd_pstate_status']}, epp={cpu['epp']}).",
+                }
+            )
+        else:
+            findings.append(
+                {
+                    "id": "cpu_scaling_driver",
+                    "status": "WARN",
+                    "message": f"AMD CPU using scaling_driver={drv} (expected amd-pstate-epp for optimal S0ix efficiency).",
+                }
+            )
+    elif cpu["vendor"] == "intel":
+        st = "PASS" if drv == "intel_pstate" else "WARN"
+        findings.append(
+            {
+                "id": "cpu_scaling_driver",
+                "status": st,
+                "message": f"Intel scaling driver is {drv} (epp={cpu['epp']}).",
+            }
+        )
+    else:
+        findings.append(
+            {
+                "id": "cpu_scaling_driver",
+                "status": "INFO",
+                "message": f"CPU scaling driver: {drv}.",
+            }
+        )
+
+    # tuned-ppd / powerprofilesctl
+    if ppd["tuned_ppd_active"] or (ppd["backend"] != "unavailable" and ppd["active_profile"] != "unknown"):
+        findings.append(
+            {
+                "id": "power_profile_daemon",
+                "status": "PASS",
+                "message": f"Power profile backend '{ppd['backend']}' active (profile={ppd['active_profile']}).",
+            }
+        )
+    else:
+        findings.append(
+            {
+                "id": "power_profile_daemon",
+                "status": "INFO" if virt["environment"] == "vm_or_no_pmc" else "WARN",
+                "message": f"Power profile backend unavailable or inactive (backend={ppd['backend']}, profile={ppd['active_profile']}).",
+            }
+        )
+
+    # Battery charge limit & KDE Bug 450551
+    if not bat["sysfs_nodes"]:
+        findings.append(
+            {
+                "id": "battery_charge_limit",
+                "status": "INFO",
+                "message": "No battery charge_control_end_threshold sysfs node present (VM, desktop, or unsupported EC).",
+            }
+        )
+    elif bat["kde_bug_450551_persisted"] is True:
+        vals = ", ".join(f"{n['battery']}={n['end_threshold']}%" for n in bat["sysfs_nodes"])
+        findings.append(
+            {
+                "id": "battery_charge_limit",
+                "status": "PASS",
+                "message": f"KDE Bug 450551 persistence verified: kushagra-battery-limit.service enabled ({vals}).",
+            }
+        )
+    else:
+        vals = ", ".join(f"{n['battery']}={n['end_threshold']}%" for n in bat["sysfs_nodes"])
+        findings.append(
+            {
+                "id": "battery_charge_limit",
+                "status": "WARN",
+                "message": (
+                    f"Battery threshold mismatch or service disabled (sysfs={vals}, "
+                    f"configured={bat['configured_percent']}%, service_enabled={bat['service_enabled']}). "
+                    "Run 'ujust tune-laptop-battery apply' to persist across reboots."
+                ),
+            }
+        )
+
+    # Display / AMDGPU ABM / PerfOpt / RC6 cursor-blink
+    if disp["amdgpu_present"]:
+        abm_str = ", ".join(f"{n['connector']}={n['value']}" for n in disp["abm_nodes"]) or "none"
+        findings.append(
+            {
+                "id": "amdgpu_display_perfopt",
+                "status": "PASS" if disp["amd_perfopt"]["kernel_7_4_or_newer"] else "INFO",
+                "message": (
+                    f"AMDGPU detected (ABM opt_in={disp['abm_opt_in']}, nodes={abm_str}). "
+                    f"{disp['amd_perfopt']['hdmi_frl_note']}"
+                ),
+            }
+        )
+    if disp["cursor_blink"]["low_wakeup_optimized"]:
+        findings.append(
+            {
+                "id": "cursor_blink_rc6",
+                "status": "PASS",
+                "message": "Qt/GTK cursor blink reduced to 0 (minimizes 500ms idle wakeups for GPU RC6 / PSR).",
+            }
+        )
+    else:
+        findings.append(
+            {
+                "id": "cursor_blink_rc6",
+                "status": "INFO",
+                "message": (
+                    "Cursor blink wakeup reduction not yet applied for current user "
+                    "(run 'ujust tune-laptop-battery cursor-blink 0' to aid GPU RC6 / PSR idle residency)."
+                ),
+            }
+        )
+
+    # Secure Boot & Kernel Lockdown warning
+    if sec["warning"]:
+        findings.append(
+            {
+                "id": "secure_boot_lockdown",
+                "status": "WARN",
+                "message": sec["warning"],
+            }
+        )
+    else:
+        findings.append(
+            {
+                "id": "secure_boot_lockdown",
+                "status": "PASS",
+                "message": f"Kernel lockdown [{sec['lockdown_mode']}] and Secure Boot ({sec['secure_boot_state']}) do not restrict debugfs S0ix counters.",
+            }
+        )
+
+    hard_guards = {
+        "no_deep_on_amd_s0ix": {"status": hg1_status, "detail": hg1_detail},
+        "no_e1000e_blacklist": {
+            "status": hg2_status,
+            "e1000e_driver_present": e1000e["e1000e_driver_present"],
+            "e1000e_pci_devices": e1000e["e1000e_pci_devices"],
+            "blacklisted_files": e1000e["blocked_entries"],
+            "detail": hg2_detail,
+        },
+    }
+    return hard_guards, findings
+
+
+def collect_audit() -> dict[str, Any]:
+    """Collect full read-only S0ix, battery, display, and security audit telemetry."""
+    sys_root = Path(os.environ.get("KUSHAGRA_SYS_ROOT", "/sys"))
+    etc_root = Path(os.environ.get("KUSHAGRA_ETC_ROOT", "/etc"))
+    proc_cpuinfo = Path(os.environ.get("KUSHAGRA_PROC_CPUINFO", "/proc/cpuinfo"))
+    proc_cmdline = Path(os.environ.get("KUSHAGRA_PROC_CMDLINE", "/proc/cmdline"))
+    proc_modules = Path(os.environ.get("KUSHAGRA_PROC_MODULES", "/proc/modules"))
+    kargs_dir = Path(os.environ.get("KUSHAGRA_KARGS_DIR", "/usr/lib/bootc/kargs.d"))
+
+    home_dir = Path(os.environ.get("HOME") or os.path.expanduser("~"))
+    user_config_dir = Path(os.environ.get("XDG_CONFIG_HOME") or (home_dir / ".config"))
+    user_data_dir = Path(os.environ.get("XDG_DATA_HOME") or (home_dir / ".local" / "share"))
+
+    try:
+        kernel_release = os.uname().release
+    except AttributeError:
+        kernel_release = "unknown"
+    kernel_major, kernel_minor = parse_kernel_version(kernel_release)
+    kernel_7_4_plus = (kernel_major, kernel_minor) >= (7, 4)
+
+    cpu_info = detect_cpu_info(proc_cpuinfo, sys_root)
+    virt_pmc = detect_virtualization_and_pmc(
+        sys_root, proc_modules, cpu_info["has_hypervisor_flag"]
+    )
+    sleep_info = inspect_sleep_state(sys_root, proc_cmdline, etc_root, kargs_dir)
+    e1000e_info = audit_e1000e_modprobe(sys_root, etc_root)
+    ppd_info = inspect_power_profiles()
+    disp_info = inspect_display_and_gpu(
+        sys_root, etc_root, user_config_dir, user_data_dir, kernel_7_4_plus
+    )
+    bat_info = inspect_battery_limit(sys_root, etc_root)
+    sec_info = inspect_security_and_lockdown(sys_root)
+
+    raw_report = {
+        "cpu": cpu_info,
+        "virtualization_pmc": virt_pmc,
+        "sleep": sleep_info,
+        "e1000e": e1000e_info,
+        "power_profiles": ppd_info,
+        "display_and_gpu": disp_info,
+        "battery_limit": bat_info,
+        "security_and_lockdown": sec_info,
+    }
+    hard_guards, findings = evaluate_findings(raw_report)
+
+    counts = {
+        "pass": sum(1 for f in findings if f["status"] == "PASS"),
+        "warn": sum(1 for f in findings if f["status"] == "WARN"),
+        "fail": sum(1 for f in findings if f["status"] == "FAIL"),
+        "info": sum(1 for f in findings if f["status"] == "INFO"),
+    }
+    overall = "FAIL" if counts["fail"] > 0 else ("WARN" if counts["warn"] > 0 else "PASS")
+
+    return {
+        "schema_version": 1,
+        "environment": virt_pmc["environment"],
+        "is_vm": virt_pmc["is_vm"],
+        "virtualization": virt_pmc["virtualization"],
+        "kernel_release": kernel_release,
+        "kernel_linux_7_4_or_newer": kernel_7_4_plus,
+        "cpu": {
+            "vendor_id": cpu_info["vendor_id"],
+            "vendor": cpu_info["vendor"],
+            "model_name": cpu_info["model_name"],
+            "pmc_driver": virt_pmc["pmc_driver"],
+            "amd_pmc_present": virt_pmc["amd_pmc_present"],
+            "intel_pmc_core_present": virt_pmc["intel_pmc_core_present"],
+            "scaling_driver": cpu_info["scaling_driver"],
+            "amd_pstate_status": cpu_info["amd_pstate_status"],
+            "epp": cpu_info["epp"],
+        },
+        "sleep": sleep_info,
+        "hard_guards": hard_guards,
+        "power_profiles": ppd_info,
+        "display_and_gpu": disp_info,
+        "battery_limit": bat_info,
+        "security_and_lockdown": sec_info,
+        "findings": findings,
+        "summary": {**counts, "overall": overall},
+    }
+
+
+def print_human_report(payload: dict[str, Any]) -> None:
+    """Print clean human-readable diagnostic summary."""
+    print("=" * 80)
+    print("             Kushagra OS S0ix, Display & Battery Persistence Audit")
+    print("=" * 80)
+    print(f"Environment         : {payload['environment']} (vm={payload['is_vm']}, virt={payload['virtualization']})")
+    print(f"Kernel              : {payload['kernel_release']} (7.4+={payload['kernel_linux_7_4_or_newer']})")
+    print(f"CPU / PMC Driver    : {payload['cpu']['vendor_id']} / {payload['cpu']['pmc_driver']}")
+    print(f"Scaling Driver      : {payload['cpu']['scaling_driver']} (epp={payload['cpu']['epp']})")
+    print(f"mem_sleep           : {payload['sleep']['mem_sleep_raw'] or 'unavailable'} (active={payload['sleep']['active_mode']})")
+    print(f"Power Profile       : {payload['power_profiles']['active_profile']} (backend={payload['power_profiles']['backend']})")
+    print(
+        f"Lockdown / SecBoot  : lockdown={payload['security_and_lockdown']['lockdown_mode']}, "
+        f"secure_boot={payload['security_and_lockdown']['secure_boot_state']}"
+    )
+    print("-" * 80)
+    for finding in payload["findings"]:
+        print(f"[{finding['status']}] {finding['id']}: {finding['message']}")
+    print("-" * 80)
+    s = payload["summary"]
+    print(f"Overall: {s['overall']} (PASS={s['pass']}, WARN={s['warn']}, FAIL={s['fail']}, INFO={s['info']})")
+    print("=" * 80)
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="kushagra-s0ix-audit",
+        description="Read-only S0ix sleep, AMDGPU display/ABM, PowerDevil battery limit, and Hard Guard audit.",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit machine-readable JSON output.")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv if argv is not None else sys.argv[1:])
+    payload = collect_audit()
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print_human_report(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

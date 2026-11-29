@@ -1,0 +1,136 @@
+# Kushagra OS - Isolated India DPI Sidecar Containerfile (Fedora 45)
+#
+# Purpose:
+#   Provides an isolated, mutable rootless Podman/Distrobox environment for
+#   proprietary Indian Digital Signature (DSC) token middleware and portal
+#   signing agents that conflict with an immutable bootc /usr filesystem or
+#   host pcscd.
+#
+# Supported Proprietary / Portal Workflows (user-staged in /opt/dpi-vendors):
+#   1. Watchdata ProxKey:
+#      Proprietary vendor daemon (pcscd_wd) and PKCS#11 library clash with host
+#      pcscd and require writable /usr paths. Inside this container, pcscd_wd
+#      runs STRICTLY inside the container namespace (/run/pcscd) and NEVER
+#      touches host pcscd or the immutable host /usr filesystem.
+#   2. mToken (CryptoID):
+#      Uses pcsc-lite / libusb-compat-0.1 / OpenSSL/NSS user-staged vendor libs.
+#   3. GST / MCA V3 emSigner:
+#      Runs local HTTPS/WebSocket loopback listener on 127.0.0.1:1585 (with
+#      fallback ports 2095, 2568, 2868, 4587) via --net=host.
+#   4. Income Tax / DGFT emBridge:
+#      Modern emBridge ships a Java-free x64 native Linux binary; place the
+#      official vendor package under /opt/dpi-vendors/embridge and launch here.
+#   5. NICDSign:
+#      Fedora 45 retired java-1.8.0-openjdk-headless (dropped in Fedora 42+).
+#      This image installs Fedora 45's supported headless OpenJDK runtime
+#      (java-25-openjdk-headless). If a legacy NICDSign build strictly requires
+#      Java 8 + JavaFX (OpenJFX), stage a user-supplied JRE 8 + JavaFX tarball
+#      into /opt/dpi-vendors/jre8 and export JAVA_HOME=/opt/dpi-vendors/jre8.
+#   6. EPFO / MCA / GST / Income Tax Portals:
+#      nss-tools (certutil / modutil) + ca-certificates allow importing CCA India
+#      Root CA anchors without mutating host browser runtime internals.
+#
+# Runtime Isolation Contract:
+#   Run with rootless Podman / Distrobox using:
+#     --net=host --device /dev/bus/usb --security-opt label=disable
+#   NEVER bind-mount host /run/pcscd into this container!
+
+FROM quay.io/fedora/fedora:45
+
+LABEL org.opencontainers.image.title="kushagra-dpi-sidecar" \
+      org.opencontainers.image.description="Isolated Fedora 45 DPI sidecar for Watchdata ProxKey, mToken, emSigner, emBridge, NICDSign, and EPFO portals" \
+      org.kushagraos.component="india-dpi-sidecar" \
+      org.kushagraos.fedora="45"
+
+ENV container=podman \
+    DPI_VENDOR_DIR=/opt/dpi-vendors \
+    PCSCLITE_CSOCK_NAME=/run/pcscd/pcscd.comm \
+    NSS_USE_SHARED_DB=enabled \
+    LANG=C.UTF-8
+
+RUN dnf -y install --setopt=install_weak_deps=False \
+        pcsc-lite \
+        pcsc-lite-libs \
+        pcsc-lite-ccid \
+        opensc \
+        nss-tools \
+        p11-kit \
+        p11-kit-trust \
+        ca-certificates \
+        usbutils \
+        libusb1 \
+        libusb-compat-0.1 \
+        libstdc++ \
+        fontconfig \
+        procps-ng \
+        iproute \
+        curl \
+        tar \
+        gzip \
+        unzip \
+    && (dnf -y install --setopt=install_weak_deps=False java-25-openjdk-headless \
+        || dnf -y install --setopt=install_weak_deps=False jre-headless \
+        || true) \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf /var/cache/libdnf5
+
+RUN mkdir -p /opt/dpi-vendors /run/pcscd /etc/pki/ca-trust/source/anchors \
+    && chmod 0755 /opt/dpi-vendors /run/pcscd
+
+RUN printf '%s\n' \
+    '#!/usr/bin/env bash' \
+    'set -euo pipefail' \
+    '' \
+    'mkdir -p /run/pcscd /opt/dpi-vendors' \
+    '' \
+    '# Enforce strict PC/SC socket isolation inside container namespace.' \
+    'if mountpoint -q /run/pcscd 2>/dev/null; then' \
+    '    echo "[WARN] /run/pcscd appears externally mounted; sidecar pcscd/pcscd_wd isolation requires container-local /run/pcscd." >&2' \
+    'fi' \
+    '' \
+    '# Refresh container trust anchors if user staged CCA India Root CA files.' \
+    'if compgen -G "/etc/pki/ca-trust/source/anchors/*" >/dev/null 2>&1; then' \
+    '    update-ca-trust extract >/dev/null 2>&1 || true' \
+    'fi' \
+    '' \
+    'if [ ! -d /dev/bus/usb ]; then' \
+    '    echo "[WARN] /dev/bus/usb not present inside container; pass --device /dev/bus/usb at podman create/run." >&2' \
+    'fi' \
+    '' \
+    'PCSC_PID=""' \
+    'cleanup() {' \
+    '    if [ -n "${PCSC_PID}" ] && kill -0 "${PCSC_PID}" 2>/dev/null; then' \
+    '        kill "${PCSC_PID}" 2>/dev/null || true' \
+    '        wait "${PCSC_PID}" 2>/dev/null || true' \
+    '    fi' \
+    '}' \
+    'trap cleanup EXIT INT TERM' \
+    '' \
+    '# Start strictly container-isolated pcscd_wd (Watchdata ProxKey) if user staged it,' \
+    '# otherwise start container-local pcscd for CCID/mToken vendor drivers.' \
+    'if [ -x /usr/sbin/pcscd_wd ]; then' \
+    '    /usr/sbin/pcscd_wd -f >/var/log/pcscd_wd.log 2>&1 &' \
+    '    PCSC_PID=$!' \
+    'elif [ -x /opt/dpi-vendors/watchdata/pcscd_wd ]; then' \
+    '    /opt/dpi-vendors/watchdata/pcscd_wd -f >/var/log/pcscd_wd.log 2>&1 &' \
+    '    PCSC_PID=$!' \
+    'elif command -v pcscd >/dev/null 2>&1; then' \
+    '    pcscd --foreground --auto-exit >/var/log/pcscd-sidecar.log 2>&1 &' \
+    '    PCSC_PID=$!' \
+    'fi' \
+    '' \
+    'if [ "$#" -gt 0 ]; then' \
+    '    exec "$@"' \
+    'fi' \
+    '' \
+    'echo "[kushagra-dpi-sidecar] Isolated container ready (--net=host, local /run/pcscd)."' \
+    'while true; do' \
+    '    sleep 3600 &' \
+    '    wait $! || break' \
+    'done' \
+    > /usr/local/bin/dpi-sidecar-entrypoint \
+    && chmod 0755 /usr/local/bin/dpi-sidecar-entrypoint
+
+WORKDIR /opt/dpi-vendors
+
+ENTRYPOINT ["/usr/local/bin/dpi-sidecar-entrypoint"]

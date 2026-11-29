@@ -18,6 +18,9 @@ for s in \
     files/system/usr/libexec/kushagra-resolve-setup \
     files/system/usr/libexec/kushagra-winapps-setup \
     files/system/usr/libexec/kushagra-podman6-migrate \
+    files/system/usr/libexec/kushagra-battery-limit \
+    files/system/usr/share/kushagra-os/dpi/p11-kit-flatpak-setup.sh \
+    files/system/usr/share/kushagra-os/power/amd-abm-hook.sh \
     files/system/usr/lib/greenboot/check/required.d/*.sh \
     files/system/usr/lib/greenboot/check/wanted.d/*.sh \
     files/system/usr/lib/greenboot/red.d/*.sh \
@@ -50,6 +53,9 @@ for py in \
     files/system/usr/bin/k-ai-followalong \
     files/system/usr/bin/k-ai-ocr \
     files/system/usr/bin/kushagra-voice-models \
+    files/system/usr/bin/kushagra-dpi-doctor \
+    files/system/usr/bin/kushagra-s0ix-audit \
+    files/system/usr/libexec/kushagra-otp-watch \
     files/system/usr/libexec/k-ai-broker \
     files/system/usr/libexec/k-ai-krunner \
     files/system/usr/libexec/k-ai-ragd \
@@ -61,7 +67,8 @@ for py in \
     files/system/usr/share/kushagra-os/kai/*.py \
     files/system/usr/libexec/kushagra-installer-backend \
     tests/audit_repo.py \
-    tests/e2e_v060_f45.py; do
+    tests/e2e_v060_f45.py \
+    tests/e2e_v070_india_dpi.py; do
     "$PY_BIN" -m py_compile "$py"
     echo "PASS py_compile: $py"
 done

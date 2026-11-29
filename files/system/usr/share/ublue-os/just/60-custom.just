@@ -423,3 +423,27 @@ rag-status *ARGS:
 # Toggle or inspect zero-dependency udev BadUSB lock (lock|unlock|status) preserving active HID
 usb-lock *ARGS:
     @/usr/bin/kushagra-usb-lock {{ARGS}}
+
+# Android phone screen/app continuity via scrcpy + KDE Connect + rust_binder guard
+setup-phone-mirror *ARGS:
+    @/usr/bin/kushagra-phone-mirror {{ARGS}}
+
+# Configure Zero-Friction India DPI PKCS#11 USB DSC tokens, Flatpak bridge (#6740/1745920) & sidecar
+setup-india-dpi *ARGS:
+    @/usr/bin/kushagra-india-dpi {{ARGS}}
+
+# Configure TallyPrime 7.2 Wine/Bottles profile (8 GB Standard) with honest WinApps CA guidance
+setup-tally-bottles *ARGS:
+    @/usr/bin/kushagra-tally-setup {{ARGS}}
+
+# Audit S0ix sleep, enforce KDE Bug 450551 battery charge-limit persistence & power tuning
+tune-laptop-battery *ARGS:
+    @/usr/bin/kushagra-battery-tune {{ARGS}}
+
+# Configure KDE Plasma 6 Wayland AT-SPI2 accessibility, Orca, speech-dispatcher & magnifier
+setup-accessibility *ARGS:
+    @/usr/bin/kushagra-accessibility {{ARGS}}
+
+# Configure opt-in FIDO2/Passkeys desktop portal preview (with honest TPM platform status)
+enable-passkeys-preview *ARGS:
+    @/usr/bin/kushagra-passkeys-preview {{ARGS}}

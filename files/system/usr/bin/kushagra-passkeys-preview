@@ -1,0 +1,496 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Opt-In Passkeys Preview Helper (credentialsd + libwebauthn)
+# Commands:
+#   enable | disable | status | --status
+# Options:
+#   --dry-run, -n   Preview planned changes without modifying files or user services.
+#   --json          Emit machine-readable JSON output.
+#   -h, --help      Show this help message.
+#
+# Honesty Guards:
+#   1. credentialsd and libwebauthn are NOT preinstalled in stock Fedora 45 base
+#      repositories; they are staged opt-in via COPR or Flatpak portal runtime.
+#   2. TPM 2.0 platform authenticator support in Linux desktop passkeys remains
+#      upstream credentialsd / libwebauthn Issue #4 WIP; roaming FIDO2 hardware
+#      keys (CTAP2/USB) and synced Bitwarden/browser passkeys remain primary today.
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
+DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}"
+KUSHAGRA_CFG_DIR="${CONFIG_DIR}/kushagra"
+STATE_FILE="${KUSHAGRA_CFG_DIR}/passkeys-preview.conf"
+PORTAL_CFG_DIR="${CONFIG_DIR}/xdg-desktop-portal"
+USER_PORTALS_CONF="${PORTAL_CFG_DIR}/kde-portals.conf"
+
+HONESTY_DISCLOSURE="credentialsd and libwebauthn are NOT preinstalled in stock Fedora 45 base repositories (opt-in via COPR or Flatpak portal runtime). TPM 2.0 platform authenticator support remains upstream credentialsd/libwebauthn #4 WIP; roaming FIDO2 hardware keys (CTAP2/USB) and synced Bitwarden/browser passkeys remain primary today."
+
+ACTION=""
+DRY_RUN=0
+JSON_OUTPUT=0
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-passkeys-preview [enable|disable|status] [OPTIONS]
+
+Commands:
+  enable            Opt in to credentialsd + libwebauthn XDG Desktop Portal passkeys preview.
+  disable           Opt out and remove passkeys preview portal overrides.
+  status, --status  Inspect installed runtime, portal wiring, FIDO2/TPM2 hardware, and support status.
+
+Options:
+  --dry-run, -n     Preview exact configuration and service changes without modifying disk.
+  --json            Emit structured JSON output.
+  -h, --help        Show this help message.
+
+Honesty Disclosure:
+  - credentialsd and libwebauthn are NOT preinstalled in stock Fedora 45 base repos;
+    they can be staged via an opt-in COPR overlay or Flatpak portal runtime.
+  - TPM 2.0 platform authenticator support in Linux desktop passkeys remains upstream
+    credentialsd #4 WIP. Roaming FIDO2 hardware keys (CTAP2/USB) and synced
+    Bitwarden/browser passkeys remain the primary supported paths today.
+EOF
+}
+
+parse_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            enable|on)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="enable"
+                shift
+                ;;
+            disable|off)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="disable"
+                shift
+                ;;
+            status|--status)
+                [ -z "$ACTION" ] || { echo "[FAIL] Multiple commands specified: $1" >&2; exit 1; }
+                ACTION="status"
+                shift
+                ;;
+            --dry-run|-n)
+                DRY_RUN=1
+                shift
+                ;;
+            --json)
+                JSON_OUTPUT=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "[FAIL] Unknown option or command: $1" >&2
+                usage >&2
+                exit 1
+                ;;
+        esac
+    done
+
+    if [ -z "$ACTION" ]; then
+        ACTION="status"
+    fi
+}
+
+find_credentialsd_bin() {
+    local p
+    if command -v credentialsd >/dev/null 2>&1; then
+        command -v credentialsd
+        return 0
+    fi
+    for p in /usr/bin/credentialsd /usr/libexec/credentialsd /usr/local/bin/credentialsd; do
+        if [ -x "$p" ]; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+find_libwebauthn() {
+    local candidate=""
+    shopt -s nullglob
+    for candidate in /usr/lib64/libwebauthn*.so* /usr/lib/libwebauthn*.so* /usr/local/lib64/libwebauthn*.so* /usr/local/lib/libwebauthn*.so*; do
+        if [ -e "$candidate" ]; then
+            shopt -u nullglob
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    shopt -u nullglob
+
+    if command -v ldconfig >/dev/null 2>&1; then
+        candidate="$(ldconfig -p 2>/dev/null | awk '/libwebauthn/{print $NF; exit}' || true)"
+        if [ -n "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+find_portal_descriptor() {
+    local p
+    for p in \
+        /usr/share/xdg-desktop-portal/portals/credentialsd.portal \
+        /usr/local/share/xdg-desktop-portal/portals/credentialsd.portal \
+        "${DATA_DIR}/xdg-desktop-portal/portals/credentialsd.portal"; do
+        if [ -f "$p" ]; then
+            printf '%s\n' "$p"
+            return 0
+        fi
+    done
+    return 1
+}
+
+collect_state() {
+    PREVIEW_OPTED_IN="false"
+    if [ -f "$STATE_FILE" ] && grep -Eq '^[[:space:]]*preview_opted_in[[:space:]]*=[[:space:]]*true([[:space:]]*$)' "$STATE_FILE" 2>/dev/null; then
+        PREVIEW_OPTED_IN="true"
+    fi
+
+    CREDENTIALSD_PATH="$(find_credentialsd_bin || true)"
+    CREDENTIALSD_INSTALLED="false"
+    [ -n "$CREDENTIALSD_PATH" ] && CREDENTIALSD_INSTALLED="true"
+
+    LIBWEBAUTHN_PATH="$(find_libwebauthn || true)"
+    LIBWEBAUTHN_INSTALLED="false"
+    [ -n "$LIBWEBAUTHN_PATH" ] && LIBWEBAUTHN_INSTALLED="true"
+
+    XDP_INSTALLED="false"
+    if command -v xdg-desktop-portal >/dev/null 2>&1 || [ -x /usr/libexec/xdg-desktop-portal ]; then
+        XDP_INSTALLED="true"
+    fi
+
+    PORTAL_DESC_PATH="$(find_portal_descriptor || true)"
+    PORTAL_FILE_PRESENT="false"
+    [ -n "$PORTAL_DESC_PATH" ] && PORTAL_FILE_PRESENT="true"
+
+    CREDENTIALS_PORTAL_CONFIGURED="false"
+    if [ -f "$USER_PORTALS_CONF" ] && grep -Eq '^[[:space:]]*org\.freedesktop\.impl\.portal\.Credentials[[:space:]]*=[[:space:]]*credentialsd' "$USER_PORTALS_CONF" 2>/dev/null; then
+        CREDENTIALS_PORTAL_CONFIGURED="true"
+    fi
+
+    SVC_ENABLED="unavailable"
+    SVC_ACTIVE="unavailable"
+    if command -v systemctl >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        if systemctl --user list-unit-files credentialsd.service --no-legend 2>/dev/null | grep -q 'credentialsd\.service'; then
+            SVC_ENABLED="$(systemctl --user is-enabled credentialsd.service 2>/dev/null || echo disabled)"
+            SVC_ACTIVE="$(systemctl --user is-active credentialsd.service 2>/dev/null || echo inactive)"
+        else
+            SVC_ENABLED="not-installed"
+            SVC_ACTIVE="inactive"
+        fi
+    fi
+
+    LIBFIDO2_PRESENT="false"
+    if compgen -G "/usr/lib64/libfido2.so*" >/dev/null 2>&1 || compgen -G "/usr/lib/libfido2.so*" >/dev/null 2>&1; then
+        LIBFIDO2_PRESENT="true"
+    fi
+    FIDO2_TOKEN_CLI="false"
+    if command -v fido2-token >/dev/null 2>&1; then
+        FIDO2_TOKEN_CLI="true"
+    fi
+
+    TPM2_PRESENT="false"
+    TPM2_DEVICE=""
+    if [ -c /dev/tpmrm0 ]; then
+        TPM2_PRESENT="true"
+        TPM2_DEVICE="/dev/tpmrm0"
+    elif [ -c /dev/tpm0 ]; then
+        TPM2_PRESENT="true"
+        TPM2_DEVICE="/dev/tpm0"
+    fi
+}
+
+portals_conf_set_credentials() {
+    local mode="$1" # "set" or "remove"
+    python3 - "$USER_PORTALS_CONF" "$mode" <<'PYEOF'
+import configparser
+import os
+import sys
+
+path, mode = sys.argv[1:3]
+os.makedirs(os.path.dirname(path), exist_ok=True)
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8", errors="replace") as fp:
+        cp.read_file(fp)
+
+section = "preferred"
+key = "org.freedesktop.impl.portal.Credentials"
+
+if mode == "set":
+    if not cp.has_section(section):
+        cp.add_section(section)
+    cp.set(section, key, "credentialsd")
+    with open(path, "w", encoding="utf-8", newline="\n") as fp:
+        cp.write(fp, space_around_delimiters=False)
+elif mode == "remove" and os.path.exists(path):
+    if cp.has_section(section) and cp.has_option(section, key):
+        cp.remove_option(section, key)
+        if not cp.options(section):
+            cp.remove_section(section)
+        if cp.sections():
+            with open(path, "w", encoding="utf-8", newline="\n") as fp:
+                cp.write(fp, space_around_delimiters=False)
+        else:
+            os.remove(path)
+PYEOF
+}
+
+emit_json() {
+    local cmd_label="$1"
+    shift
+    local planned_actions=("$@")
+    collect_state
+
+    local dry_bool="false"
+    [ "$DRY_RUN" -eq 1 ] && dry_bool="true"
+
+    python3 - \
+        "$cmd_label" \
+        "$dry_bool" \
+        "$PREVIEW_OPTED_IN" \
+        "$CREDENTIALSD_INSTALLED" \
+        "$CREDENTIALSD_PATH" \
+        "$SVC_ENABLED" \
+        "$SVC_ACTIVE" \
+        "$LIBWEBAUTHN_INSTALLED" \
+        "$LIBWEBAUTHN_PATH" \
+        "$XDP_INSTALLED" \
+        "$PORTAL_FILE_PRESENT" \
+        "$PORTAL_DESC_PATH" \
+        "$USER_PORTALS_CONF" \
+        "$CREDENTIALS_PORTAL_CONFIGURED" \
+        "$LIBFIDO2_PRESENT" \
+        "$FIDO2_TOKEN_CLI" \
+        "$TPM2_PRESENT" \
+        "$TPM2_DEVICE" \
+        "$HONESTY_DISCLOSURE" \
+        "${planned_actions[@]+"${planned_actions[@]}"}" <<'PYEOF'
+import json
+import sys
+
+(
+    command,
+    dry_run,
+    preview_opted_in,
+    creds_installed,
+    creds_path,
+    svc_enabled,
+    svc_active,
+    libweb_installed,
+    libweb_path,
+    xdp_installed,
+    portal_file_present,
+    portal_desc_path,
+    user_portals_conf,
+    creds_portal_configured,
+    libfido2_present,
+    fido2_token_cli,
+    tpm2_present,
+    tpm2_device,
+    honesty_disclosure,
+    *planned_actions,
+) = sys.argv[1:]
+
+def to_bool(v):
+    return v == "true"
+
+payload = {
+    "schema_version": 1,
+    "command": command,
+    "dry_run": to_bool(dry_run),
+    "preview_opted_in": to_bool(preview_opted_in),
+    "stock_f45_preinstalled": False,
+    "upstream_project": "https://github.com/linux-credentials/credentialsd",
+    "credentialsd": {
+        "installed": to_bool(creds_installed),
+        "path": creds_path or None,
+        "service_enabled": svc_enabled,
+        "service_active": svc_active,
+    },
+    "libwebauthn": {
+        "installed": to_bool(libweb_installed),
+        "library_path": libweb_path or None,
+    },
+    "xdg_desktop_portal": {
+        "installed": to_bool(xdp_installed),
+        "portal_file_present": to_bool(portal_file_present),
+        "portal_descriptor_path": portal_desc_path or None,
+        "user_portals_conf": user_portals_conf,
+        "credentials_portal_configured": to_bool(creds_portal_configured),
+    },
+    "fido2_roaming": {
+        "libfido2_present": to_bool(libfido2_present),
+        "fido2_token_cli": to_bool(fido2_token_cli),
+    },
+    "tpm2_hardware": {
+        "present": to_bool(tpm2_present),
+        "device": tpm2_device or None,
+        "platform_authenticator_status": "upstream credentialsd #4 WIP (not production-ready)",
+    },
+    "primary_supported_paths": [
+        "Roaming FIDO2 hardware keys (CTAP2/USB)",
+        "Synced browser / password-manager passkeys (e.g., Bitwarden)",
+    ],
+    "planned_actions": planned_actions,
+    "honesty_disclosure": honesty_disclosure,
+}
+print(json.dumps(payload, indent=2))
+PYEOF
+}
+
+cmd_enable() {
+    collect_state
+    local actions=(
+        "Write opt-in state ${STATE_FILE} (preview_opted_in=true)"
+        "Inspect credentialsd/libwebauthn runtime (not preinstalled in stock Fedora 45 base repos; stage via COPR or Flatpak portal runtime)"
+    )
+    if [ "$CREDENTIALSD_INSTALLED" = "true" ] || [ "$PORTAL_FILE_PRESENT" = "true" ]; then
+        actions+=("Configure ${USER_PORTALS_CONF} [preferred] org.freedesktop.impl.portal.Credentials=credentialsd")
+        actions+=("Enable user systemd unit credentialsd.service if present")
+    else
+        actions+=("Defer ${USER_PORTALS_CONF} portal override until credentialsd portal runtime is staged")
+    fi
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if [ "$JSON_OUTPUT" -eq 1 ]; then
+            emit_json "enable" "${actions[@]}"
+            return 0
+        fi
+        echo "=== Kushagra OS Passkeys Preview: ENABLE (DRY-RUN) ==="
+        for act in "${actions[@]}"; do
+            echo "[DRY-RUN] ${act}"
+        done
+        echo "[HONESTY] ${HONESTY_DISCLOSURE}"
+        return 0
+    fi
+
+    mkdir -p "$KUSHAGRA_CFG_DIR"
+    cat <<'EOF' > "$STATE_FILE"
+# Kushagra OS Opt-In Passkeys Preview State
+preview_opted_in=true
+portal_interface=org.freedesktop.impl.portal.Credentials
+provider=credentialsd
+EOF
+    chmod 0644 "$STATE_FILE"
+
+    if [ "$CREDENTIALSD_INSTALLED" = "true" ] || [ "$PORTAL_FILE_PRESENT" = "true" ]; then
+        portals_conf_set_credentials "set"
+        if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v systemctl >/dev/null 2>&1; then
+            if systemctl --user list-unit-files credentialsd.service --no-legend 2>/dev/null | grep -q 'credentialsd\.service'; then
+                systemctl --user enable --now credentialsd.service >/dev/null 2>&1 || true
+            fi
+        fi
+    fi
+
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "enable" "${actions[@]}"
+        return 0
+    fi
+
+    collect_state
+    echo "=== Kushagra OS Passkeys Preview: OPT-IN RECORDED ==="
+    echo "[PASS] Recorded opt-in preference in ${STATE_FILE}"
+    if [ "$CREDENTIALSD_INSTALLED" = "true" ] && [ "$LIBWEBAUTHN_INSTALLED" = "true" ]; then
+        echo "[PASS] credentialsd (${CREDENTIALSD_PATH}) and libwebauthn (${LIBWEBAUTHN_PATH}) detected."
+        echo "[PASS] Portal preference configured at ${USER_PORTALS_CONF}."
+    else
+        echo "[INFO] credentialsd / libwebauthn are NOT preinstalled in stock Fedora 45 base repos."
+        echo "[INFO] Stage via an opt-in Fedora 45 COPR overlay or Flatpak portal runtime when available"
+        echo "       from upstream https://github.com/linux-credentials/credentialsd, then re-run this command"
+        echo "       to activate org.freedesktop.impl.portal.Credentials in ${USER_PORTALS_CONF}."
+    fi
+    echo "[HONESTY] ${HONESTY_DISCLOSURE}"
+}
+
+cmd_disable() {
+    local actions=(
+        "Disable opt-in state in ${STATE_FILE} (preview_opted_in=false)"
+        "Remove org.freedesktop.impl.portal.Credentials from ${USER_PORTALS_CONF}"
+        "Disable/stop user credentialsd.service if installed"
+    )
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if [ "$JSON_OUTPUT" -eq 1 ]; then
+            emit_json "disable" "${actions[@]}"
+            return 0
+        fi
+        echo "=== Kushagra OS Passkeys Preview: DISABLE (DRY-RUN) ==="
+        for act in "${actions[@]}"; do
+            echo "[DRY-RUN] ${act}"
+        done
+        echo "[HONESTY] ${HONESTY_DISCLOSURE}"
+        return 0
+    fi
+
+    if [ -f "$STATE_FILE" ]; then
+        cat <<'EOF' > "$STATE_FILE"
+# Kushagra OS Opt-In Passkeys Preview State
+preview_opted_in=false
+portal_interface=org.freedesktop.impl.portal.Credentials
+provider=credentialsd
+EOF
+        chmod 0644 "$STATE_FILE"
+    fi
+    portals_conf_set_credentials "remove"
+
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v systemctl >/dev/null 2>&1; then
+        if systemctl --user list-unit-files credentialsd.service --no-legend 2>/dev/null | grep -q 'credentialsd\.service'; then
+            systemctl --user disable --now credentialsd.service >/dev/null 2>&1 || true
+        fi
+    fi
+
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "disable" "${actions[@]}"
+        return 0
+    fi
+
+    echo "=== Kushagra OS Passkeys Preview: DISABLED ==="
+    echo "[PASS] Passkeys preview opt-in cleared and portal override removed."
+    echo "[HONESTY] ${HONESTY_DISCLOSURE}"
+}
+
+cmd_status() {
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json "status"
+        return 0
+    fi
+
+    collect_state
+    echo "================================================================================"
+    echo "       Kushagra OS Passkeys Preview (credentialsd + libwebauthn) Status         "
+    echo "================================================================================"
+    echo "Opt-In Preview Flag       : ${PREVIEW_OPTED_IN} (${STATE_FILE})"
+    echo "Stock Fedora 45 Base Repo : NOT preinstalled (requires opt-in COPR / Flatpak portal runtime)"
+    echo "credentialsd Binary       : ${CREDENTIALSD_INSTALLED} (${CREDENTIALSD_PATH:-not installed})"
+    echo "credentialsd User Service : enabled=${SVC_ENABLED}, active=${SVC_ACTIVE}"
+    echo "libwebauthn Library       : ${LIBWEBAUTHN_INSTALLED} (${LIBWEBAUTHN_PATH:-not installed})"
+    echo "xdg-desktop-portal        : installed=${XDP_INSTALLED}, credentialsd.portal=${PORTAL_FILE_PRESENT}"
+    echo "User Portal Override      : configured=${CREDENTIALS_PORTAL_CONFIGURED} (${USER_PORTALS_CONF})"
+    echo "Roaming FIDO2 (CTAP2/USB) : libfido2=${LIBFIDO2_PRESENT}, fido2-token=${FIDO2_TOKEN_CLI}"
+    echo "TPM 2.0 Hardware          : present=${TPM2_PRESENT} (${TPM2_DEVICE:-none}) — upstream credentialsd #4 WIP"
+    echo "--------------------------------------------------------------------------------"
+    echo "[HONESTY] ${HONESTY_DISCLOSURE}"
+    echo "================================================================================"
+}
+
+parse_args "$@"
+
+case "$ACTION" in
+    enable) cmd_enable ;;
+    disable) cmd_disable ;;
+    status) cmd_status ;;
+    *)
+        echo "[FAIL] Unhandled action: ${ACTION}" >&2
+        exit 1
+        ;;
+esac

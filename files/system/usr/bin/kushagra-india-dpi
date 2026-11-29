@@ -1,0 +1,598 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Zero-Friction India DPI PKCS#11 & Isolated Sidecar Manager
+# Invoked by: ujust setup-india-dpi
+#
+# Subcommands:
+#   setup                        Enable pcscd.socket, user p11-kit-server.socket,
+#                                and wire Flatpak Firefox/Chromium PKCS#11 bridges.
+#   doctor [--json]              Run kushagra-dpi-doctor diagnostics.
+#   sidecar <setup|status|start|stop|rm>
+#                                Manage rootless Podman/Distrobox DPI sidecar.
+#   import-cca [CERT ...]        Import official CCA India Root CA (.cer/.crt)
+#                                into /etc/pki/ca-trust/source/anchors/.
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DPI_SHARE_DIR="/usr/share/kushagra-os/dpi"
+if [ ! -d "$DPI_SHARE_DIR" ] && [ -d "${SCRIPT_DIR}/../share/kushagra-os/dpi" ]; then
+    DPI_SHARE_DIR="$(cd "${SCRIPT_DIR}/../share/kushagra-os/dpi" && pwd)"
+fi
+
+FLATPAK_HELPER="${DPI_SHARE_DIR}/p11-kit-flatpak-setup.sh"
+CONTAINERFILE="${DPI_SHARE_DIR}/Containerfile.dpi-sidecar"
+DOCTOR_BIN="/usr/bin/kushagra-dpi-doctor"
+if [ ! -x "$DOCTOR_BIN" ] && [ -f "${SCRIPT_DIR}/kushagra-dpi-doctor" ]; then
+    DOCTOR_BIN="${SCRIPT_DIR}/kushagra-dpi-doctor"
+fi
+
+SIDECAR_IMAGE="localhost/kushagra-dpi-sidecar:latest"
+SIDECAR_NAME="kushagra-dpi-sidecar"
+VENDOR_DIR="${XDG_DATA_HOME:-${HOME:-/tmp}/.local/share}/kushagra-dpi/vendors"
+ANCHORS_DIR="/etc/pki/ca-trust/source/anchors"
+
+DRY_RUN=0
+CLEANUP_FILES=()
+
+cleanup() {
+    if [ "${#CLEANUP_FILES[@]}" -gt 0 ]; then
+        rm -f "${CLEANUP_FILES[@]}" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-india-dpi [COMMAND] [OPTIONS]
+
+Commands:
+  setup                           Configure pcscd.socket, user p11-kit-server.socket,
+                                  and Flatpak browser bridges (default command).
+  doctor [--json] [--strict]      Run smartcard, PKCS#11, and DPI port diagnostics.
+  sidecar <action> [options]      Manage isolated Fedora 45 DPI sidecar container:
+                                    setup [--rebuild]   Build image & create sidecar
+                                    status              Show sidecar & vendor state
+                                    start               Start isolated sidecar
+                                    stop                Stop running sidecar
+                                    rm [--rmi]          Remove container (and image)
+  import-cca [options] [FILE...]  Validate & import official CCA India Root CA
+                                  (.cer/.crt/.pem) into system trust anchors.
+
+Global Options:
+  --dry-run, -n                   Preview planned actions without mutating system.
+  -h, --help                      Show this help message.
+EOF
+}
+
+is_systemd_active() {
+    [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1
+}
+
+is_container_build_or_offline() {
+    [ ! -d /run/systemd/system ] || [ -f /.dockerenv ] || [ -f /run/.containerenv ]
+}
+
+run_privileged() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    elif command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        echo "[FAIL] Root privileges (sudo or pkexec) required for: $*" >&2
+        return 1
+    fi
+}
+
+cmd_setup() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n)
+                DRY_RUN=1
+                shift
+                ;;
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            *)
+                echo "[FAIL] Unknown option for setup: $1" >&2
+                usage >&2
+                exit 1
+                ;;
+        esac
+    done
+
+    local uid_val runtime_dir socket_path
+    uid_val="$(id -u 2>/dev/null || echo 1000)"
+    runtime_dir="${XDG_RUNTIME_DIR:-/run/user/${uid_val}}"
+    socket_path="${runtime_dir}/p11-kit/pkcs11"
+
+    echo "=== Kushagra OS Zero-Friction India DPI Setup ==="
+    echo "Primary supported host tokens : Feitian ePass2003, Hypersecu HYP2003 (OpenSC + CCID)"
+    echo "Expected user PKCS#11 socket  : ${socket_path}"
+    echo ""
+
+    # 1. Enable system pcscd.socket gracefully when systemd is live
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would ensure pcscd.socket is enabled and active:"
+        echo "          sudo systemctl enable --now pcscd.socket"
+    elif is_container_build_or_offline; then
+        echo "[INFO] Container/offline environment detected (no live systemd PID 1); skipping 'systemctl enable --now pcscd.socket'."
+    elif is_systemd_active; then
+        if systemctl is-enabled --quiet pcscd.socket 2>/dev/null && systemctl is-active --quiet pcscd.socket 2>/dev/null; then
+            echo "[PASS] pcscd.socket is already enabled and active."
+        else
+            if run_privileged systemctl enable --now pcscd.socket; then
+                echo "[PASS] Enabled and started pcscd.socket."
+            else
+                echo "[WARN] Could not enable/start pcscd.socket automatically; run 'sudo systemctl enable --now pcscd.socket'." >&2
+            fi
+        fi
+    else
+        echo "[WARN] systemd is not active; enable pcscd.socket after boot via 'sudo systemctl enable --now pcscd.socket'."
+    fi
+
+    # 2. Enable user p11-kit-server.socket
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would enable user p11-kit-server.socket:"
+        echo "          systemctl --user enable --now p11-kit-server.socket"
+    elif is_container_build_or_offline; then
+        echo "[INFO] Container/offline environment detected; skipping 'systemctl --user enable --now p11-kit-server.socket'."
+    elif is_systemd_active; then
+        if systemctl --user enable --now p11-kit-server.socket 2>/dev/null; then
+            echo "[PASS] User p11-kit-server.socket enabled and active (${socket_path})."
+        else
+            echo "[WARN] Could not enable user p11-kit-server.socket (ensure active user systemd session)." >&2
+        fi
+    fi
+
+    # 3. Wire Flatpak Firefox/Chromium bridges, #6740, RHBZ 1745920 & KDE 510008 notice
+    echo ""
+    if [ -f "$FLATPAK_HELPER" ]; then
+        if [ "$DRY_RUN" -eq 1 ]; then
+            bash "$FLATPAK_HELPER" --dry-run
+        else
+            bash "$FLATPAK_HELPER"
+        fi
+    else
+        echo "[FAIL] Missing Flatpak helper script: ${FLATPAK_HELPER}" >&2
+        exit 1
+    fi
+
+    echo ""
+    echo "Next steps:"
+    echo "  - Verify diagnostics       : kushagra-india-dpi doctor"
+    echo "  - Import CCA India Root CA : kushagra-india-dpi import-cca <path/to/CCAIndia2022.cer>"
+    echo "  - Proprietary / portal CLI : kushagra-india-dpi sidecar setup"
+}
+
+cmd_doctor() {
+    if [ ! -f "$DOCTOR_BIN" ]; then
+        echo "[FAIL] Diagnostic CLI not found: ${DOCTOR_BIN}" >&2
+        exit 1
+    fi
+    if [ -x "$DOCTOR_BIN" ]; then
+        exec "$DOCTOR_BIN" "$@"
+    fi
+    exec python3 "$DOCTOR_BIN" "$@"
+}
+
+print_cca_guidance() {
+    cat <<'EOF'
+=== CCA India Root CA Trust Import Helper ===
+Kushagra OS never fabricates or bundles unverified root certificates.
+
+1. Download the official CCA India Root CA bundle from the Controller of
+   Certifying Authorities (CCA) portal:
+     https://cca.gov.in/
+     (Menu: Root CA of India -> Root Certificate / CA Certificates Repository)
+     Active roots include: CCA India 2022, CCA India 2022 SPL.
+   Also download your DSC vendor's Sub-CA certificate if required by your portal.
+
+2. Verify the certificate fingerprint out-of-band (CCA verification desk:
+   verifyroot@cca.gov.in) using:
+     openssl x509 -in <cert.cer> -inform DER -noout -subject -fingerprint -sha256
+
+3. Import into Kushagra OS system trust anchors & update CA store:
+     kushagra-india-dpi import-cca ~/Downloads/CCAIndia2022.cer
+
+4. Optional — Fetch a specific HTTPS certificate URL directly:
+     kushagra-india-dpi import-cca --url https://cca.gov.in/.../CCAIndia2022.cer
+EOF
+}
+
+print_cca_nss_guidance() {
+    local cert_path="$1"
+    cat <<EOF
+
+Browser / NSS Certificate Import Guidance (EPFO, MCA, GST, Income Tax):
+  1. System trust store (/etc/pki/ca-trust/source/anchors/) covers curl, OpenSSL,
+     and host Java/NSS p11-kit-trust consumers.
+  2. Flatpak / Native Chromium NSS DB:
+       certutil -A -n "CCA India Root CA" -t "CT,C," \\
+         -d "sql:\${HOME}/.var/app/org.chromium.Chromium/.pki/nssdb" \\
+         -i "${cert_path}"
+  3. Firefox (Settings -> Privacy & Security -> Certificates -> View Certificates
+     -> Authorities -> Import... -> select ${cert_path} -> trust websites/email).
+EOF
+}
+
+import_single_cca_cert() {
+    local src_cert="$1"
+    if [ ! -f "$src_cert" ]; then
+        echo "[FAIL] Certificate file not found: ${src_cert}" >&2
+        return 1
+    fi
+
+    local base_name safe_stem anchor_dest tmp_pem=""
+    base_name="$(basename "$src_cert")"
+    safe_stem="$(printf '%s' "${base_name%.*}" | tr -cs 'A-Za-z0-9._-' '_')"
+    anchor_dest="${ANCHORS_DIR}/kushagra-cca-${safe_stem}.crt"
+
+    if command -v openssl >/dev/null 2>&1; then
+        tmp_pem="$(mktemp)"
+        if openssl x509 -in "$src_cert" -inform PEM -out "$tmp_pem" >/dev/null 2>&1; then
+            :
+        elif openssl x509 -in "$src_cert" -inform DER -out "$tmp_pem" >/dev/null 2>&1; then
+            :
+        else
+            rm -f "$tmp_pem"
+            echo "[FAIL] '${src_cert}' is neither a valid PEM nor DER X.509 certificate." >&2
+            return 1
+        fi
+        echo "Certificate validated: ${src_cert}"
+        openssl x509 -in "$tmp_pem" -noout -subject -issuer -dates -fingerprint -sha256 | sed 's/^/  /'
+    else
+        echo "[WARN] 'openssl' not found; skipping X.509 parse before copy."
+        tmp_pem="$src_cert"
+    fi
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would install PEM anchor to ${anchor_dest} and run 'sudo update-ca-trust extract'"
+        if [ "$tmp_pem" != "$src_cert" ]; then
+            rm -f "$tmp_pem"
+        fi
+        print_cca_nss_guidance "$src_cert"
+        return 0
+    fi
+
+    run_privileged install -d -m 0755 "$ANCHORS_DIR"
+    run_privileged install -m 0644 "$tmp_pem" "$anchor_dest"
+    if [ "$tmp_pem" != "$src_cert" ]; then
+        rm -f "$tmp_pem"
+    fi
+    run_privileged update-ca-trust extract
+    echo "[PASS] Imported CCA Root CA anchor into ${anchor_dest} and updated system trust store."
+    print_cca_nss_guidance "$anchor_dest"
+}
+
+cmd_import_cca() {
+    local fetch_url=""
+    local cert_files=()
+    local tmp_download=""
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n)
+                DRY_RUN=1
+                shift
+                ;;
+            --url)
+                if [ $# -lt 2 ]; then
+                    echo "[FAIL] --url requires an https:// URL argument." >&2
+                    exit 1
+                fi
+                fetch_url="$2"
+                shift 2
+                ;;
+            -h|--help)
+                print_cca_guidance
+                exit 0
+                ;;
+            -*)
+                echo "[FAIL] Unknown option for import-cca: $1" >&2
+                exit 1
+                ;;
+            *)
+                cert_files+=("$1")
+                shift
+                ;;
+        esac
+    done
+
+    if [ -n "$fetch_url" ]; then
+        case "$fetch_url" in
+            https://*) ;;
+            *)
+                echo "[FAIL] Refusing non-HTTPS URL for CCA Root CA download: ${fetch_url}" >&2
+                exit 1
+                ;;
+        esac
+        if [ "$DRY_RUN" -eq 1 ]; then
+            echo "[DRY-RUN] Would download ${fetch_url} over HTTPS TLS 1.2+, verify X.509 structure, and import to ${ANCHORS_DIR}/"
+            return 0
+        fi
+        if ! command -v curl >/dev/null 2>&1; then
+            echo "[FAIL] 'curl' is required to fetch ${fetch_url}." >&2
+            exit 1
+        fi
+        tmp_download="$(mktemp --suffix=.cer)"
+        CLEANUP_FILES+=("$tmp_download")
+        echo "Downloading official certificate from ${fetch_url}..."
+        curl --fail --location --proto '=https' --tlsv1.2 --silent --show-error "$fetch_url" -o "$tmp_download"
+        cert_files+=("$tmp_download")
+    fi
+
+    if [ "${#cert_files[@]}" -eq 0 ]; then
+        print_cca_guidance
+        return 0
+    fi
+
+    for cert in "${cert_files[@]}"; do
+        import_single_cca_cert "$cert"
+    done
+}
+
+require_podman() {
+    if ! command -v podman >/dev/null 2>&1; then
+        echo "[FAIL] 'podman' command not found; cannot manage ${SIDECAR_NAME}." >&2
+        exit 1
+    fi
+}
+
+sidecar_setup() {
+    local rebuild=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n) DRY_RUN=1; shift ;;
+            --rebuild) rebuild=1; shift ;;
+            -h|--help)
+                echo "Usage: kushagra-india-dpi sidecar setup [--rebuild] [--dry-run]"
+                return 0
+                ;;
+            *)
+                echo "[FAIL] Unknown option for sidecar setup: $1" >&2
+                exit 1
+                ;;
+        esac
+    done
+
+    if [ ! -f "$CONTAINERFILE" ]; then
+        echo "[FAIL] Sidecar Containerfile not found: ${CONTAINERFILE}" >&2
+        exit 1
+    fi
+
+    local usb_flag=()
+    if [ -d /dev/bus/usb ] || [ "$DRY_RUN" -eq 1 ]; then
+        usb_flag=(--device /dev/bus/usb)
+    else
+        echo "[WARN] /dev/bus/usb directory not present; creating sidecar without USB device passthrough."
+    fi
+
+    echo "=== Kushagra OS Isolated DPI Sidecar Setup ==="
+    echo "Containerfile : ${CONTAINERFILE}"
+    echo "Image         : ${SIDECAR_IMAGE}"
+    echo "Vendor Dir    : ${VENDOR_DIR} -> /opt/dpi-vendors"
+    echo "Isolation     : --net=host, isolated /run/pcscd (NEVER mounts host /run/pcscd)"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would create vendor staging directory: ${VENDOR_DIR}"
+        echo "[DRY-RUN] Would run: podman build -t ${SIDECAR_IMAGE} -f ${CONTAINERFILE} ${DPI_SHARE_DIR}"
+        echo "[DRY-RUN] Would run: podman create --name ${SIDECAR_NAME} --net=host ${usb_flag[*]} --security-opt label=disable -v ${VENDOR_DIR}:/opt/dpi-vendors:rw ${SIDECAR_IMAGE}"
+        echo "[DRY-RUN] Optional Distrobox alternative:"
+        echo "          distrobox create --name ${SIDECAR_NAME} --image ${SIDECAR_IMAGE} --additional-flags \"--net=host --device /dev/bus/usb --security-opt label=disable\""
+        return 0
+    fi
+
+    require_podman
+    if grep -qw "rd.live.image" /proc/cmdline 2>/dev/null; then
+        echo "[WARN] LiveCD session detected; sidecar images are non-persistent until installed to disk."
+    fi
+
+    mkdir -p "$VENDOR_DIR"
+
+    if [ "$rebuild" -eq 1 ] || ! podman image exists "$SIDECAR_IMAGE"; then
+        echo "Building ${SIDECAR_IMAGE} from ${CONTAINERFILE}..."
+        podman build -t "$SIDECAR_IMAGE" -f "$CONTAINERFILE" "$DPI_SHARE_DIR"
+    else
+        echo "[PASS] Image ${SIDECAR_IMAGE} already exists (pass --rebuild to force rebuild)."
+    fi
+
+    if podman container exists "$SIDECAR_NAME"; then
+        if [ "$rebuild" -eq 1 ]; then
+            podman rm -f "$SIDECAR_NAME" >/dev/null
+        else
+            echo "[PASS] Container ${SIDECAR_NAME} already exists."
+            return 0
+        fi
+    fi
+
+    podman create \
+        --name "$SIDECAR_NAME" \
+        --net=host \
+        ${usb_flag[@]+"${usb_flag[@]}"} \
+        --security-opt label=disable \
+        -v "${VENDOR_DIR}:/opt/dpi-vendors:rw" \
+        "$SIDECAR_IMAGE" >/dev/null
+
+    echo "[PASS] Created isolated sidecar container '${SIDECAR_NAME}'."
+    echo "Stage Watchdata ProxKey / mToken / emSigner / emBridge / NICDSign inside:"
+    echo "  ${VENDOR_DIR}"
+    echo "Start sidecar with: kushagra-india-dpi sidecar start"
+    echo "Enter shell with  : podman exec -it ${SIDECAR_NAME} bash"
+}
+
+sidecar_status() {
+    echo "=== Kushagra OS DPI Sidecar Status ==="
+    echo "Vendor staging dir : ${VENDOR_DIR}"
+    if [ -d "$VENDOR_DIR" ]; then
+        echo "Staged entries     : $(ls -A "$VENDOR_DIR" 2>/dev/null | wc -l | tr -d '[:space:]')"
+    else
+        echo "Staged entries     : 0 (directory not created yet)"
+    fi
+
+    if ! command -v podman >/dev/null 2>&1; then
+        echo "[WARN] podman is not installed."
+        return 0
+    fi
+
+    if podman image exists "$SIDECAR_IMAGE" 2>/dev/null; then
+        echo "[PASS] Image present: ${SIDECAR_IMAGE}"
+    else
+        echo "[INFO] Image not built yet: ${SIDECAR_IMAGE}"
+    fi
+
+    if podman container exists "$SIDECAR_NAME" 2>/dev/null; then
+        local cstate
+        cstate="$(podman inspect --format '{{.State.Status}}' "$SIDECAR_NAME" 2>/dev/null || echo unknown)"
+        echo "[PASS] Container '${SIDECAR_NAME}': ${cstate}"
+    else
+        echo "[INFO] Container '${SIDECAR_NAME}' not created yet (run 'kushagra-india-dpi sidecar setup')."
+    fi
+}
+
+sidecar_start() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n) DRY_RUN=1; shift ;;
+            *) echo "[FAIL] Unknown option for sidecar start: $1" >&2; exit 1 ;;
+        esac
+    done
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would run: podman start ${SIDECAR_NAME}"
+        return 0
+    fi
+    require_podman
+    if ! podman container exists "$SIDECAR_NAME"; then
+        echo "[FAIL] Container '${SIDECAR_NAME}' not found. Run 'kushagra-india-dpi sidecar setup' first." >&2
+        exit 1
+    fi
+    podman start "$SIDECAR_NAME" >/dev/null
+    echo "[PASS] Started '${SIDECAR_NAME}' (--net=host, isolated /run/pcscd)."
+    echo "Tip: Attach USB DSC token before 'sidecar start' so /dev/bus/usb exposes the device node."
+}
+
+sidecar_stop() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n) DRY_RUN=1; shift ;;
+            *) echo "[FAIL] Unknown option for sidecar stop: $1" >&2; exit 1 ;;
+        esac
+    done
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would run: podman stop ${SIDECAR_NAME}"
+        return 0
+    fi
+    require_podman
+    if podman container exists "$SIDECAR_NAME"; then
+        podman stop "$SIDECAR_NAME" >/dev/null || true
+        echo "[PASS] Stopped '${SIDECAR_NAME}'."
+    else
+        echo "[INFO] Container '${SIDECAR_NAME}' does not exist."
+    fi
+}
+
+sidecar_rm() {
+    local rmi=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run|-n) DRY_RUN=1; shift ;;
+            --rmi) rmi=1; shift ;;
+            *) echo "[FAIL] Unknown option for sidecar rm: $1" >&2; exit 1 ;;
+        esac
+    done
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "[DRY-RUN] Would run: podman rm -f ${SIDECAR_NAME}"
+        if [ "$rmi" -eq 1 ]; then
+            echo "[DRY-RUN] Would run: podman rmi ${SIDECAR_IMAGE}"
+        fi
+        return 0
+    fi
+    require_podman
+    if podman container exists "$SIDECAR_NAME"; then
+        podman rm -f "$SIDECAR_NAME" >/dev/null
+        echo "[PASS] Removed container '${SIDECAR_NAME}' (vendor files in ${VENDOR_DIR} preserved)."
+    else
+        echo "[INFO] Container '${SIDECAR_NAME}' does not exist."
+    fi
+    if [ "$rmi" -eq 1 ] && podman image exists "$SIDECAR_IMAGE" 2>/dev/null; then
+        podman rmi "$SIDECAR_IMAGE" >/dev/null
+        echo "[PASS] Removed image '${SIDECAR_IMAGE}'."
+    fi
+}
+
+cmd_sidecar() {
+    if [ $# -eq 0 ]; then
+        sidecar_status
+        return 0
+    fi
+    local action="$1"
+    shift
+    case "$action" in
+        setup) sidecar_setup "$@" ;;
+        status) sidecar_status "$@" ;;
+        start) sidecar_start "$@" ;;
+        stop) sidecar_stop "$@" ;;
+        rm|remove) sidecar_rm "$@" ;;
+        -h|--help)
+            echo "Usage: kushagra-india-dpi sidecar <setup|status|start|stop|rm> [options]"
+            ;;
+        *)
+            echo "[FAIL] Unknown sidecar subcommand: ${action}" >&2
+            echo "Expected one of: setup, status, start, stop, rm" >&2
+            exit 1
+            ;;
+    esac
+}
+
+POSITIONAL_ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --dry-run|-n)
+            DRY_RUN=1
+            shift
+            ;;
+        *)
+            POSITIONAL_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+set -- ${POSITIONAL_ARGS[@]+"${POSITIONAL_ARGS[@]}"}
+
+if [ $# -eq 0 ]; then
+    cmd_setup
+    exit 0
+fi
+
+case "$1" in
+    setup)
+        shift
+        cmd_setup "$@"
+        ;;
+    doctor)
+        shift
+        cmd_doctor "$@"
+        ;;
+    sidecar)
+        shift
+        cmd_sidecar "$@"
+        ;;
+    import-cca)
+        shift
+        cmd_import_cca "$@"
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "[FAIL] Unknown command: $1" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

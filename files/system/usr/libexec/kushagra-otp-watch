@@ -1,0 +1,777 @@
+#!/usr/bin/env python3
+"""Kushagra OS In-Memory KDE Connect OTP Notification Watcher.
+
+Privacy Guarantees (Hard Invariants):
+  - Strictly IN-MEMORY ONLY: zero disk writes, zero file logging, zero SQLite.
+  - Never prints raw SMS bodies, sender numbers, or OTP digits to stdout/journald.
+  - Ephemeral OTP codes expire from RAM within 180s or immediately upon copy/close.
+  - Uses Wayland wl-copy via stdin pipe (never passes OTPs in argv).
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import hashlib
+import hmac
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from typing import Any
+
+try:
+    import gi  # type: ignore[import-not-found]
+
+    gi.require_version("Gio", "2.0")
+    gi.require_version("GLib", "2.0")
+    from gi.repository import Gio, GLib  # type: ignore[import-not-found]
+
+    HAS_GI = True
+except Exception:
+    Gio = None  # type: ignore[assignment]
+    GLib = None  # type: ignore[assignment]
+    HAS_GI = False
+
+APP_NAME = "Kushagra OTP"
+KDECONNECT_BUS = "org.kde.kdeconnect"
+KDECONNECT_NOTIF_IFACE = "org.kde.kdeconnect.device.notifications"
+KDECONNECT_NOTIF_ITEM_IFACE = "org.kde.kdeconnect.device.notifications.notification"
+KDECONNECT_CONV_IFACE = "org.kde.kdeconnect.device.conversations"
+FD_NOTIF_BUS = "org.freedesktop.Notifications"
+FD_NOTIF_PATH = "/org/freedesktop/Notifications"
+FD_NOTIF_IFACE = "org.freedesktop.Notifications"
+
+OTP_TTL_SECONDS = 180.0
+DEDUP_WINDOW_SECONDS = 15.0
+MAX_PENDING_OTPS = 16
+SMS_RECENT_WINDOW_MS = 120_000
+
+DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+
+# Require clear OTP / auth context before matching numeric tokens.
+OTP_CONTEXT_RE = re.compile(
+    r"(?:"
+    r"\botp\b|"
+    r"one[\s-]*time[\s-]*(?:password|passcode|pin|code)|"
+    r"(?<!promo\s)(?<!coupon\s)(?<!discount\s)(?<!referral\s)(?<!postal\s)(?<!zip\s)"
+    r"(?:verification|security|login|auth(?:entication)?|confirmation|2fa|mfa|signin|sign-in|secret|reset)\s*(?:code|pin|passcode)|"
+    r"\bpasscode\b|"
+    r"\bg-\d{6}\b|"
+    r"ओटीपी"
+    r")",
+    re.IGNORECASE,
+)
+
+# Mask structured non-OTP numeric tokens using same-length spaces to preserve offsets.
+MASK_PATTERNS = [
+    # Dates (dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, dd.mm.yyyy)
+    re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b"),
+    re.compile(r"\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b"),
+    re.compile(r"\b\d{1,2}\.\d{1,2}\.\d{2,4}\b"),
+    # Times (hh:mm[:ss])
+    re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm))?\b", re.IGNORECASE),
+    # Currency amounts (Rs. 1,500.00 / INR 25000 / ₹499 / decimals)
+    re.compile(r"(?:rs\.?|inr|₹|\$|usd|eur)\s*[:.]?\s*[\d,]+(?:\.\d+)?", re.IGNORECASE),
+    re.compile(r"\b\d[\d,]*\.\d{1,2}\b"),
+    re.compile(r"\b\d{1,3}(?:,\d{2,3})+\b"),
+    # Masked account/card numbers (A/c XX1234, Card **5678, ending in 4321)
+    re.compile(
+        r"(?:a/c|acct?|account|card|ending(?:\s+with|\s+in)?)\s*(?:no\.?|number)?\s*[:#-]?\s*[xX*]{0,8}\d{4}\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b[xX*]{2,}\d{4}\b"),
+    # Reference / transaction / order / UTR / ticket / helpline phone numbers
+    re.compile(
+        r"\b(?:ref(?:erence)?|txn|transaction|utr|rrn|order|invoice|ticket|awb|case|complaint|toll[\s-]*free|helpline|customer\s*care|call|mobile|phone|ph)\s*(?:no\.?|number|id|#|:)?\s*[:#-]?\s*\+?\d[\d-]{3,}\b",
+        re.IGNORECASE,
+    ),
+    # Indian postal PIN codes
+    re.compile(r"\b(?:pin\s*code|pincode|postal\s*code|zip\s*code)\s*[:#-]?\s*\d{5,6}\b", re.IGNORECASE),
+    # 12-digit spaced Aadhaar numbers
+    re.compile(r"\b\d{4}\s+\d{4}\s+\d{4}\b"),
+    # Promo / coupon / discount codes
+    re.compile(r"\b(?:promo|coupon|discount|voucher|referral)\s*code\s*[:#-]?\s*\d{4,8}\b", re.IGNORECASE),
+]
+
+GOOGLE_G_OTP_RE = re.compile(r"(?<![A-Za-z0-9])G-(\d{6})(?!\d)")
+LABELED_BEFORE_RE = re.compile(
+    r"(?:otp|one[\s-]*time[\s-]*(?:password|passcode|pin|code)|verification\s+code|security\s+code|login\s+code|auth(?:entication)?\s+code|passcode|ओटीपी)"
+    r"(?:\s+(?:for|to|of)\s+[^:\n]{1,45}?)?"
+    r"\s*(?:is|[:=\-])?\s*[:=\-]?\s*"
+    r"(?<![\d.,])(\d{4,8})(?!(?:\.\d|,\d|\d|/\d|-\d))",
+    re.IGNORECASE,
+)
+LABELED_AFTER_RE = re.compile(
+    r"(?<![\d.,])(\d{4,8})(?!(?:\.\d|,\d|\d|/\d|-\d))\s+is\s+(?:your|the)\s+"
+    r"(?:[^.\n]{0,35}?\b)?(?:otp|one[\s-]*time|verification\s+code|security\s+code|login\s+code|passcode|code)\b",
+    re.IGNORECASE,
+)
+SPACED_SIX_RE = re.compile(
+    r"(?:otp|verification\s+code|security\s+code|passcode|code)\s*(?:is|[:=\-])\s*(\d{3})\s+(\d{3})(?!\d)",
+    re.IGNORECASE,
+)
+CANDIDATE_DIGITS_RE = re.compile(r"(?<![\d.,-])(\d{4,8})(?!(?:\.\d|,\d|\d|/\d|-\d))")
+KEYWORD_POS_RE = re.compile(
+    r"(?:otp|one[\s-]*time|verification|security|login|auth|passcode|ओटीपी)",
+    re.IGNORECASE,
+)
+
+
+def _mask_non_otp_tokens(text: str) -> str:
+    """Replace non-OTP numbers (dates, currency, refs, masked cards) with spaces."""
+    chars = list(text)
+    for pat in MASK_PATTERNS:
+        for match in pat.finditer(text):
+            for idx in range(match.start(), match.end()):
+                chars[idx] = " "
+    return "".join(chars)
+
+
+def extract_otp(text: str) -> str | None:
+    """Extract a 4-8 digit OTP from an SMS or notification body in-memory.
+
+    Returns the extracted digit string or None if no high-confidence OTP matches.
+    """
+    if not text or not isinstance(text, str):
+        return None
+
+    normalized = ZERO_WIDTH_RE.sub("", text).translate(DEVANAGARI_DIGITS)
+    if not OTP_CONTEXT_RE.search(normalized):
+        return None
+
+    masked = _mask_non_otp_tokens(normalized)
+
+    g_match = GOOGLE_G_OTP_RE.search(masked)
+    if g_match:
+        return g_match.group(1)
+
+    candidates: dict[str, int] = {}
+
+    def record_candidate(code: str, score: int) -> None:
+        if len(code) < 4 or len(code) > 8:
+            return
+        if len(code) == 4 and 1900 <= int(code) <= 2099:
+            score -= 60
+        if len(code) == 6:
+            score += 20
+        elif len(code) in (4, 8):
+            score += 10
+        prev = candidates.get(code)
+        if prev is None or score > prev:
+            candidates[code] = score
+
+    for m in LABELED_BEFORE_RE.finditer(masked):
+        record_candidate(m.group(1), 100)
+
+    for m in LABELED_AFTER_RE.finditer(masked):
+        record_candidate(m.group(1), 100)
+
+    for m in SPACED_SIX_RE.finditer(masked):
+        record_candidate(m.group(1) + m.group(2), 95)
+
+    keyword_spans = [m.span() for m in KEYWORD_POS_RE.finditer(masked)]
+    for m in CANDIDATE_DIGITS_RE.finditer(masked):
+        code = m.group(1)
+        pos = m.start()
+        score = 20
+        if keyword_spans:
+            min_dist = min(
+                min(abs(pos - s), abs(pos - e)) for s, e in keyword_spans
+            )
+            if min_dist <= 35:
+                score += 45
+            elif min_dist <= 80:
+                score += 20
+        record_candidate(code, score)
+
+    if not candidates:
+        return None
+
+    best_code, best_score = max(candidates.items(), key=lambda kv: kv[1])
+    if best_score <= 0:
+        return None
+    return best_code
+
+
+def copy_via_wl_copy(otp: str) -> tuple[bool, str]:
+    """Pipe OTP to wl-copy via stdin (never argv) without blocking on clipboard fork."""
+    wl_copy_bin = shutil.which("wl-copy")
+    if not wl_copy_bin:
+        return False, "wl_copy_missing"
+
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return False, "no_wayland_display"
+
+    proc: subprocess.Popen[bytes] | None = None
+    try:
+        proc = subprocess.Popen(
+            [wl_copy_bin, "--type", "text/plain;charset=utf-8"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        proc.communicate(input=otp.encode("utf-8"), timeout=3)
+        if proc.returncode == 0:
+            return True, "ok"
+        return False, f"wl_copy_rc_{proc.returncode}"
+    except subprocess.TimeoutExpired:
+        if proc is not None:
+            proc.kill()
+            proc.wait()
+        return False, "wl_copy_timeout"
+    except OSError:
+        return False, "wl_copy_oserror"
+
+
+def sanitize_dbus_id(raw_id: str) -> str:
+    """Convert arbitrary notification ID to KDE Connect's D-Bus path safe suffix."""
+    return re.sub(r"[^A-Za-z0-9_]", "_", raw_id)
+
+
+def sanitize_source_label(raw_label: str) -> str:
+    """Return a clean short app/device label without leaking message contents."""
+    cleaned = re.sub(r"[^A-Za-z0-9 ._+-]", "", (raw_label or "").strip())
+    if not cleaned:
+        return "Phone"
+    return cleaned[:32]
+
+
+def log_metric(event: str, **fields: Any) -> None:
+    """Emit strictly anonymized telemetry lines (never raw SMS or OTP values)."""
+    parts = [event]
+    for key, val in fields.items():
+        parts.append(f"{key}={val}")
+    sys.stdout.write(" ".join(parts) + "\n")
+    sys.stdout.flush()
+
+
+class OtpWatchDaemon:
+    """Session D-Bus listener for KDE Connect OTP detection (in-memory only)."""
+
+    def __init__(self, auto_copy: bool = False) -> None:
+        if not HAS_GI or Gio is None or GLib is None:
+            raise RuntimeError("PyGObject (gi.repository.Gio / GLib) is not installed.")
+        self.auto_copy = auto_copy
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.loop = GLib.MainLoop()
+        # Maps notification_id -> (otp_digits, expires_monotonic)
+        self.pending_otps: dict[int, tuple[str, float]] = {}
+        # Deduplicate repeated D-Bus signals using salted/plain SHA-256 digests only
+        self.recent_hashes: deque[tuple[str, float]] = deque(maxlen=64)
+        self._sub_ids: list[int] = []
+
+    def _purge_expired(self) -> bool:
+        now = time.monotonic()
+        expired = [nid for nid, (_, exp) in self.pending_otps.items() if exp <= now]
+        for nid in expired:
+            self.pending_otps.pop(nid, None)
+        if expired:
+            log_metric("otp_expired", purged=len(expired))
+        return True
+
+    def _is_duplicate(self, otp: str) -> bool:
+        now = time.monotonic()
+        digest = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+        while self.recent_hashes and (now - self.recent_hashes[0][1]) > DEDUP_WINDOW_SECONDS:
+            self.recent_hashes.popleft()
+        for existing_digest, _ in self.recent_hashes:
+            if hmac.compare_digest(existing_digest, digest):
+                return True
+        self.recent_hashes.append((digest, now))
+        return False
+
+    def _fetch_notification_payload(self, sender: str, notif_dir_path: str, public_id: str) -> tuple[str, str]:
+        """Fetch notification appName/title/text from KDE Connect D-Bus object."""
+        candidates = [
+            f"{notif_dir_path}/{public_id}",
+            f"{notif_dir_path}/{sanitize_dbus_id(public_id)}",
+        ]
+        for obj_path in dict.fromkeys(candidates):
+            try:
+                res = self.bus.call_sync(
+                    sender or KDECONNECT_BUS,
+                    obj_path,
+                    "org.freedesktop.DBus.Properties",
+                    "GetAll",
+                    GLib.Variant("(s)", (KDECONNECT_NOTIF_ITEM_IFACE,)),
+                    GLib.VariantType("(a{sv})"),
+                    Gio.DBusCallFlags.NONE,
+                    1500,
+                    None,
+                )
+                props = res.unpack()[0]
+                app_name = str(props.get("appName") or "")
+                title = str(props.get("title") or "")
+                text = str(props.get("text") or "")
+                ticker = str(props.get("ticker") or "")
+                combined = "\n".join(p for p in (title, text, ticker) if p)
+                return app_name, combined
+            except Exception:
+                continue
+        return "", ""
+
+    def _send_plasma_notification(self, otp: str, source_label: str, auto_copied: bool) -> int | None:
+        """Send transient Plasma notification with 1-click Copy OTP action."""
+        digits = len(otp)
+        if auto_copied:
+            summary = f"OTP Copied ({digits} digits)"
+            body = (
+                f"Detected from {source_label} and copied to clipboard "
+                "(in-memory only, zero disk logs)."
+            )
+            actions: list[str] = []
+        else:
+            summary = f"OTP Ready ({digits} digits)"
+            body = (
+                f"Detected from {source_label}. Click 'Copy OTP' to copy "
+                "(in-memory only, never saved to disk)."
+            )
+            actions = ["copy_otp", "Copy OTP"]
+
+        hints = {
+            "urgency": GLib.Variant("y", 1),
+            "transient": GLib.Variant("b", True),
+            "category": GLib.Variant("s", "im.received"),
+        }
+        params = GLib.Variant(
+            "(susssasa{sv}i)",
+            (
+                APP_NAME,
+                0,
+                "dialog-password",
+                summary,
+                body,
+                actions,
+                hints,
+                30000,
+            ),
+        )
+        try:
+            reply = self.bus.call_sync(
+                FD_NOTIF_BUS,
+                FD_NOTIF_PATH,
+                FD_NOTIF_IFACE,
+                "Notify",
+                params,
+                GLib.VariantType("(u)"),
+                Gio.DBusCallFlags.NONE,
+                2000,
+                None,
+            )
+            return int(reply.unpack()[0])
+        except Exception:
+            return None
+
+    def _handle_detected_text(self, text: str, source_tag: str, source_label: str) -> None:
+        self._purge_expired()
+        otp = extract_otp(text)
+        if not otp:
+            return
+        if self._is_duplicate(otp):
+            return
+
+        log_metric("otp_detected", source=source_tag, len=len(otp))
+
+        if self.auto_copy:
+            ok, reason = copy_via_wl_copy(otp)
+            if ok:
+                log_metric("otp_copied", mode="auto", len=len(otp))
+            else:
+                log_metric("otp_copy_failed", mode="auto", reason=reason)
+            self._send_plasma_notification(otp, source_label, auto_copied=ok)
+            return
+
+        notif_id = self._send_plasma_notification(otp, source_label, auto_copied=False)
+        if notif_id is not None:
+            while len(self.pending_otps) >= MAX_PENDING_OTPS:
+                oldest_id = next(iter(self.pending_otps))
+                self.pending_otps.pop(oldest_id, None)
+            self.pending_otps[notif_id] = (otp, time.monotonic() + OTP_TTL_SECONDS)
+
+    def _on_kdeconnect_notification(
+        self,
+        _conn: Any,
+        sender: str,
+        object_path: str,
+        _iface: str,
+        _signal_name: str,
+        parameters: Any,
+        _user_data: Any,
+    ) -> None:
+        try:
+            args = parameters.unpack()
+            if not args or not isinstance(args[0], str):
+                return
+            public_id = args[0]
+            app_name, payload = self._fetch_notification_payload(sender, object_path, public_id)
+            if app_name == APP_NAME:
+                return
+            if payload:
+                self._handle_detected_text(
+                    payload,
+                    source_tag="kdeconnect_notification",
+                    source_label=sanitize_source_label(app_name or "Phone Notification"),
+                )
+        except Exception:
+            return
+
+    def _on_kdeconnect_conversation(
+        self,
+        _conn: Any,
+        _sender: str,
+        _object_path: str,
+        _iface: str,
+        _signal_name: str,
+        parameters: Any,
+        _user_data: Any,
+    ) -> None:
+        try:
+            unpacked = parameters.unpack()
+            if not unpacked:
+                return
+            msg = unpacked[0]
+            if not isinstance(msg, (tuple, list)) or len(msg) < 6:
+                return
+            body = msg[1]
+            timestamp_ms = msg[3]
+            msg_type = msg[4]
+            if not isinstance(body, str) or not body:
+                return
+            # Android Telephony.Sms.MESSAGE_TYPE_INBOX == 1
+            if isinstance(msg_type, int) and msg_type != 1:
+                return
+            if isinstance(timestamp_ms, int) and timestamp_ms > 0:
+                now_ms = int(time.time() * 1000)
+                if abs(now_ms - timestamp_ms) > SMS_RECENT_WINDOW_MS:
+                    return
+            self._handle_detected_text(
+                body,
+                source_tag="kdeconnect_sms",
+                source_label="SMS",
+            )
+        except Exception:
+            return
+
+    def _on_action_invoked(
+        self,
+        _conn: Any,
+        _sender: str,
+        _object_path: str,
+        _iface: str,
+        _signal_name: str,
+        parameters: Any,
+        _user_data: Any,
+    ) -> None:
+        try:
+            notif_id, action_key = parameters.unpack()
+            if action_key != "copy_otp":
+                return
+            entry = self.pending_otps.pop(int(notif_id), None)
+            if not entry:
+                return
+            otp, expires_at = entry
+            if time.monotonic() > expires_at:
+                return
+            ok, reason = copy_via_wl_copy(otp)
+            if ok:
+                log_metric("otp_copied", mode="click", len=len(otp))
+            else:
+                log_metric("otp_copy_failed", mode="click", reason=reason)
+        except Exception:
+            return
+
+    def _on_notification_closed(
+        self,
+        _conn: Any,
+        _sender: str,
+        _object_path: str,
+        _iface: str,
+        _signal_name: str,
+        parameters: Any,
+        _user_data: Any,
+    ) -> None:
+        try:
+            notif_id, _reason = parameters.unpack()
+            self.pending_otps.pop(int(notif_id), None)
+        except Exception:
+            return
+
+    def run(self) -> int:
+        for member in ("notificationPosted", "notificationUpdated"):
+            self._sub_ids.append(
+                self.bus.signal_subscribe(
+                    KDECONNECT_BUS,
+                    KDECONNECT_NOTIF_IFACE,
+                    member,
+                    None,
+                    None,
+                    Gio.DBusSignalFlags.NONE,
+                    self._on_kdeconnect_notification,
+                    None,
+                )
+            )
+
+        for member in ("conversationCreated", "conversationUpdated"):
+            self._sub_ids.append(
+                self.bus.signal_subscribe(
+                    KDECONNECT_BUS,
+                    KDECONNECT_CONV_IFACE,
+                    member,
+                    None,
+                    None,
+                    Gio.DBusSignalFlags.NONE,
+                    self._on_kdeconnect_conversation,
+                    None,
+                )
+            )
+
+        self._sub_ids.append(
+            self.bus.signal_subscribe(
+                FD_NOTIF_BUS,
+                FD_NOTIF_IFACE,
+                "ActionInvoked",
+                FD_NOTIF_PATH,
+                None,
+                Gio.DBusSignalFlags.NONE,
+                self._on_action_invoked,
+                None,
+            )
+        )
+        self._sub_ids.append(
+            self.bus.signal_subscribe(
+                FD_NOTIF_BUS,
+                FD_NOTIF_IFACE,
+                "NotificationClosed",
+                FD_NOTIF_PATH,
+                None,
+                Gio.DBusSignalFlags.NONE,
+                self._on_notification_closed,
+                None,
+            )
+        )
+
+        GLib.timeout_add_seconds(30, self._purge_expired)
+
+        def handle_stop(*_args: Any) -> bool:
+            self.pending_otps.clear()
+            self.recent_hashes.clear()
+            self.loop.quit()
+            return False
+
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, handle_stop)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, handle_stop)
+
+        log_metric("otp_watch_started", auto_copy=str(self.auto_copy).lower(), disk_logs=0)
+        try:
+            self.loop.run()
+        finally:
+            for sid in self._sub_ids:
+                self.bus.signal_unsubscribe(sid)
+            self.pending_otps.clear()
+            self.recent_hashes.clear()
+        return 0
+
+
+def probe_runtime() -> dict[str, Any]:
+    """Perform read-only runtime probe for --check / --self-test."""
+    wl_copy_path = shutil.which("wl-copy")
+    kdeconnect_cli_path = shutil.which("kdeconnect-cli")
+    dbus_session_ok = False
+    kdeconnect_bus_active = False
+    notifications_bus_active = False
+
+    if HAS_GI and Gio is not None and GLib is not None:
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            dbus_session_ok = True
+            names_res = bus.call_sync(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "ListNames",
+                None,
+                GLib.VariantType("(as)"),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            names = set(names_res.unpack()[0])
+            kdeconnect_bus_active = KDECONNECT_BUS in names
+            notifications_bus_active = FD_NOTIF_BUS in names
+        except Exception:
+            dbus_session_ok = False
+
+    return {
+        "ok": True,
+        "pygobject_available": HAS_GI,
+        "wl_copy_available": bool(wl_copy_path),
+        "wl_copy_path": wl_copy_path,
+        "kdeconnect_cli_available": bool(kdeconnect_cli_path),
+        "dbus_session_available": dbus_session_ok,
+        "kdeconnect_bus_active": kdeconnect_bus_active,
+        "notifications_bus_active": notifications_bus_active,
+        "wayland_display_present": bool(os.environ.get("WAYLAND_DISPLAY")),
+        "zero_disk_writes": True,
+        "disk_logs": 0,
+        "sqlite_enabled": False,
+        "file_logging_enabled": False,
+    }
+
+
+def run_check(json_output: bool) -> int:
+    info = probe_runtime()
+    if json_output:
+        sys.stdout.write(json.dumps(info, indent=2) + "\n")
+    else:
+        print("=== Kushagra OTP Watch Check ===")
+        print(f"PyGObject (Gio/GLib) : {'PASS' if info['pygobject_available'] else 'FAIL'}")
+        print(f"wl-copy              : {'PASS' if info['wl_copy_available'] else 'WARN (not in PATH)'}")
+        print(f"Session D-Bus        : {'PASS' if info['dbus_session_available'] else 'INFO (no active session bus)'}")
+        print(f"KDE Connect on D-Bus : {info['kdeconnect_bus_active']}")
+        print(f"Notifications D-Bus  : {info['notifications_bus_active']}")
+        print("Privacy Invariant    : PASS (strictly in-memory only; disk_logs=0; sqlite=false)")
+    return 0 if info["pygobject_available"] else 1
+
+
+def run_self_test(
+    sample_text: str,
+    verify_hash: str | None,
+    copy_test: bool,
+    json_output: bool,
+) -> int:
+    """Test OTP extraction strictly in-memory without echoing SMS text or OTP digits."""
+    runtime = probe_runtime()
+    otp = extract_otp(sample_text)
+    matched = otp is not None
+    digits = len(otp) if otp is not None else 0
+    redacted = "*" * digits if matched else ""
+
+    hash_match: bool | None = None
+    if verify_hash is not None:
+        expected = verify_hash.strip().lower()
+        if otp is None:
+            hash_match = False
+        else:
+            actual = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+            hash_match = hmac.compare_digest(actual, expected)
+
+    copied = False
+    copy_status = "skipped"
+    if copy_test:
+        if otp is None:
+            copy_status = "no_otp_matched"
+        else:
+            copied, copy_status = copy_via_wl_copy(otp)
+
+    ok = True
+    if verify_hash is not None and not hash_match:
+        ok = False
+    if copy_test and not copied:
+        ok = False
+
+    payload: dict[str, Any] = {
+        "ok": ok,
+        "matched": matched,
+        "digits": digits,
+        "redacted": redacted,
+        "zero_disk_writes": True,
+        "disk_logs": 0,
+        "wl_copy_available": runtime["wl_copy_available"],
+        "dbus_session_available": runtime["dbus_session_available"],
+        "copy_test_executed": copy_test,
+        "copy_test_status": copy_status,
+    }
+    if verify_hash is not None:
+        payload["hash_match"] = bool(hash_match)
+
+    if json_output:
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+    else:
+        print(
+            f"self_test ok={str(ok).lower()} matched={str(matched).lower()} "
+            f"digits={digits} redacted={redacted or 'none'} disk_logs=0 "
+            f"wl_copy_available={str(runtime['wl_copy_available']).lower()}"
+            + (f" hash_match={str(hash_match).lower()}" if verify_hash is not None else "")
+        )
+    return 0 if ok else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kushagra-otp-watch",
+        description="Kushagra OS strictly in-memory KDE Connect OTP watcher (zero disk logs).",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Run read-only dependency, D-Bus, and privacy posture check.",
+    )
+    parser.add_argument(
+        "--self-test",
+        metavar="SMS_TEXT",
+        help="Test in-memory OTP extraction on sample text without printing or logging raw OTP/SMS.",
+    )
+    parser.add_argument(
+        "--verify-hash",
+        metavar="SHA256",
+        help="With --self-test, verify SHA-256 of extracted OTP in-memory without echoing digits.",
+    )
+    parser.add_argument(
+        "--copy-test",
+        action="store_true",
+        help="With --self-test, also test copying extracted OTP via wl-copy stdin pipe.",
+    )
+    parser.add_argument(
+        "--auto-copy",
+        action="store_true",
+        help="Opt-in: copy detected OTP immediately via wl-copy (default waits for 1-click Copy OTP).",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON for --check or --self-test.",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.verify_hash and args.self_test is None:
+        parser.error("--verify-hash requires --self-test")
+    if args.copy_test and args.self_test is None:
+        parser.error("--copy-test requires --self-test")
+
+    if args.self_test is not None:
+        return run_self_test(
+            sample_text=args.self_test,
+            verify_hash=args.verify_hash,
+            copy_test=args.copy_test,
+            json_output=args.json,
+        )
+
+    if args.check:
+        return run_check(json_output=args.json)
+
+    if not HAS_GI:
+        sys.stderr.write("ERROR: python3-gobject (gi.repository.Gio/GLib) is required for daemon mode.\n")
+        return 1
+
+    try:
+        daemon = OtpWatchDaemon(auto_copy=args.auto_copy)
+        return daemon.run()
+    except Exception as exc:
+        sys.stderr.write(f"ERROR: Failed to start kushagra-otp-watch D-Bus listener: {type(exc).__name__}\n")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

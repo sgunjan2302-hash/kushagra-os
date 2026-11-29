@@ -376,6 +376,59 @@ else
     record_fail "Baloo lock, k-ai-ragd, or /usr/lib/kushagra-rag-venv incomplete"
 fi
 
+# 24. Wave 1: Device Continuity & Zero-Disk-Logging OTP Watcher
+echo -n "Checking Wave 1 device continuity & OTP watcher... "
+if [ -x "/usr/bin/kushagra-phone-mirror" ] \
+    && [ -x "/usr/libexec/kushagra-otp-watch" ] \
+    && [ -f "/usr/lib/systemd/user/kushagra-otp-watch.service" ] \
+    && [ -f "/etc/xdg/kdeconnect/kushagra-continuity-defaults.conf" ]; then
+    record_pass "kushagra-phone-mirror & in-memory kushagra-otp-watch staged (0 disk logging)"
+else
+    record_fail "Device continuity scripts or kushagra-otp-watch service missing"
+fi
+
+# 25. Wave 1: Zero-Friction India DPI PKCS#11 (#6740 / RHBZ 1745920) & Sidecar
+echo -n "Checking Wave 1 India DPI PKCS#11 stack... "
+if [ -x "/usr/bin/kushagra-india-dpi" ] \
+    && [ -x "/usr/bin/kushagra-dpi-doctor" ] \
+    && [ -x "/usr/share/kushagra-os/dpi/p11-kit-flatpak-setup.sh" ] \
+    && [ -f "/usr/share/kushagra-os/dpi/Containerfile.dpi-sidecar" ] \
+    && command -v opensc-tool >/dev/null 2>&1 \
+    && { [ -f "/usr/lib64/opensc-pkcs11.so" ] || [ -f "/usr/lib64/pkcs11/opensc-pkcs11.so" ]; } \
+    && [ -f "/usr/lib64/pkcs11/p11-kit-client.so" ]; then
+    record_pass "India DPI PKCS#11, Flatpak #6740/RHBZ1745920 bridge & sidecar ready"
+else
+    record_fail "India DPI binaries, OpenSC PKCS#11, or p11-kit-client.so missing"
+fi
+
+# 26. Wave 1: Laptop S0ix & KDE Bug 450551 Charge-Limit Hard Guards
+echo -n "Checking S0ix hardware guards & battery charge-limit service... "
+if grep -REiq '(^|[[:space:]])mem_sleep_default=deep([[:space:]]|$)' /etc/ 2>/dev/null; then
+    record_fail "Forbidden mem_sleep_default=deep detected in /etc/ (breaks AMD S0ix)"
+elif grep -REiq '^[[:space:]]*blacklist[[:space:]]+e1000e([[:space:]]|$)' /etc/modprobe.d/ 2>/dev/null; then
+    record_fail "Forbidden 'blacklist e1000e' detected in /etc/modprobe.d/ (breaks Intel S0ix)"
+elif [ -x "/usr/bin/kushagra-s0ix-audit" ] \
+    && [ -x "/usr/bin/kushagra-battery-tune" ] \
+    && [ -x "/usr/libexec/kushagra-battery-limit" ] \
+    && [ -f "/usr/lib/systemd/system/kushagra-battery-limit.service" ]; then
+    record_pass "S0ix hard guards clean & kushagra-battery-limit.service staged"
+else
+    record_fail "S0ix audit, battery-tune, or kushagra-battery-limit.service missing"
+fi
+
+# 27. Wave 1: Business TallyPrime Profile & KDE AT-SPI2 Accessibility
+echo -n "Checking Business TallyPrime profile & Accessibility stack... "
+if [ -x "/usr/bin/kushagra-tally-setup" ] \
+    && [ -f "/usr/share/kushagra-os/business/tally-bottles-profile.yaml" ] \
+    && [ -x "/usr/bin/kushagra-accessibility" ] \
+    && [ -x "/usr/bin/kushagra-passkeys-preview" ] \
+    && command -v orca >/dev/null 2>&1 \
+    && command -v speech-dispatcher >/dev/null 2>&1; then
+    record_pass "TallyPrime Bottles profile, accessibility (Orca + speech-dispatcher) & passkeys preview ready"
+else
+    record_fail "TallyPrime setup, accessibility tooling, Orca, or speech-dispatcher missing"
+fi
+
 echo "================================================================================"
 echo "Health Verification Summary: PASS: $pass_count | WARN: $warn_count | FAIL: $fail_count"
 echo "================================================================================"

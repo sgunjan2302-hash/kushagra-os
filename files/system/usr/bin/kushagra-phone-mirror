@@ -1,0 +1,801 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Universal Android Continuity & Virtual-Display Mirroring Wrapper
+# Promotes scrcpy (virtual display + H.264 + Opus + VA-API with SW fallback) and
+# KDE Connect as the primary continuity path, while checking Linux 7.4+ rust_binder
+# and 8 GB RAM limits for Waydroid and surfacing mandatory UPI/banking advisories.
+
+export PATH="${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
+
+CMDLINE_FILE="${KUSHAGRA_CMDLINE_FILE:-/proc/cmdline}"
+MEMINFO_FILE="${KUSHAGRA_MEMINFO_FILE:-/proc/meminfo}"
+CPUINFO_FILE="${KUSHAGRA_CPUINFO_FILE:-/proc/cpuinfo}"
+BINDERFS_DIR="${KUSHAGRA_BINDERFS_DIR:-/dev/binderfs}"
+SYS_MODULE_DIR="${KUSHAGRA_SYS_MODULE_DIR:-/sys/module}"
+PROC_FS_FILE="${KUSHAGRA_PROC_FILESYSTEMS_FILE:-/proc/filesystems}"
+KERNEL_CONFIG_OVERRIDE="${KUSHAGRA_KERNEL_CONFIG_FILE:-}"
+KDECONNECT_DEFAULTS_CONF="${KUSHAGRA_KDECONNECT_DEFAULTS:-/etc/xdg/kdeconnect/kushagra-continuity-defaults.conf}"
+
+LOW_MID_RAM_THRESHOLD_KB=8912896 # ~8.5 GiB (covers 4 GB and 8 GB laptops incl. iGPU carveout)
+
+ACTION="status"
+ACTION_EXPLICIT=0
+CHECK_MODE=0
+JSON_OUTPUT=0
+DRY_RUN=0
+FORCE_SW=0
+VIRTUAL_DISPLAY=1
+DISPLAY_SPEC="1920x1080/160"
+DEVICE_SERIAL=""
+EXTRA_ARGS=()
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-phone-mirror [COMMAND] [OPTIONS] [-- EXTRA_SCRCPY_ARGS...]
+
+Commands:
+  setup                 Guided Phone Mirror, KDE Connect, banking & Waydroid readiness check.
+  mirror                Launch scrcpy virtual-display mirror (H.264, VA-API/SW fallback, Opus).
+  status                Show continuity readiness status (default).
+
+Options:
+  --check               Non-destructive readiness check (never fails if scrcpy is missing).
+  --json                Emit machine-readable JSON diagnostics (for status / --check / setup).
+  --dry-run             With 'mirror', print resolved scrcpy command without launching.
+  --sw, --no-hwdec      Force software video decoding instead of VA-API hardware decode.
+  --no-virtual-display  Mirror the phone's primary display instead of creating a virtual display.
+  --display SPEC        Virtual display spec WxH/DPI or 'auto' (default: 1920x1080/160).
+  -s, --serial ID       Target specific ADB device serial (passed to scrcpy -s).
+  -h, --help            Show this help message.
+
+Examples:
+  kushagra-phone-mirror --check --json
+  kushagra-phone-mirror setup
+  kushagra-phone-mirror mirror
+  kushagra-phone-mirror mirror --sw --no-virtual-display
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        setup|mirror|status)
+            if [ "${ACTION_EXPLICIT}" -eq 1 ] && [ "${ACTION}" != "$1" ]; then
+                echo "[FAIL] Conflicting commands specified: '${ACTION}' and '$1'" >&2
+                exit 1
+            fi
+            ACTION="$1"
+            ACTION_EXPLICIT=1
+            shift
+            ;;
+        --check)
+            CHECK_MODE=1
+            shift
+            ;;
+        --json)
+            JSON_OUTPUT=1
+            shift
+            ;;
+        --dry-run)
+            DRY_RUN=1
+            shift
+            ;;
+        --sw|--no-hwdec)
+            FORCE_SW=1
+            shift
+            ;;
+        --no-virtual-display)
+            VIRTUAL_DISPLAY=0
+            shift
+            ;;
+        --display)
+            if [ $# -lt 2 ]; then
+                echo "[FAIL] --display requires a value (e.g. 1920x1080/160 or auto)" >&2
+                exit 1
+            fi
+            if ! [[ "$2" =~ ^(auto|[0-9]+x[0-9]+(/[0-9]+)?)$ ]]; then
+                echo "[FAIL] Invalid --display spec: '$2' (expected WxH[/DPI] or auto)" >&2
+                exit 1
+            fi
+            DISPLAY_SPEC="$2"
+            shift 2
+            ;;
+        -s|--serial)
+            if [ $# -lt 2 ]; then
+                echo "[FAIL] $1 requires a device serial" >&2
+                exit 1
+            fi
+            DEVICE_SERIAL="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        --)
+            shift
+            EXTRA_ARGS=("$@")
+            break
+            ;;
+        *)
+            echo "[FAIL] Unknown option or command: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "${secs}" "$@"
+    else
+        "$@"
+    fi
+}
+
+is_live_session() {
+    [ -r "${CMDLINE_FILE}" ] && grep -qw "rd.live.image" "${CMDLINE_FILE}" 2>/dev/null
+}
+
+# Discovered runtime globals
+SCRCPY_BIN=""
+SCRCPY_VERSION=""
+SCRCPY_HELP_TEXT=""
+SCRCPY_HAS_NEW_DISPLAY="false"
+SCRCPY_HAS_HWDEC="false"
+SCRCPY_HAS_VIDEO_CODEC="false"
+SCRCPY_HAS_AUDIO_CODEC="false"
+SCRCPY_HAS_TURN_SCREEN_OFF="false"
+
+ADB_BIN=""
+ADB_CONNECTED_COUNT=0
+ADB_DEVICE_SUMMARY="none"
+
+VAAPI_AVAILABLE="false"
+VAAPI_DETAIL="no DRM render node detected"
+HWDEC_SELECTED="software"
+
+KDECONNECT_CLI_AVAILABLE="false"
+KDECONNECT_PAIRED_COUNT=0
+KDECONNECT_REACHABLE_COUNT=0
+KDECONNECT_PAIRED_NAMES=""
+KDECONNECT_DEFAULTS_PRESENT="false"
+OTP_WATCH_STATUS="unknown"
+
+LIVE_SESSION="false"
+KERNEL_RELEASE="$(uname -r 2>/dev/null || echo unknown)"
+CPU_VENDOR="unknown"
+CPU_CLASS="other"
+RAM_KB=0
+RAM_GIB="0.0"
+RAM_IS_8GB_CLASS="false"
+
+RUST_BINDER_ACTIVE="false"
+BINDER_LINUX_ACTIVE="false"
+BINDERFS_READY="false"
+BINDER_DRIVER_DETECTED="none"
+WAYDROID_INSTALLED="false"
+WAYDROID_SERVICE_STATE="not-installed"
+WAYDROID_GUARD_STATUS="ok"
+WAYDROID_GUARD_DETAIL=""
+
+discover_scrcpy() {
+    local candidate=""
+    for candidate in \
+        "$(command -v scrcpy 2>/dev/null || true)" \
+        "${HOME}/.local/bin/scrcpy" \
+        "${HOME}/.local/share/scrcpy/scrcpy"; do
+        if [ -n "${candidate}" ] && [ -x "${candidate}" ]; then
+            SCRCPY_BIN="${candidate}"
+            break
+        fi
+    done
+
+    if [ -n "${SCRCPY_BIN}" ]; then
+        if [ -z "${SCRCPY_SERVER_PATH:-}" ] && [ -f "${HOME}/.local/share/scrcpy/scrcpy-server" ]; then
+            export SCRCPY_SERVER_PATH="${HOME}/.local/share/scrcpy/scrcpy-server"
+        fi
+        SCRCPY_VERSION="$(run_with_timeout 3 "${SCRCPY_BIN}" --version 2>/dev/null | head -n1 | tr -d '\r' || true)"
+        SCRCPY_HELP_TEXT="$(run_with_timeout 3 "${SCRCPY_BIN}" --help 2>/dev/null || true)"
+        if printf '%s\n' "${SCRCPY_HELP_TEXT}" | grep -q -- '--new-display'; then
+            SCRCPY_HAS_NEW_DISPLAY="true"
+        fi
+        if printf '%s\n' "${SCRCPY_HELP_TEXT}" | grep -q -- '--hwdec'; then
+            SCRCPY_HAS_HWDEC="true"
+        fi
+        if printf '%s\n' "${SCRCPY_HELP_TEXT}" | grep -q -- '--video-codec'; then
+            SCRCPY_HAS_VIDEO_CODEC="true"
+        fi
+        if printf '%s\n' "${SCRCPY_HELP_TEXT}" | grep -q -- '--audio-codec'; then
+            SCRCPY_HAS_AUDIO_CODEC="true"
+        fi
+        if printf '%s\n' "${SCRCPY_HELP_TEXT}" | grep -q -- '--turn-screen-off'; then
+            SCRCPY_HAS_TURN_SCREEN_OFF="true"
+        fi
+    fi
+}
+
+discover_adb() {
+    local query_adb="${1:-0}"
+    local candidate=""
+    for candidate in \
+        "$(command -v adb 2>/dev/null || true)" \
+        "${HOME}/.local/bin/adb" \
+        "${HOME}/.local/share/scrcpy/adb"; do
+        if [ -n "${candidate}" ] && [ -x "${candidate}" ]; then
+            ADB_BIN="${candidate}"
+            break
+        fi
+    done
+
+    if [ -n "${ADB_BIN}" ] && [ "${query_adb}" -eq 1 ]; then
+        local adb_out=""
+        adb_out="$(run_with_timeout 3 "${ADB_BIN}" devices 2>/dev/null || true)"
+        if [ -n "${adb_out}" ]; then
+            ADB_CONNECTED_COUNT="$(printf '%s\n' "${adb_out}" | awk 'NR>1 && $2 == "device" { c++ } END { print c+0 }')"
+            ADB_DEVICE_SUMMARY="$(printf '%s\n' "${adb_out}" | awk 'NR>1 && NF>=2 { printf "%s(%s) ", $1, $2 }' | xargs || true)"
+            if [ -z "${ADB_DEVICE_SUMMARY}" ]; then
+                ADB_DEVICE_SUMMARY="none"
+            fi
+        fi
+    elif [ -n "${ADB_BIN}" ] && command -v pgrep >/dev/null 2>&1 && pgrep -x adb >/dev/null 2>&1; then
+        local adb_out=""
+        adb_out="$(run_with_timeout 2 "${ADB_BIN}" devices 2>/dev/null || true)"
+        if [ -n "${adb_out}" ]; then
+            ADB_CONNECTED_COUNT="$(printf '%s\n' "${adb_out}" | awk 'NR>1 && $2 == "device" { c++ } END { print c+0 }')"
+            ADB_DEVICE_SUMMARY="$(printf '%s\n' "${adb_out}" | awk 'NR>1 && NF>=2 { printf "%s(%s) ", $1, $2 }' | xargs || true)"
+            [ -n "${ADB_DEVICE_SUMMARY}" ] || ADB_DEVICE_SUMMARY="none"
+        fi
+    fi
+}
+
+detect_vaapi() {
+    local render_nodes=()
+    shopt -s nullglob
+    render_nodes=(/dev/dri/renderD*)
+    shopt -u nullglob
+
+    if [ "${#render_nodes[@]}" -eq 0 ]; then
+        VAAPI_AVAILABLE="false"
+        VAAPI_DETAIL="no /dev/dri/renderD* device present; using software decode fallback"
+        HWDEC_SELECTED="software"
+        return 0
+    fi
+
+    if command -v vainfo >/dev/null 2>&1; then
+        local va_out=""
+        va_out="$(run_with_timeout 3 env LIBVA_MESSAGING_LEVEL=0 vainfo 2>/dev/null || true)"
+        if printf '%s\n' "${va_out}" | grep -q 'VAEntrypointVLD'; then
+            local va_drv=""
+            va_drv="$(printf '%s\n' "${va_out}" | awk -F: '/Driver version/ { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' || true)"
+            VAAPI_AVAILABLE="true"
+            VAAPI_DETAIL="VA-API decode ready (${va_drv:-hardware driver})"
+        else
+            VAAPI_AVAILABLE="false"
+            VAAPI_DETAIL="vainfo found no VAEntrypointVLD hardware decode profile; using software fallback"
+        fi
+    else
+        local card_dir="" drv="" hw_drv=""
+        shopt -s nullglob
+        for card_dir in /sys/class/drm/card[0-9]*; do
+            [ -r "${card_dir}/device/uevent" ] || continue
+            drv="$(awk -F= '/^DRIVER=/{print $2; exit}' "${card_dir}/device/uevent" 2>/dev/null || true)"
+            case "${drv}" in
+                i915|xe|amdgpu|radeon)
+                    hw_drv="${drv}"
+                    break
+                    ;;
+            esac
+        done
+        shopt -u nullglob
+        if [ -n "${hw_drv}" ]; then
+            VAAPI_AVAILABLE="true"
+            VAAPI_DETAIL="render node present with DRM driver '${hw_drv}' (vainfo not installed)"
+        else
+            VAAPI_AVAILABLE="false"
+            VAAPI_DETAIL="render node present without confirmed i915/xe/amdgpu VA-API driver; software fallback"
+        fi
+    fi
+
+    if [ "${FORCE_SW}" -eq 1 ]; then
+        HWDEC_SELECTED="software"
+    elif [ "${VAAPI_AVAILABLE}" = "true" ]; then
+        HWDEC_SELECTED="vaapi"
+    else
+        HWDEC_SELECTED="software"
+    fi
+}
+
+inspect_kdeconnect() {
+    if [ -f "${KDECONNECT_DEFAULTS_CONF}" ]; then
+        KDECONNECT_DEFAULTS_PRESENT="true"
+    fi
+
+    if command -v kdeconnect-cli >/dev/null 2>&1; then
+        KDECONNECT_CLI_AVAILABLE="true"
+        local bus_sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus"
+        if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -S "${bus_sock}" ]; then
+            local paired_out="" avail_out=""
+            paired_out="$(run_with_timeout 3 kdeconnect-cli --list-devices --id-name-only 2>/dev/null || true)"
+            avail_out="$(run_with_timeout 3 kdeconnect-cli --list-available --id-name-only 2>/dev/null || true)"
+            if [ -n "${paired_out}" ]; then
+                KDECONNECT_PAIRED_COUNT="$(printf '%s\n' "${paired_out}" | grep -c '^-' || true)"
+                if [ "${KDECONNECT_PAIRED_COUNT}" -eq 0 ]; then
+                    KDECONNECT_PAIRED_COUNT="$(printf '%s\n' "${paired_out}" | grep -cve '^[[:space:]]*$' || true)"
+                fi
+                KDECONNECT_PAIRED_NAMES="$(printf '%s\n' "${paired_out}" | tr '\n' ';' | sed 's/;*$//')"
+            fi
+            if [ -n "${avail_out}" ]; then
+                KDECONNECT_REACHABLE_COUNT="$(printf '%s\n' "${avail_out}" | grep -c '^-' || true)"
+                if [ "${KDECONNECT_REACHABLE_COUNT}" -eq 0 ]; then
+                    KDECONNECT_REACHABLE_COUNT="$(printf '%s\n' "${avail_out}" | grep -cve '^[[:space:]]*$' || true)"
+                fi
+            fi
+        fi
+    fi
+
+    if command -v systemctl >/dev/null 2>&1; then
+        local bus_sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bus"
+        if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "${bus_sock}" ]; then
+            OTP_WATCH_STATUS="$(systemctl --user is-active kushagra-otp-watch.service 2>/dev/null || true)"
+            [ -n "${OTP_WATCH_STATUS}" ] || OTP_WATCH_STATUS="inactive"
+        elif [ -x /usr/libexec/kushagra-otp-watch ]; then
+            OTP_WATCH_STATUS="installed-no-user-bus"
+        else
+            OTP_WATCH_STATUS="not-installed"
+        fi
+    fi
+}
+
+read_kernel_config_flag() {
+    local sym="$1"
+    local cfg_line=""
+    if [ -n "${KERNEL_CONFIG_OVERRIDE}" ] && [ -r "${KERNEL_CONFIG_OVERRIDE}" ]; then
+        cfg_line="$(grep -E "^${sym}=(y|m)$" "${KERNEL_CONFIG_OVERRIDE}" 2>/dev/null | head -n1 || true)"
+    elif [ -r "/proc/config.gz" ] && command -v gzip >/dev/null 2>&1; then
+        cfg_line="$(gzip -dc /proc/config.gz 2>/dev/null | grep -E "^${sym}=(y|m)$" | head -n1 || true)"
+    elif [ -r "/boot/config-${KERNEL_RELEASE}" ]; then
+        cfg_line="$(grep -E "^${sym}=(y|m)$" "/boot/config-${KERNEL_RELEASE}" 2>/dev/null | head -n1 || true)"
+    elif [ -r "/lib/modules/${KERNEL_RELEASE}/config" ]; then
+        cfg_line="$(grep -E "^${sym}=(y|m)$" "/lib/modules/${KERNEL_RELEASE}/config" 2>/dev/null | head -n1 || true)"
+    fi
+    printf '%s' "${cfg_line#*=}"
+}
+
+inspect_binder_and_waydroid() {
+    if is_live_session; then
+        LIVE_SESSION="true"
+    fi
+
+    if [ -r "${CPUINFO_FILE}" ]; then
+        CPU_VENDOR="$(awk -F: '/^vendor_id/ { gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit }' "${CPUINFO_FILE}" 2>/dev/null || echo unknown)"
+        case "${CPU_VENDOR}" in
+            GenuineIntel) CPU_CLASS="Intel" ;;
+            AuthenticAMD) CPU_CLASS="AMD" ;;
+            *) CPU_CLASS="${CPU_VENDOR:-unknown}" ;;
+        esac
+    fi
+
+    if [ -r "${MEMINFO_FILE}" ]; then
+        RAM_KB="$(awk '/^MemTotal:/ { print $2; exit }' "${MEMINFO_FILE}" 2>/dev/null || echo 0)"
+        [[ "${RAM_KB}" =~ ^[0-9]+$ ]] || RAM_KB=0
+        if [ "${RAM_KB}" -gt 0 ]; then
+            RAM_GIB="$(awk -v kb="${RAM_KB}" 'BEGIN { printf "%.1f", kb / 1048576.0 }')"
+            if [ "${RAM_KB}" -le "${LOW_MID_RAM_THRESHOLD_KB}" ]; then
+                RAM_IS_8GB_CLASS="true"
+            fi
+        fi
+    fi
+
+    local cfg_rust="" cfg_legacy="" cfg_binderfs=""
+    cfg_rust="$(read_kernel_config_flag "CONFIG_ANDROID_BINDER_IPC_RUST")"
+    cfg_legacy="$(read_kernel_config_flag "CONFIG_ANDROID_BINDER_IPC")"
+    cfg_binderfs="$(read_kernel_config_flag "CONFIG_ANDROID_BINDERFS")"
+
+    if [ -d "${SYS_MODULE_DIR}/rust_binder" ] || [ "${cfg_rust}" = "y" ] || [ "${cfg_rust}" = "m" ]; then
+        RUST_BINDER_ACTIVE="true"
+    elif command -v modinfo >/dev/null 2>&1 && modinfo -n rust_binder >/dev/null 2>&1; then
+        RUST_BINDER_ACTIVE="available-module"
+    fi
+
+    if [ -d "${SYS_MODULE_DIR}/binder_linux" ] || [ "${cfg_legacy}" = "y" ] || [ "${cfg_legacy}" = "m" ]; then
+        BINDER_LINUX_ACTIVE="true"
+    elif command -v modinfo >/dev/null 2>&1 && modinfo -n binder_linux >/dev/null 2>&1; then
+        BINDER_LINUX_ACTIVE="available-module"
+    fi
+
+    if [ -e "${BINDERFS_DIR}/binder-control" ] || [ -c /dev/binder ]; then
+        BINDERFS_READY="true"
+    elif [ -r "${PROC_FS_FILE}" ] && grep -qw "binder" "${PROC_FS_FILE}" 2>/dev/null; then
+        BINDERFS_READY="mounted-capable"
+    elif [ "${cfg_binderfs}" = "y" ] || [ "${cfg_binderfs}" = "m" ]; then
+        BINDERFS_READY="config-enabled"
+    fi
+
+    if [ "${RUST_BINDER_ACTIVE}" = "true" ]; then
+        BINDER_DRIVER_DETECTED="rust_binder"
+    elif [ "${BINDER_LINUX_ACTIVE}" = "true" ]; then
+        BINDER_DRIVER_DETECTED="binder_linux"
+    elif [ "${RUST_BINDER_ACTIVE}" = "available-module" ]; then
+        BINDER_DRIVER_DETECTED="rust_binder (module)"
+    elif [ "${BINDER_LINUX_ACTIVE}" = "available-module" ]; then
+        BINDER_DRIVER_DETECTED="binder_linux (module)"
+    fi
+
+    if command -v waydroid >/dev/null 2>&1; then
+        WAYDROID_INSTALLED="true"
+        if command -v systemctl >/dev/null 2>&1; then
+            WAYDROID_SERVICE_STATE="$(systemctl is-active waydroid-container.service 2>/dev/null || true)"
+            [ -n "${WAYDROID_SERVICE_STATE}" ] || WAYDROID_SERVICE_STATE="inactive"
+        else
+            WAYDROID_SERVICE_STATE="unknown"
+        fi
+    fi
+
+    if [ "${LIVE_SESSION}" = "true" ]; then
+        WAYDROID_GUARD_STATUS="livecd_wait"
+        WAYDROID_GUARD_DETAIL="LiveCD session (rd.live.image): Waydroid container initialization waits until installed to disk; scrcpy + KDE Connect work cleanly as the primary continuity path."
+    elif [ "${RAM_IS_8GB_CLASS}" = "true" ] && { [ "${CPU_CLASS}" = "Intel" ] || [ "${CPU_CLASS}" = "AMD" ]; }; then
+        if [ "${RUST_BINDER_ACTIVE}" != "false" ] || [ "${BINDERFS_READY}" = "false" ]; then
+            WAYDROID_GUARD_STATUS="guarded_prefer_scrcpy"
+            WAYDROID_GUARD_DETAIL="8 GB ${CPU_CLASS} laptop (${RAM_GIB} GiB) + kernel ${KERNEL_RELEASE} (${BINDER_DRIVER_DETECTED}, binderfs=${BINDERFS_READY}): Waydroid is memory-heavy and sensitive to Linux 7.4 rust_binder/binderfs behavior; use scrcpy as your primary universal Android continuity path."
+        else
+            WAYDROID_GUARD_STATUS="low_ram_caution"
+            WAYDROID_GUARD_DETAIL="8 GB ${CPU_CLASS} laptop (${RAM_GIB} GiB): Waydroid adds ~1.5-2.5 GiB container RAM overhead; prefer scrcpy virtual display for smooth daily phone app continuity."
+        fi
+    elif [ "${BINDERFS_READY}" = "false" ] && [ "${RUST_BINDER_ACTIVE}" = "false" ] && [ "${BINDER_LINUX_ACTIVE}" = "false" ]; then
+        WAYDROID_GUARD_STATUS="no_binder_prefer_scrcpy"
+        WAYDROID_GUARD_DETAIL="No active binder_linux/rust_binder or /dev/binderfs detected on kernel ${KERNEL_RELEASE}; scrcpy is the universal Android continuity path."
+    elif [ "${RUST_BINDER_ACTIVE}" = "true" ] && [ "${BINDERFS_READY}" = "false" ]; then
+        WAYDROID_GUARD_STATUS="rust_binder_no_binderfs"
+        WAYDROID_GUARD_DETAIL="rust_binder detected without /dev/binderfs/binder-control; mount binderfs before attempting Waydroid, or prefer scrcpy."
+    else
+        WAYDROID_GUARD_STATUS="ok"
+        WAYDROID_GUARD_DETAIL="Binder/RAM posture acceptable (${RAM_GIB} GiB ${CPU_CLASS}, driver=${BINDER_DRIVER_DETECTED}, binderfs=${BINDERFS_READY}); scrcpy remains recommended for UPI/Play Integrity."
+    fi
+}
+
+build_scrcpy_args() {
+    local -n _out_args="$1"
+    _out_args=()
+
+    # Core codecs and display policy
+    if [ -z "${SCRCPY_BIN}" ] || [ "${SCRCPY_HAS_VIDEO_CODEC}" = "true" ]; then
+        _out_args+=("--video-codec=h264")
+    fi
+    if [ -z "${SCRCPY_BIN}" ] || [ "${SCRCPY_HAS_AUDIO_CODEC}" = "true" ]; then
+        _out_args+=("--audio-codec=opus")
+    fi
+    if [ -z "${SCRCPY_BIN}" ] || [ "${SCRCPY_HAS_TURN_SCREEN_OFF}" = "true" ]; then
+        _out_args+=("--turn-screen-off")
+    fi
+
+    _out_args+=("--window-title=Kushagra Phone Mirror")
+
+    if [ "${VIRTUAL_DISPLAY}" -eq 1 ]; then
+        if [ -z "${SCRCPY_BIN}" ] || [ "${SCRCPY_HAS_NEW_DISPLAY}" = "true" ]; then
+            if [ "${DISPLAY_SPEC}" = "auto" ]; then
+                _out_args+=("--new-display")
+            else
+                _out_args+=("--new-display=${DISPLAY_SPEC}")
+            fi
+        fi
+    fi
+
+    if [ "${HWDEC_SELECTED}" = "vaapi" ]; then
+        if [ -z "${SCRCPY_BIN}" ] || [ "${SCRCPY_HAS_HWDEC}" = "true" ]; then
+            _out_args+=("--hwdec=vaapi")
+        fi
+    elif [ "${FORCE_SW}" -eq 1 ] && [ "${SCRCPY_HAS_HWDEC}" = "true" ]; then
+        _out_args+=("--hwdec=disabled")
+    fi
+
+    if [ -n "${DEVICE_SERIAL}" ]; then
+        _out_args+=("-s" "${DEVICE_SERIAL}")
+    fi
+
+    if [ "${#EXTRA_ARGS[@]}" -gt 0 ]; then
+        _out_args+=("${EXTRA_ARGS[@]}")
+    fi
+}
+
+print_banking_advisory() {
+    cat <<'EOF'
+--------------------------------------------------------------------------------
+MANDATORY BANKING & DEVELOPER OPTIONS ADVISORY:
+  - scrcpy requires Android Developer Options (USB Debugging or Wireless
+    Debugging) to mirror apps.
+  - Indian UPI and Banking apps (GPay, PhonePe, Paytm, SBI YONO, BHIM,
+    HDFC/ICICI Mobile Banking) actively check for Developer Options / USB
+    Debugging and may BLOCK transactions or refuse to open while enabled.
+  - BEST PRACTICE: Disable Developer Options / USB Debugging on your phone
+    before opening banking or UPI apps, and use your phone directly for payments.
+  - Waydroid containers also cannot pass Google Play Integrity for UPI apps.
+--------------------------------------------------------------------------------
+EOF
+}
+
+print_install_guidance() {
+    cat <<'EOF'
+How to install scrcpy cleanly on Fedora 45 / Kushagra OS (not in base Fedora RPM repos):
+
+  Option A (Recommended — Official Prebuilt Binary in ~/.local/bin, zero OS layering):
+    1. Download the latest 'scrcpy-linux-x86_64-vX.Y.Z.tar.gz' and 'SHA256SUMS.txt'
+       from: https://github.com/Genymobile/scrcpy/releases
+    2. Verify SHA-256 and install into ~/.local/share/scrcpy + ~/.local/bin/scrcpy:
+         sha256sum -c SHA256SUMS.txt --ignore-missing
+         mkdir -p ~/.local/share/scrcpy ~/.local/bin
+         tar -xzf scrcpy-linux-x86_64-v*.tar.gz --strip-components=1 -C ~/.local/share/scrcpy
+         ln -sf ~/.local/share/scrcpy/scrcpy ~/.local/bin/scrcpy
+         ln -sf ~/.local/share/scrcpy/adb ~/.local/bin/adb
+
+  Option B (Fedora COPR inside Distrobox Fedora container — keeps host clean):
+    distrobox create --name scrcpy-box --image registry.fedoraproject.org/fedora-toolbox:45
+    distrobox enter scrcpy-box -- sudo dnf copr enable -y zeno/scrcpy && sudo dnf install -y scrcpy android-tools
+
+  Option C (AppImage / Community Flatpak):
+    Place a verified scrcpy AppImage at ~/.local/bin/scrcpy (chmod +x) or inspect
+    community Flatpak builds (note: Genymobile does not publish an official Flathub build).
+EOF
+}
+
+emit_json() {
+    local planned_cmd_str=""
+    local planned_args=()
+    build_scrcpy_args planned_args
+    planned_cmd_str="${SCRCPY_BIN:-scrcpy} ${planned_args[*]}"
+
+    KPM_ACTION="${ACTION}" \
+    KPM_CHECK_MODE="${CHECK_MODE}" \
+    KPM_SCRCPY_INSTALLED="$( [ -n "${SCRCPY_BIN}" ] && echo true || echo false )" \
+    KPM_SCRCPY_PATH="${SCRCPY_BIN}" \
+    KPM_SCRCPY_VERSION="${SCRCPY_VERSION}" \
+    KPM_SCRCPY_NEW_DISPLAY="${SCRCPY_HAS_NEW_DISPLAY}" \
+    KPM_SCRCPY_HWDEC="${SCRCPY_HAS_HWDEC}" \
+    KPM_ADB_PATH="${ADB_BIN}" \
+    KPM_ADB_CONNECTED_COUNT="${ADB_CONNECTED_COUNT}" \
+    KPM_ADB_SUMMARY="${ADB_DEVICE_SUMMARY}" \
+    KPM_VAAPI_AVAILABLE="${VAAPI_AVAILABLE}" \
+    KPM_VAAPI_DETAIL="${VAAPI_DETAIL}" \
+    KPM_HWDEC_SELECTED="${HWDEC_SELECTED}" \
+    KPM_PLANNED_CMD="${planned_cmd_str}" \
+    KPM_KDECONNECT_CLI="${KDECONNECT_CLI_AVAILABLE}" \
+    KPM_KDECONNECT_PAIRED="${KDECONNECT_PAIRED_COUNT}" \
+    KPM_KDECONNECT_REACHABLE="${KDECONNECT_REACHABLE_COUNT}" \
+    KPM_KDECONNECT_DEVICES="${KDECONNECT_PAIRED_NAMES}" \
+    KPM_KDECONNECT_DEFAULTS="${KDECONNECT_DEFAULTS_PRESENT}" \
+    KPM_OTP_WATCH_STATUS="${OTP_WATCH_STATUS}" \
+    KPM_LIVE_SESSION="${LIVE_SESSION}" \
+    KPM_KERNEL_RELEASE="${KERNEL_RELEASE}" \
+    KPM_CPU_CLASS="${CPU_CLASS}" \
+    KPM_RAM_GIB="${RAM_GIB}" \
+    KPM_RAM_8GB_CLASS="${RAM_IS_8GB_CLASS}" \
+    KPM_RUST_BINDER="${RUST_BINDER_ACTIVE}" \
+    KPM_BINDER_LINUX="${BINDER_LINUX_ACTIVE}" \
+    KPM_BINDERFS_READY="${BINDERFS_READY}" \
+    KPM_BINDER_DRIVER="${BINDER_DRIVER_DETECTED}" \
+    KPM_WAYDROID_INSTALLED="${WAYDROID_INSTALLED}" \
+    KPM_WAYDROID_SERVICE="${WAYDROID_SERVICE_STATE}" \
+    KPM_WAYDROID_GUARD="${WAYDROID_GUARD_STATUS}" \
+    KPM_WAYDROID_DETAIL="${WAYDROID_GUARD_DETAIL}" \
+    python3 - <<'PYEOF'
+import json, os
+
+def b(name):
+    return os.environ.get(name, "").lower() == "true"
+
+payload = {
+    "ok": True,
+    "mode": os.environ["KPM_ACTION"],
+    "check_mode": os.environ["KPM_CHECK_MODE"] == "1",
+    "primary_continuity_path": "scrcpy + kdeconnect",
+    "scrcpy": {
+        "installed": b("KPM_SCRCPY_INSTALLED"),
+        "path": os.environ["KPM_SCRCPY_PATH"] or None,
+        "version": os.environ["KPM_SCRCPY_VERSION"] or None,
+        "fedora45_base_repo": False,
+        "supports_new_display": b("KPM_SCRCPY_NEW_DISPLAY"),
+        "supports_hwdec": b("KPM_SCRCPY_HWDEC"),
+        "planned_command": os.environ["KPM_PLANNED_CMD"],
+        "install_options": [
+            "Official GitHub release tarball into ~/.local/bin/scrcpy (with SHA256 verification)",
+            "Fedora COPR (zeno/scrcpy) inside Distrobox Fedora container",
+            "Verified AppImage at ~/.local/bin/scrcpy or community Flatpak",
+        ],
+    },
+    "adb": {
+        "installed": bool(os.environ["KPM_ADB_PATH"]),
+        "path": os.environ["KPM_ADB_PATH"] or None,
+        "connected_devices": int(os.environ["KPM_ADB_CONNECTED_COUNT"] or 0),
+        "summary": os.environ["KPM_ADB_SUMMARY"],
+    },
+    "decode": {
+        "vaapi_available": b("KPM_VAAPI_AVAILABLE"),
+        "selected": os.environ["KPM_HWDEC_SELECTED"],
+        "detail": os.environ["KPM_VAAPI_DETAIL"],
+    },
+    "kdeconnect": {
+        "cli_available": b("KPM_KDECONNECT_CLI"),
+        "paired_count": int(os.environ["KPM_KDECONNECT_PAIRED"] or 0),
+        "reachable_count": int(os.environ["KPM_KDECONNECT_REACHABLE"] or 0),
+        "devices": [x for x in os.environ["KPM_KDECONNECT_DEVICES"].split(";") if x],
+        "continuity_defaults_present": b("KPM_KDECONNECT_DEFAULTS"),
+        "otp_watch_service": os.environ["KPM_OTP_WATCH_STATUS"],
+    },
+    "waydroid_guard": {
+        "live_session": b("KPM_LIVE_SESSION"),
+        "kernel_release": os.environ["KPM_KERNEL_RELEASE"],
+        "cpu_vendor": os.environ["KPM_CPU_CLASS"],
+        "ram_gib": float(os.environ["KPM_RAM_GIB"] or 0.0),
+        "ram_8gb_or_less": b("KPM_RAM_8GB_CLASS"),
+        "rust_binder": os.environ["KPM_RUST_BINDER"],
+        "binder_linux": os.environ["KPM_BINDER_LINUX"],
+        "binderfs_ready": os.environ["KPM_BINDERFS_READY"],
+        "detected_binder": os.environ["KPM_BINDER_DRIVER"],
+        "waydroid_installed": b("KPM_WAYDROID_INSTALLED"),
+        "waydroid_service": os.environ["KPM_WAYDROID_SERVICE"],
+        "status": os.environ["KPM_WAYDROID_GUARD"],
+        "detail": os.environ["KPM_WAYDROID_DETAIL"],
+    },
+    "banking_advisory": {
+        "developer_options_blocks_upi": True,
+        "affected_apps": ["Google Pay", "PhonePe", "Paytm", "SBI YONO", "BHIM"],
+        "guidance": "Disable Android Developer Options / USB Debugging before opening Indian banking or UPI apps.",
+    },
+}
+print(json.dumps(payload, indent=2))
+PYEOF
+}
+
+print_status_report() {
+    local planned_args=()
+    build_scrcpy_args planned_args
+
+    echo "================================================================================"
+    echo "                  Kushagra OS Device Continuity & Phone Mirror                  "
+    echo "================================================================================"
+    echo "Primary Continuity Path : scrcpy (virtual display) + KDE Connect (clipboard/OTP)"
+    if [ "${LIVE_SESSION}" = "true" ]; then
+        echo "Session Environment     : LiveCD USB (rd.live.image)"
+    else
+        echo "Session Environment     : Installed System (Kernel ${KERNEL_RELEASE})"
+    fi
+
+    if [ -n "${SCRCPY_BIN}" ]; then
+        echo "[PASS] scrcpy           : ${SCRCPY_BIN} (${SCRCPY_VERSION:-detected})"
+        echo "       Virtual Display  : ${SCRCPY_HAS_NEW_DISPLAY} (--new-display)"
+        echo "       HW Decode Flag   : ${SCRCPY_HAS_HWDEC} (--hwdec)"
+    else
+        echo "[WARN] scrcpy           : Not installed (NOT packaged in base Fedora 45 RPM repos)"
+    fi
+
+    if [ -n "${ADB_BIN}" ]; then
+        echo "[PASS] adb              : ${ADB_BIN} (connected: ${ADB_CONNECTED_COUNT}; ${ADB_DEVICE_SUMMARY})"
+    else
+        echo "[INFO] adb              : Not in PATH (bundled in official scrcpy tarball or android-tools)"
+    fi
+
+    if [ "${VAAPI_AVAILABLE}" = "true" ]; then
+        echo "[PASS] Video Decode     : ${HWDEC_SELECTED} (${VAAPI_DETAIL})"
+    else
+        echo "[INFO] Video Decode     : ${HWDEC_SELECTED} (${VAAPI_DETAIL})"
+    fi
+    echo "       Planned Command  : ${SCRCPY_BIN:-scrcpy} ${planned_args[*]}"
+
+    if [ "${KDECONNECT_CLI_AVAILABLE}" = "true" ]; then
+        echo "[PASS] KDE Connect      : paired=${KDECONNECT_PAIRED_COUNT}, reachable=${KDECONNECT_REACHABLE_COUNT}"
+        if [ -n "${KDECONNECT_PAIRED_NAMES}" ]; then
+            echo "       Devices          : ${KDECONNECT_PAIRED_NAMES}"
+        fi
+    else
+        echo "[WARN] KDE Connect      : kdeconnect-cli not found"
+    fi
+    echo "       Clipboard Policy : opt-in per device (defaults=${KDECONNECT_DEFAULTS_PRESENT})"
+    echo "       OTP Watcher      : kushagra-otp-watch.service (${OTP_WATCH_STATUS})"
+
+    echo ""
+    echo "--- Linux 7.4+ rust_binder & Waydroid Guardrail ---"
+    echo "Hardware Profile        : ${CPU_CLASS}, ${RAM_GIB} GiB RAM (8GB-class=${RAM_IS_8GB_CLASS})"
+    echo "Binder IPC / BinderFS   : driver=${BINDER_DRIVER_DETECTED}, rust_binder=${RUST_BINDER_ACTIVE}, binder_linux=${BINDER_LINUX_ACTIVE}, binderfs=${BINDERFS_READY}"
+    echo "Waydroid Status         : installed=${WAYDROID_INSTALLED}, service=${WAYDROID_SERVICE_STATE}, guard=${WAYDROID_GUARD_STATUS}"
+    echo "Advisory                : ${WAYDROID_GUARD_DETAIL}"
+    echo ""
+
+    print_banking_advisory
+
+    if [ -z "${SCRCPY_BIN}" ]; then
+        echo ""
+        print_install_guidance
+    fi
+
+    if [ "${ACTION}" = "setup" ] && [ "${CHECK_MODE}" -eq 0 ]; then
+        echo ""
+        echo "--- Setup Next Steps ---"
+        echo "1. On Android: Pair your phone in KDE Connect (firewall zone permits ports 1714-1764)."
+        echo "2. Enable clipboard sync ONLY per trusted device in KDE Connect Settings -> Clipboard."
+        echo "3. Ensure OTP watcher runs in your user session:"
+        echo "     systemctl --user enable --now kushagra-otp-watch.service"
+        echo "4. For full app mirroring: temporarily enable USB/Wireless Debugging, then run:"
+        echo "     kushagra-phone-mirror mirror"
+    fi
+}
+
+run_mirror() {
+    local scrcpy_args=()
+    build_scrcpy_args scrcpy_args
+
+    if [ "${DRY_RUN}" -eq 1 ]; then
+        if [ -z "${SCRCPY_BIN}" ]; then
+            echo "[INFO] scrcpy not installed; showing planned virtual-display command."
+        fi
+        printf 'Dry-run command: %s' "${SCRCPY_BIN:-scrcpy}"
+        printf ' %q' "${scrcpy_args[@]}"
+        printf '\n'
+        return 0
+    fi
+
+    print_banking_advisory
+
+    if [ -z "${SCRCPY_BIN}" ]; then
+        echo "[FAIL] scrcpy binary not found in PATH or ~/.local/bin/scrcpy." >&2
+        print_install_guidance >&2
+        return 1
+    fi
+
+    if [ "${SCRCPY_HAS_NEW_DISPLAY}" = "false" ] && [ "${VIRTUAL_DISPLAY}" -eq 1 ]; then
+        echo "[WARN] Installed scrcpy does not advertise --new-display; launching standard screen mirror." >&2
+    fi
+
+    echo "Launching Kushagra Phone Mirror (${HWDEC_SELECTED} decode, H.264 video, Opus audio)..."
+    set +e
+    "${SCRCPY_BIN}" "${scrcpy_args[@]}"
+    local rc=$?
+    set -e
+
+    if [ "${rc}" -ne 0 ] && [ "${HWDEC_SELECTED}" = "vaapi" ] && [ "${SCRCPY_HAS_HWDEC}" = "true" ]; then
+        # Only retry with SW decode fallback if an ADB device is actually connected
+        local adb_ok=0
+        if [ -n "${ADB_BIN}" ]; then
+            local devs=""
+            devs="$(run_with_timeout 3 "${ADB_BIN}" devices 2>/dev/null || true)"
+            if [ "$(printf '%s\n' "${devs}" | awk 'NR>1 && $2 == "device" { c++ } END { print c+0 }')" -gt 0 ]; then
+                adb_ok=1
+            fi
+        fi
+        if [ "${adb_ok}" -eq 1 ]; then
+            echo "[WARN] scrcpy exited (${rc}) with --hwdec=vaapi; retrying gracefully with software decode fallback..." >&2
+            HWDEC_SELECTED="software"
+            FORCE_SW=1
+            build_scrcpy_args scrcpy_args
+            exec "${SCRCPY_BIN}" "${scrcpy_args[@]}"
+        fi
+    fi
+
+    return "${rc}"
+}
+
+# Collect diagnostics safely
+discover_scrcpy
+if [ "${CHECK_MODE}" -eq 1 ]; then
+    discover_adb 0
+else
+    discover_adb 1
+fi
+detect_vaapi
+inspect_kdeconnect
+inspect_binder_and_waydroid
+
+if [ "${ACTION}" = "mirror" ] && [ "${CHECK_MODE}" -eq 0 ]; then
+    run_mirror
+    exit $?
+fi
+
+if [ "${JSON_OUTPUT}" -eq 1 ]; then
+    emit_json
+else
+    print_status_report
+fi
+
+exit 0

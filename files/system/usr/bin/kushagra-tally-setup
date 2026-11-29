@@ -1,0 +1,1085 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - TallyPrime 7.2 Bottles Setup (8 GB Standard Tier) & WinApps CA Guide
+# Called by `ujust setup-tally-bottles` and `--winapps-guide`.
+#
+# Licensing & Compatibility Honesty Policy:
+# - NEVER bundles, downloads, or activates proprietary TallyPrime, Windows, or Office binaries.
+# - Reads /usr/share/kushagra-os/business/tally-bottles-profile.yaml strictly and offline-safely.
+# - Explicitly discloses Wine/Bottles limits (no Excel COM, no MS Print to PDF + USB DSC signing,
+#   fragile WebView2 Connected GST/Banking) and recommends `ujust setup-winapps` (16 GB Pro CA Tier).
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+BOTTLES_APP_ID="com.usebottles.bottles"
+PROFILE_PATH="${KUSHAGRA_TALLY_PROFILE:-/usr/share/kushagra-os/business/tally-bottles-profile.yaml}"
+WINAPPS_GUIDE_PATH="${KUSHAGRA_WINAPPS_GUIDE:-/usr/share/kushagra-os/business/winapps-ca-guide.md}"
+MEMINFO_PATH="${KUSHAGRA_MEMINFO_PATH:-/proc/meminfo}"
+BOTTLES_DATA_DIR="${KUSHAGRA_BOTTLES_DATA_DIR:-${HOME:-/tmp}/.var/app/${BOTTLES_APP_ID}/data/bottles}"
+BOTTLES_RUNNERS_DIR="${BOTTLES_DATA_DIR}/runners"
+BOTTLES_DIR="${BOTTLES_DATA_DIR}/bottles"
+FONTS_ROOT_DIR="${KUSHAGRA_FONTS_DIR:-/usr/share/fonts}"
+
+# Official 2026 baseline thresholds (16 GB class ~14.5 GiB after iGPU carveout; 8 GB advisory < ~7.2 GiB)
+PRO_CA_MIN_RAM_MIB=14848
+LEGACY_LOW_RAM_MIB=7372
+
+MODE="setup"
+DRY_RUN=0
+JSON_OUTPUT=0
+INSTALLER_PATH=""
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-tally-setup [COMMAND] [OPTIONS]
+
+Commands:
+  setup                 Configure TallyPrime-7.2 Bottles prefix, fonts, and CUPS bridge (default).
+  status                Show profile validity, RAM tier, Bottles Flatpak, prefix & CUPS status.
+  check | --check       Offline/headless preflight check (profile, RAM tier, Bottles, CUPS).
+  winapps-guide         Display the 8 GB Standard vs 16 GB Pro CA (WinApps + India DPI) guide.
+
+Options:
+  --dry-run, -n         Validate profile/system offline and print planned actions without changes.
+  --check               Run offline/headless preflight diagnostics without mutating state.
+  --winapps-guide       Alias for 'winapps-guide'.
+  --json                Emit machine-readable JSON status/preflight/dry-run output.
+  --profile <PATH>      Override YAML profile path (default: /usr/share/kushagra-os/business/tally-bottles-profile.yaml).
+  --installer <PATH>    Path to user-supplied TallyPrime setup.exe to launch after setup.
+  -h, --help, help      Show this help message.
+
+Honest Compatibility Summary:
+  - 8 GB Standard Tier (Bottles): Offline ledgers, GST JSON export, CUPS thermal/laser printing.
+  - 16 GB Pro CA Tier (ujust setup-winapps): Connected GST, e-Invoicing/IRP, native Excel COM,
+    and Microsoft Print to PDF + USB DSC PDF signing (requires user-owned Windows Pro/Ent license).
+EOF
+}
+
+is_live_session() {
+    grep -qw "rd.live.image" /proc/cmdline 2>/dev/null
+}
+
+run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$@"
+    else
+        "$@"
+    fi
+}
+
+print_honest_disclosure() {
+    cat <<'EOF'
+--------------------------------------------------------------------------------
+HONEST TALLYPRIME COMPATIBILITY DISCLOSURE (WINE / BOTTLES vs WINAPPS CA TIER):
+  [WORKS IN BOTTLES / WINE (8 GB Standard Tier)]:
+    - Offline ledger accounting, daybooks, inventory & company data books
+    - GST returns JSON export (GSTR-1 / GSTR-3B) for manual GST portal upload
+    - CUPS thermal POS & laser voucher/invoice printing (via --socket=cups bridge)
+    - Built-in Tally XML & PDF report export (Liberation + Noto Sans Devanagari)
+
+  [DOES NOT WORK CLEANLY IN WINE / BOTTLES]:
+    - NO native Windows Excel COM automation export (Microsoft Excel OLE/COM absent)
+    - NO Microsoft Print to PDF + USB DSC PDF signing workflow
+    - Fragile Chromium / WebView2 Embedded GST & Connected Banking flows
+
+  [RECOMMENDATION FOR CHARTERED ACCOUNTANTS (16 GB RAM PRO CA TIER)]:
+    Run 'ujust setup-winapps' (or 'kushagra-tally-setup winapps-guide') for a
+    local KVM Windows VM + FreeRDP 3 RemoteApp environment supporting:
+      * Connected GST, e-Invoicing / IRP, and Connected Banking
+      * Native Microsoft Excel COM export & Microsoft Print to PDF
+      * USB DSC smart-card passthrough & PDF signing (alongside kushagra-india-dpi)
+    Requires a valid, user-supplied Windows 10/11 Pro or Enterprise license.
+--------------------------------------------------------------------------------
+EOF
+}
+
+# Parse and strictly validate tally-bottles-profile.yaml (PyYAML preferred, stdlib fallback).
+# Outputs shell-safe JSON summary via python3 so both human and --json modes share one source of truth.
+inspect_profile_json() {
+    if ! command -v python3 >/dev/null 2>&1; then
+        printf '{"valid":false,"error":"python3 interpreter not found"}\n'
+        return 0
+    fi
+    python3 - "$PROFILE_PATH" <<'PYEOF'
+import json
+import sys
+from pathlib import Path
+
+
+def _parse_scalar(val: str):
+    s = val.strip()
+    if s == "":
+        return None
+    if (s.startswith('"') and s.endswith('"')) or (s.startswith("'") and s.endswith("'")):
+        if len(s) >= 2:
+            return s[1:-1]
+    low = s.lower()
+    if low == "true":
+        return True
+    if low == "false":
+        return False
+    if low in ("null", "~"):
+        return None
+    if s.startswith("[") and s.endswith("]"):
+        inner = s[1:-1].strip()
+        if not inner:
+            return []
+        return [_parse_scalar(part) for part in inner.split(",")]
+    try:
+        return int(s)
+    except ValueError:
+        pass
+    return s
+
+
+def _strip_inline_comment(line: str) -> str:
+    in_sq = False
+    in_dq = False
+    for idx, ch in enumerate(line):
+        if ch == "'" and not in_dq:
+            in_sq = not in_sq
+        elif ch == '"' and not in_sq:
+            in_dq = not in_dq
+        elif ch == "#" and not in_sq and not in_dq:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def _parse_simple_yaml(raw: str):
+    """Strict stdlib YAML subset fallback supporting nested maps and block/flow lists."""
+    tokens = []
+    for lineno, orig in enumerate(raw.splitlines(), 1):
+        cleaned = _strip_inline_comment(orig).rstrip()
+        if not cleaned.strip():
+            continue
+        indent = len(cleaned) - len(cleaned.lstrip(" "))
+        if "\t" in cleaned[:indent]:
+            raise ValueError(f"Line {lineno}: tabs are not allowed in YAML indentation")
+        tokens.append((lineno, indent, cleaned.strip()))
+
+    def parse_block(idx: int, min_indent: int):
+        if idx >= len(tokens):
+            raise ValueError("Empty YAML document")
+        _, first_indent, first_text = tokens[idx]
+        if first_text.startswith("- "):
+            arr = []
+            while idx < len(tokens):
+                lineno, indent, text = tokens[idx]
+                if indent < min_indent or indent != first_indent or not text.startswith("- "):
+                    break
+                item_raw = text[2:].strip()
+                if item_raw == "":
+                    raise ValueError(f"Line {lineno}: empty list item")
+                arr.append(_parse_scalar(item_raw))
+                idx += 1
+            return arr, idx
+
+        mapping = {}
+        while idx < len(tokens):
+            lineno, indent, text = tokens[idx]
+            if indent < min_indent:
+                break
+            if indent != first_indent:
+                raise ValueError(f"Line {lineno}: unexpected indentation {indent} (expected {first_indent})")
+            if text.startswith("- "):
+                break
+            if ":" not in text:
+                raise ValueError(f"Line {lineno}: expected key: value mapping")
+            key, rest = text.split(":", 1)
+            key = key.strip()
+            if not key:
+                raise ValueError(f"Line {lineno}: empty YAML key")
+            rest = rest.strip()
+            idx += 1
+            if rest == "":
+                if idx < len(tokens) and tokens[idx][1] > indent:
+                    child, idx = parse_block(idx, tokens[idx][1])
+                    mapping[key] = child
+                else:
+                    raise ValueError(f"Line {lineno}: key '{key}' has empty value")
+            else:
+                mapping[key] = _parse_scalar(rest)
+        return mapping, idx
+
+    data, next_idx = parse_block(0, 0)
+    if next_idx != len(tokens):
+        lineno = tokens[next_idx][0]
+        raise ValueError(f"Line {lineno}: unexpected trailing YAML content")
+    return data
+
+
+def _validate_no_empty(node, path="root"):
+    if node is None:
+        raise ValueError(f"Empty/null YAML value at '{path}'")
+    if isinstance(node, str):
+        if node.strip() == "":
+            raise ValueError(f"Empty string YAML value at '{path}'")
+        return
+    if isinstance(node, list):
+        if len(node) == 0:
+            raise ValueError(f"Empty list at '{path}'")
+        for i, item in enumerate(node):
+            _validate_no_empty(item, f"{path}[{i}]")
+        return
+    if isinstance(node, dict):
+        if len(node) == 0:
+            raise ValueError(f"Empty mapping at '{path}'")
+        for k, v in node.items():
+            if not isinstance(k, str) or k.strip() == "":
+                raise ValueError(f"Empty or non-string YAML key at '{path}'")
+            _validate_no_empty(v, f"{path}.{k}")
+
+
+profile_path = Path(sys.argv[1])
+if not profile_path.is_file():
+    print(json.dumps({"valid": False, "error": f"Profile not found: {profile_path}"}))
+    sys.exit(0)
+
+try:
+    raw_text = profile_path.read_text(encoding="utf-8")
+    try:
+        import yaml  # type: ignore
+        parsed = yaml.safe_load(raw_text)
+        parser_used = "pyyaml"
+    except ImportError:
+        parsed = _parse_simple_yaml(raw_text)
+        parser_used = "stdlib-fallback"
+
+    if not isinstance(parsed, dict):
+        raise ValueError("Top-level profile YAML must be a mapping")
+    _validate_no_empty(parsed)
+
+    for req_key in ("Name", "Runner", "Arch", "Dependencies", "Parameters", "CUPS_Bridge"):
+        if req_key not in parsed:
+            raise ValueError(f"Missing required key: {req_key}")
+
+    if parsed.get("Arch") not in ("win64", "win32"):
+        raise ValueError(f"Unsupported Arch: {parsed.get('Arch')!r} (expected win64 or win32)")
+
+    deps = parsed.get("Dependencies")
+    if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+        raise ValueError("Dependencies must be a non-empty list of strings")
+    for req_dep in ("vcrun2015", "dotnet48", "allfonts", "corefonts"):
+        if req_dep not in deps:
+            raise ValueError(f"Dependencies missing required component: {req_dep}")
+
+    params = parsed.get("Parameters")
+    if not isinstance(params, dict):
+        raise ValueError("Parameters must be a mapping")
+    for req_param in ("dxvk", "renderer", "windows_version"):
+        if req_param not in params:
+            raise ValueError(f"Parameters missing required key: {req_param}")
+    if not isinstance(params["dxvk"], bool):
+        raise ValueError("Parameters.dxvk must be a boolean")
+
+    cups = parsed.get("CUPS_Bridge")
+    if not isinstance(cups, dict):
+        raise ValueError("CUPS_Bridge must be a mapping")
+    for req_cups in ("enabled", "spooler_mode", "cups_socket"):
+        if req_cups not in cups:
+            raise ValueError(f"CUPS_Bridge missing required key: {req_cups}")
+    if not isinstance(cups["enabled"], bool):
+        raise ValueError("CUPS_Bridge.enabled must be a boolean")
+
+    out = {
+        "valid": True,
+        "error": None,
+        "parser": parser_used,
+        "name": parsed["Name"],
+        "environment": parsed.get("Environment", "Application"),
+        "runner": parsed["Runner"],
+        "arch": parsed["Arch"],
+        "dependencies": deps,
+        "parameters": {
+            "dxvk": params["dxvk"],
+            "renderer": str(params["renderer"]),
+            "windows_version": str(params["windows_version"]),
+        },
+        "cups_bridge": {
+            "enabled": cups["enabled"],
+            "spooler_mode": str(cups["spooler_mode"]),
+            "cups_socket": str(cups["cups_socket"]),
+            "systemd_unit": str(cups.get("systemd_unit", "cups.socket")),
+        },
+    }
+    print(json.dumps(out))
+except Exception as exc:
+    print(json.dumps({"valid": False, "error": str(exc)}))
+PYEOF
+}
+
+detect_system_state() {
+    PROFILE_JSON="$(inspect_profile_json)"
+
+    PROFILE_VALID="false"
+    PROFILE_ERROR=""
+    BOTTLE_NAME="TallyPrime-7.2"
+    PROFILE_ENV="Application"
+    PROFILE_RUNNER="soda-9.0-1"
+    PROFILE_ARCH="win64"
+    PROFILE_DEPS_CSV="vcrun2015,dotnet48,allfonts,corefonts"
+    PROFILE_DXVK="false"
+    PROFILE_RENDERER="gl"
+    PROFILE_WIN_VER="win10"
+    PROFILE_CUPS_ENABLED="true"
+    PROFILE_CUPS_SOCKET="/run/cups/cups.sock"
+    PROFILE_CUPS_UNIT="cups.socket"
+
+    if command -v python3 >/dev/null 2>&1; then
+        eval "$(python3 - "$PROFILE_JSON" <<'PYEOF'
+import json
+import shlex
+import sys
+
+d = json.loads(sys.argv[1])
+valid = bool(d.get("valid"))
+print(f"PROFILE_VALID={'true' if valid else 'false'}")
+print(f"PROFILE_ERROR={shlex.quote(str(d.get('error') or ''))}")
+if valid:
+    params = d.get("parameters", {})
+    cups = d.get("cups_bridge", {})
+    print(f"BOTTLE_NAME={shlex.quote(str(d.get('name', 'TallyPrime-7.2')))}")
+    print(f"PROFILE_ENV={shlex.quote(str(d.get('environment', 'Application')))}")
+    print(f"PROFILE_RUNNER={shlex.quote(str(d.get('runner', 'soda-9.0-1')))}")
+    print(f"PROFILE_ARCH={shlex.quote(str(d.get('arch', 'win64')))}")
+    print(f"PROFILE_DEPS_CSV={shlex.quote(','.join(d.get('dependencies', [])))}")
+    print(f"PROFILE_DXVK={'true' if params.get('dxvk') else 'false'}")
+    print(f"PROFILE_RENDERER={shlex.quote(str(params.get('renderer', 'gl')))}")
+    print(f"PROFILE_WIN_VER={shlex.quote(str(params.get('windows_version', 'win10')))}")
+    print(f"PROFILE_CUPS_ENABLED={'true' if cups.get('enabled', True) else 'false'}")
+    print(f"PROFILE_CUPS_SOCKET={shlex.quote(str(cups.get('cups_socket', '/run/cups/cups.sock')))}")
+    print(f"PROFILE_CUPS_UNIT={shlex.quote(str(cups.get('systemd_unit', 'cups.socket')))}")
+PYEOF
+)"
+    fi
+
+    # Hardware RAM detection (/proc/meminfo) -> 8gb_standard vs 16gb_pro_ca
+    RAM_KIB=0
+    if [ -r "$MEMINFO_PATH" ]; then
+        RAM_KIB="$(awk '/^MemTotal:/ {print $2; exit}' "$MEMINFO_PATH" 2>/dev/null || echo 0)"
+    fi
+    RAM_KIB="${RAM_KIB:-0}"
+    if ! [[ "$RAM_KIB" =~ ^[0-9]+$ ]]; then
+        RAM_KIB=0
+    fi
+    RAM_MIB=$(( RAM_KIB / 1024 ))
+    RAM_GIB="$(awk -v k="$RAM_KIB" 'BEGIN { printf "%.2f", (k / 1048576.0) }')"
+
+    if [ "$RAM_MIB" -ge "$PRO_CA_MIN_RAM_MIB" ]; then
+        RAM_TIER="16gb_pro_ca"
+        TIER_LABEL="16 GB Pro CA Tier (WinApps KVM + Bottles supported)"
+        WINAPPS_ELIGIBLE="true"
+    else
+        RAM_TIER="8gb_standard"
+        TIER_LABEL="8 GB Standard Tier (TallyPrime Bottles)"
+        WINAPPS_ELIGIBLE="false"
+    fi
+
+    LEGACY_LOW_RAM="false"
+    if [ "$RAM_MIB" -gt 0 ] && [ "$RAM_MIB" -lt "$LEGACY_LOW_RAM_MIB" ]; then
+        LEGACY_LOW_RAM="true"
+    fi
+
+    LIVE_SESSION="false"
+    if is_live_session; then
+        LIVE_SESSION="true"
+    fi
+
+    # Bottles Flatpak & prefix probe (strictly offline & non-blocking)
+    FLATPAK_CLI_AVAILABLE="false"
+    BOTTLES_FLATPAK_INSTALLED="false"
+    BOTTLES_FLATPAK_VERSION=""
+    BOTTLES_STATUS="not_installed"
+    BOTTLES_RUNNERS=()
+    BOTTLE_EXISTS="false"
+    BOTTLE_YML_PATH="${BOTTLES_DIR}/${BOTTLE_NAME}/bottle.yml"
+    DEPS_INSTALLED_CSV=""
+    DEPS_MISSING_CSV="$PROFILE_DEPS_CSV"
+    FLATPAK_CUPS_OVERRIDE="unknown"
+
+    if command -v flatpak >/dev/null 2>&1; then
+        FLATPAK_CLI_AVAILABLE="true"
+        local fp_info=""
+        fp_info="$(run_with_timeout 5 flatpak info "$BOTTLES_APP_ID" 2>/dev/null || true)"
+        if [ -n "$fp_info" ]; then
+            BOTTLES_FLATPAK_INSTALLED="true"
+            BOTTLES_FLATPAK_VERSION="$(printf '%s\n' "$fp_info" | awk -F: '/^[[:space:]]*Version:/{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}' || true)"
+            BOTTLES_STATUS="installed"
+            local ov_out=""
+            ov_out="$(run_with_timeout 5 flatpak override --user --show "$BOTTLES_APP_ID" 2>/dev/null || true)"
+            if printf '%s\n' "$ov_out" | grep -Eq '^sockets=.*cups'; then
+                FLATPAK_CUPS_OVERRIDE="true"
+            else
+                FLATPAK_CUPS_OVERRIDE="false"
+            fi
+        fi
+    fi
+
+    if [ -d "$BOTTLES_RUNNERS_DIR" ]; then
+        local rdir rname
+        for rdir in "${BOTTLES_RUNNERS_DIR}"/*; do
+            [ -d "$rdir" ] || continue
+            rname="$(basename "$rdir")"
+            case "$rname" in
+                .*) continue ;;
+            esac
+            BOTTLES_RUNNERS+=("$rname")
+        done
+    fi
+
+    if [ -d "${BOTTLES_DIR}/${BOTTLE_NAME}" ] && [ -f "$BOTTLE_YML_PATH" ]; then
+        BOTTLE_EXISTS="true"
+        BOTTLES_STATUS="prefix_ready"
+        if command -v python3 >/dev/null 2>&1; then
+            eval "$(python3 - "$BOTTLE_YML_PATH" "$PROFILE_DEPS_CSV" <<'PYEOF'
+import shlex
+import sys
+from pathlib import Path
+
+yml_path = Path(sys.argv[1])
+req_deps = [d for d in sys.argv[2].split(",") if d]
+installed = []
+try:
+    text = yml_path.read_text(encoding="utf-8", errors="replace")
+    in_deps = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line.startswith(" ") and stripped.startswith("Installed_Dependencies:"):
+            in_deps = True
+            rest = stripped.split(":", 1)[1].strip()
+            if rest.startswith("[") and rest.endswith("]"):
+                for item in rest[1:-1].split(","):
+                    name = item.strip().strip("\"'")
+                    if name:
+                        installed.append(name)
+                in_deps = False
+            continue
+        if in_deps:
+            if not line.startswith(" ") and ":" in stripped:
+                in_deps = False
+            elif stripped.startswith("- "):
+                name = stripped[2:].strip().strip("\"'")
+                if name:
+                    installed.append(name)
+except OSError:
+    pass
+
+found = [d for d in req_deps if d in installed]
+missing = [d for d in req_deps if d not in installed]
+print(f"DEPS_INSTALLED_CSV={shlex.quote(','.join(found))}")
+print(f"DEPS_MISSING_CSV={shlex.quote(','.join(missing))}")
+PYEOF
+)"
+        fi
+    fi
+
+    # Fonts probe (Liberation + Noto Sans Devanagari on host and inside bottle)
+    FONTS_HOST_LIBERATION="false"
+    FONTS_HOST_DEVANAGARI="false"
+    FONTS_BOTTLE_STAGED="false"
+    if [ -d "$FONTS_ROOT_DIR" ]; then
+        if [ -n "$(find "$FONTS_ROOT_DIR" -type f -iname '*Liberation*.ttf' -print -quit 2>/dev/null || true)" ]; then
+            FONTS_HOST_LIBERATION="true"
+        fi
+        if [ -n "$(find "$FONTS_ROOT_DIR" -type f \( -iname '*NotoSansDevanagari*.ttf' -o -iname '*NotoSansDevanagari*.otf' \) -print -quit 2>/dev/null || true)" ]; then
+            FONTS_HOST_DEVANAGARI="true"
+        fi
+    fi
+    local bottle_fonts_dir="${BOTTLES_DIR}/${BOTTLE_NAME}/drive_c/windows/Fonts"
+    if [ -d "$bottle_fonts_dir" ]; then
+        if [ -n "$(find "$bottle_fonts_dir" -maxdepth 1 -type f -iname '*Liberation*' -print -quit 2>/dev/null || true)" ] \
+            && [ -n "$(find "$bottle_fonts_dir" -maxdepth 1 -type f -iname '*NotoSansDevanagari*' -print -quit 2>/dev/null || true)" ]; then
+            FONTS_BOTTLE_STAGED="true"
+        fi
+    fi
+
+    # CUPS print spooler probe (offline & non-blocking)
+    CUPS_UNIT_STATE="unavailable"
+    CUPS_SOCKET_PRESENT="false"
+    CUPS_SCHEDULER_RUNNING="false"
+    CUPS_PRINTERS_COUNT=0
+    CUPS_STATUS="unavailable"
+
+    if [ -S "$PROFILE_CUPS_SOCKET" ]; then
+        CUPS_SOCKET_PRESENT="true"
+    fi
+
+    if command -v systemctl >/dev/null 2>&1; then
+        local unit_state=""
+        unit_state="$(run_with_timeout 3 systemctl is-active "$PROFILE_CUPS_UNIT" 2>/dev/null || true)"
+        if [ -z "$unit_state" ] || [ "$unit_state" = "unknown" ]; then
+            unit_state="$(run_with_timeout 3 systemctl is-active cups.service 2>/dev/null || true)"
+        fi
+        if [ -n "$unit_state" ]; then
+            CUPS_UNIT_STATE="$unit_state"
+        elif run_with_timeout 3 systemctl list-unit-files "$PROFILE_CUPS_UNIT" >/dev/null 2>&1; then
+            CUPS_UNIT_STATE="inactive"
+        fi
+    fi
+
+    if command -v lpstat >/dev/null 2>&1; then
+        local lp_r="" lp_p=""
+        lp_r="$(run_with_timeout 3 lpstat -r 2>/dev/null || true)"
+        if printf '%s\n' "$lp_r" | grep -qi 'scheduler is running'; then
+            CUPS_SCHEDULER_RUNNING="true"
+        fi
+        lp_p="$(run_with_timeout 3 lpstat -p 2>/dev/null || true)"
+        if [ -n "$lp_p" ]; then
+            CUPS_PRINTERS_COUNT="$(printf '%s\n' "$lp_p" | grep -c '^printer ' || true)"
+        fi
+    fi
+
+    if [ "$CUPS_SCHEDULER_RUNNING" = "true" ] || [ "$CUPS_SOCKET_PRESENT" = "true" ] || [ "$CUPS_UNIT_STATE" = "active" ]; then
+        CUPS_STATUS="ready"
+    elif [ "$CUPS_UNIT_STATE" != "unavailable" ] || command -v lpstat >/dev/null 2>&1; then
+        CUPS_STATUS="inactive"
+    fi
+}
+
+emit_json_payload() {
+    local runners_joined=""
+    if [ "${#BOTTLES_RUNNERS[@]}" -gt 0 ]; then
+        runners_joined="$(IFS=,; printf '%s' "${BOTTLES_RUNNERS[*]}")"
+    fi
+    local guide_content=""
+    if [ "$MODE" = "winapps-guide" ] && [ -r "$WINAPPS_GUIDE_PATH" ]; then
+        guide_content="$(cat "$WINAPPS_GUIDE_PATH")"
+    fi
+
+    python3 - \
+        "$MODE" \
+        "$DRY_RUN" \
+        "$LIVE_SESSION" \
+        "$PROFILE_PATH" \
+        "$PROFILE_JSON" \
+        "$MEMINFO_PATH" \
+        "$RAM_KIB" \
+        "$RAM_MIB" \
+        "$RAM_GIB" \
+        "$RAM_TIER" \
+        "$TIER_LABEL" \
+        "$LEGACY_LOW_RAM" \
+        "$WINAPPS_ELIGIBLE" \
+        "$BOTTLES_APP_ID" \
+        "$FLATPAK_CLI_AVAILABLE" \
+        "$BOTTLES_FLATPAK_INSTALLED" \
+        "$BOTTLES_FLATPAK_VERSION" \
+        "$BOTTLES_STATUS" \
+        "$BOTTLES_DATA_DIR" \
+        "$runners_joined" \
+        "$BOTTLE_NAME" \
+        "$BOTTLE_EXISTS" \
+        "$DEPS_INSTALLED_CSV" \
+        "$DEPS_MISSING_CSV" \
+        "$FONTS_HOST_LIBERATION" \
+        "$FONTS_HOST_DEVANAGARI" \
+        "$FONTS_BOTTLE_STAGED" \
+        "$CUPS_STATUS" \
+        "$CUPS_UNIT_STATE" \
+        "$PROFILE_CUPS_SOCKET" \
+        "$CUPS_SOCKET_PRESENT" \
+        "$CUPS_SCHEDULER_RUNNING" \
+        "$CUPS_PRINTERS_COUNT" \
+        "$FLATPAK_CUPS_OVERRIDE" \
+        "$WINAPPS_GUIDE_PATH" \
+        "$guide_content" \
+        "$INSTALLER_PATH" <<'PYEOF'
+import json
+import os
+import sys
+
+(
+    mode,
+    dry_run,
+    live_session,
+    profile_path,
+    profile_json,
+    meminfo_path,
+    ram_kib,
+    ram_mib,
+    ram_gib,
+    ram_tier,
+    tier_label,
+    legacy_low_ram,
+    winapps_eligible,
+    bottles_app_id,
+    flatpak_cli_available,
+    bottles_flatpak_installed,
+    bottles_flatpak_version,
+    bottles_status,
+    bottles_data_dir,
+    runners_joined,
+    bottle_name,
+    bottle_exists,
+    deps_installed_csv,
+    deps_missing_csv,
+    fonts_host_lib,
+    fonts_host_dev,
+    fonts_bottle_staged,
+    cups_status,
+    cups_unit_state,
+    cups_socket_path,
+    cups_socket_present,
+    cups_scheduler_running,
+    cups_printers_count,
+    flatpak_cups_override,
+    winapps_guide_path,
+    guide_content,
+    installer_path,
+) = sys.argv[1:38]
+
+
+def to_bool(val: str) -> bool:
+    return val == "true"
+
+
+def split_csv(val: str):
+    return [x for x in val.split(",") if x]
+
+
+prof_data = json.loads(profile_json)
+runners = split_csv(runners_joined)
+deps_installed = split_csv(deps_installed_csv)
+deps_missing = split_csv(deps_missing_csv)
+
+planned_actions = []
+if mode == "setup" and dry_run == "1":
+    planned_actions = [
+        f"Validate profile {profile_path} ({prof_data.get('name', bottle_name)}, arch={prof_data.get('arch', 'win64')})",
+        f"Apply Flatpak CUPS permission: flatpak override --user --socket=cups {bottles_app_id}",
+        f"Ensure Bottles prefix '{bottle_name}' exists with win10, dxvk=false, renderer=gl",
+        "Stage Liberation + Noto Sans Devanagari fonts into drive_c/windows/Fonts",
+        f"Verify Bottles dependencies: {', '.join(prof_data.get('dependencies', []))}",
+    ]
+    if installer_path:
+        planned_actions.append(
+            f"Launch user-supplied TallyPrime installer inside '{bottle_name}': {installer_path}"
+        )
+
+payload = {
+    "schema_version": 1,
+    "command": mode,
+    "dry_run": dry_run == "1",
+    "live_session": to_bool(live_session),
+    "profile": {
+        "path": profile_path,
+        "valid": bool(prof_data.get("valid")),
+        "error": prof_data.get("error"),
+        "parser": prof_data.get("parser"),
+        "name": prof_data.get("name"),
+        "environment": prof_data.get("environment"),
+        "runner": prof_data.get("runner"),
+        "arch": prof_data.get("arch"),
+        "dependencies": prof_data.get("dependencies", []),
+        "parameters": prof_data.get("parameters", {}),
+        "cups_bridge": prof_data.get("cups_bridge", {}),
+    },
+    "hardware": {
+        "meminfo_path": meminfo_path,
+        "ram_kib": int(ram_kib),
+        "ram_mib": int(ram_mib),
+        "ram_gib": float(ram_gib),
+        "ram_tier": ram_tier,
+        "tier_label": tier_label,
+        "legacy_low_ram_advisory": to_bool(legacy_low_ram),
+        "winapps_pro_ca_eligible": to_bool(winapps_eligible),
+    },
+    "bottles": {
+        "app_id": bottles_app_id,
+        "flatpak_cli_available": to_bool(flatpak_cli_available),
+        "flatpak_installed": to_bool(bottles_flatpak_installed),
+        "flatpak_version": bottles_flatpak_version or None,
+        "status": bottles_status,
+        "data_dir": bottles_data_dir,
+        "runners_count": len(runners),
+        "runners": runners,
+        "bottle_name": bottle_name,
+        "bottle_exists": to_bool(bottle_exists),
+        "dependencies_installed": deps_installed,
+        "dependencies_missing": deps_missing,
+        "fonts_host_liberation_found": to_bool(fonts_host_lib),
+        "fonts_host_devanagari_found": to_bool(fonts_host_dev),
+        "fonts_staged_in_bottle": to_bool(fonts_bottle_staged),
+    },
+    "cups": {
+        "status": cups_status,
+        "unit_state": cups_unit_state,
+        "socket_path": cups_socket_path,
+        "socket_present": to_bool(cups_socket_present),
+        "scheduler_running": to_bool(cups_scheduler_running),
+        "printers_count": int(cups_printers_count),
+        "flatpak_cups_override": flatpak_cups_override,
+    },
+    "compatibility_disclosure": {
+        "works_in_bottles": [
+            "Offline ledger accounting, daybooks, inventory, and company books",
+            "GST returns JSON export (GSTR-1 / GSTR-3B) for manual portal upload",
+            "CUPS thermal POS and laser voucher printing via --socket=cups bridge",
+            "Built-in Tally XML and PDF report export (Liberation + Noto Sans Devanagari)",
+        ],
+        "does_not_work_in_bottles": [
+            "No native Windows Excel COM automation export",
+            "No Microsoft Print to PDF + USB DSC PDF signing",
+            "Fragile Chromium/WebView2 Embedded GST and Connected Banking flows",
+        ],
+        "pro_ca_tier_recommendation": {
+            "command": "ujust setup-winapps",
+            "tier": "16gb_pro_ca",
+            "minimum_ram_gib": 12,
+            "recommended_ram_gib": 16,
+            "capabilities": [
+                "Connected GST and e-Invoicing / IRP",
+                "Native Windows Excel COM export",
+                "Microsoft Print to PDF + USB DSC passthrough and PDF signing",
+            ],
+            "license_requirement": (
+                "Requires user-supplied genuine Windows 10/11 Pro or Enterprise license "
+                "(Windows Home lacks RemoteApp RDP server)."
+            ),
+        },
+    },
+    "winapps_guide_path": winapps_guide_path,
+    "winapps_guide_exists": os.path.isfile(winapps_guide_path),
+    "planned_actions": planned_actions,
+}
+
+if mode == "winapps-guide" and guide_content:
+    payload["winapps_guide_markdown"] = guide_content
+
+print(json.dumps(payload, indent=2))
+PYEOF
+}
+
+print_diagnostic_report() {
+    echo "================================================================================"
+    echo "         Kushagra OS TallyPrime 7.2 Bottles & CA Tier Diagnostics"
+    echo "================================================================================"
+
+    if [ "$LIVE_SESSION" = "true" ]; then
+        echo "[INFO] Session Mode       : LiveCD (rd.live.image — persistent bottle setup disabled)"
+    fi
+
+    if [ "$PROFILE_VALID" = "true" ]; then
+        echo "[PASS] Profile YAML       : VALID (${PROFILE_PATH})"
+        echo "       Target Bottle      : ${BOTTLE_NAME} (${PROFILE_ENV}, arch=${PROFILE_ARCH}, runner=${PROFILE_RUNNER})"
+        echo "       Parameters         : dxvk=${PROFILE_DXVK}, renderer=${PROFILE_RENDERER}, windows=${PROFILE_WIN_VER}"
+        echo "       Dependencies       : ${PROFILE_DEPS_CSV}"
+    else
+        echo "[FAIL] Profile YAML       : INVALID (${PROFILE_PATH}: ${PROFILE_ERROR})"
+    fi
+
+    echo "[INFO] Hardware RAM Tier  : ${RAM_TIER} (${RAM_MIB} MiB / ${RAM_GIB} GiB — ${TIER_LABEL})"
+    if [ "$LEGACY_LOW_RAM" = "true" ]; then
+        echo "[WARN] Legacy RAM Advice  : Host RAM < 8 GB baseline; TallyPrime Bottles works for light"
+        echo "                            offline books (close extra browser tabs). Do NOT run WinApps VM."
+    elif [ "$WINAPPS_ELIGIBLE" = "true" ]; then
+        echo "[PASS] Pro CA VM Headroom : Host meets 16 GB Pro CA Tier for 'ujust setup-winapps' (if needed)"
+    else
+        echo "[INFO] Pro CA VM Headroom : Standard 8 GB class — Bottles is recommended; WinApps VM requires >= 12 GB RAM"
+    fi
+
+    if [ "$BOTTLES_FLATPAK_INSTALLED" = "true" ]; then
+        echo "[PASS] Bottles Flatpak    : INSTALLED (${BOTTLES_APP_ID} ${BOTTLES_FLATPAK_VERSION:-version detected})"
+    elif [ "$FLATPAK_CLI_AVAILABLE" = "true" ]; then
+        echo "[WARN] Bottles Flatpak    : NOT INSTALLED yet (${BOTTLES_APP_ID})"
+    else
+        echo "[WARN] Bottles Flatpak    : 'flatpak' CLI not found in current environment"
+    fi
+
+    echo "       Bottles Runners    : ${#BOTTLES_RUNNERS[@]} installed (${BOTTLES_RUNNERS[*]:-none})"
+    if [ "$BOTTLE_EXISTS" = "true" ]; then
+        echo "[PASS] Bottle Prefix      : PRESENT (${BOTTLES_DIR}/${BOTTLE_NAME})"
+        echo "       Installed Deps     : ${DEPS_INSTALLED_CSV:-none recorded yet}"
+        if [ -n "$DEPS_MISSING_CSV" ]; then
+            echo "[INFO] Pending Deps       : ${DEPS_MISSING_CSV} (install via Bottles GUI -> Dependencies)"
+        else
+            echo "[PASS] Required Deps      : All profile dependencies recorded in bottle.yml"
+        fi
+    else
+        echo "[INFO] Bottle Prefix      : NOT CREATED YET (${BOTTLES_DIR}/${BOTTLE_NAME})"
+    fi
+
+    echo "       Host Fonts         : Liberation=${FONTS_HOST_LIBERATION}, NotoSansDevanagari=${FONTS_HOST_DEVANAGARI}"
+    echo "       Bottle Fonts       : Staged=${FONTS_BOTTLE_STAGED}"
+
+    case "$CUPS_STATUS" in
+        ready)
+            echo "[PASS] CUPS Print Bridge  : READY (unit=${CUPS_UNIT_STATE}, socket=${CUPS_SOCKET_PRESENT}, scheduler=${CUPS_SCHEDULER_RUNNING}, printers=${CUPS_PRINTERS_COUNT}, flatpak_cups=${FLATPAK_CUPS_OVERRIDE})"
+            ;;
+        inactive)
+            echo "[WARN] CUPS Print Bridge  : INACTIVE (unit=${CUPS_UNIT_STATE}, socket=${CUPS_SOCKET_PRESENT}, printers=${CUPS_PRINTERS_COUNT}, flatpak_cups=${FLATPAK_CUPS_OVERRIDE})"
+            ;;
+        *)
+            echo "[WARN] CUPS Print Bridge  : UNAVAILABLE (unit=${CUPS_UNIT_STATE}, socket=${CUPS_SOCKET_PRESENT}, flatpak_cups=${FLATPAK_CUPS_OVERRIDE})"
+            ;;
+    esac
+
+    print_honest_disclosure
+}
+
+choose_installed_runner() {
+    local candidate=""
+    if [ "${#BOTTLES_RUNNERS[@]}" -eq 0 ]; then
+        return 1
+    fi
+    for candidate in "${BOTTLES_RUNNERS[@]}"; do
+        if [ "$candidate" = "$PROFILE_RUNNER" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    for candidate in "${BOTTLES_RUNNERS[@]}"; do
+        case "$candidate" in
+            soda-*|caffe-*|sys-wine*)
+                printf '%s\n' "$candidate"
+                return 0
+                ;;
+        esac
+    done
+    printf '%s\n' "${BOTTLES_RUNNERS[0]}"
+    return 0
+}
+
+stage_bottle_fonts() {
+    local fonts_target="${BOTTLES_DIR}/${BOTTLE_NAME}/drive_c/windows/Fonts"
+    local copied=0
+    if [ ! -d "$fonts_target" ]; then
+        mkdir -p "$fonts_target"
+    fi
+    if [ -d "$FONTS_ROOT_DIR" ]; then
+        while IFS= read -r -d '' font_file; do
+            local base_name
+            base_name="$(basename "$font_file")"
+            if [ ! -e "${fonts_target}/${base_name}" ]; then
+                cp -- "$font_file" "${fonts_target}/${base_name}"
+                copied=$((copied + 1))
+            fi
+        done < <(find "$FONTS_ROOT_DIR" -type f \( -iname '*Liberation*.ttf' -o -iname '*Liberation*.otf' -o -iname '*NotoSansDevanagari*.ttf' -o -iname '*NotoSansDevanagari*.otf' \) -print0 2>/dev/null)
+    fi
+    echo "[PASS] Staged/verified Liberation & Noto Sans Devanagari fonts in ${fonts_target} (newly copied: ${copied})."
+}
+
+cmd_winapps_guide() {
+    detect_system_state
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json_payload
+        return 0
+    fi
+    echo "Detected Host RAM Tier: ${RAM_TIER} (${RAM_MIB} MiB / ${RAM_GIB} GiB — ${TIER_LABEL})"
+    echo ""
+    if [ -r "$WINAPPS_GUIDE_PATH" ]; then
+        cat "$WINAPPS_GUIDE_PATH"
+    else
+        echo "[WARN] WinApps CA guide not found at ${WINAPPS_GUIDE_PATH}"
+        print_honest_disclosure
+    fi
+}
+
+cmd_check_or_status() {
+    detect_system_state
+    if [ "$JSON_OUTPUT" -eq 1 ]; then
+        emit_json_payload
+        if [ "$PROFILE_VALID" != "true" ]; then
+            return 1
+        fi
+        return 0
+    fi
+    print_diagnostic_report
+    if [ "$PROFILE_VALID" != "true" ]; then
+        return 1
+    fi
+    return 0
+}
+
+cmd_setup() {
+    detect_system_state
+
+    if [ "$PROFILE_VALID" != "true" ]; then
+        if [ "$JSON_OUTPUT" -eq 1 ]; then
+            emit_json_payload
+        else
+            print_diagnostic_report
+            echo "[FAIL] Aborting setup because profile YAML is missing or invalid." >&2
+        fi
+        return 1
+    fi
+
+    if [ -n "$INSTALLER_PATH" ] && [ ! -f "$INSTALLER_PATH" ]; then
+        echo "[FAIL] Provided TallyPrime installer does not exist: ${INSTALLER_PATH}" >&2
+        return 1
+    fi
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if [ "$JSON_OUTPUT" -eq 1 ]; then
+            emit_json_payload
+            return 0
+        fi
+        print_diagnostic_report
+        echo "[DRY-RUN] Planned TallyPrime 7.2 Bottles setup (no files modified):"
+        echo "  1. Apply Flatpak CUPS bridge: flatpak override --user --socket=cups ${BOTTLES_APP_ID}"
+        echo "  2. Create/configure bottle '${BOTTLE_NAME}' (arch=${PROFILE_ARCH}, win=${PROFILE_WIN_VER}, dxvk=${PROFILE_DXVK}, renderer=${PROFILE_RENDERER})"
+        echo "  3. Stage Liberation + Noto Sans Devanagari fonts into ${BOTTLES_DIR}/${BOTTLE_NAME}/drive_c/windows/Fonts"
+        echo "  4. Check Bottles dependencies (${PROFILE_DEPS_CSV}) and CUPS spooler readiness (${PROFILE_CUPS_UNIT})"
+        if [ -n "$INSTALLER_PATH" ]; then
+            echo "  5. Run user-supplied installer inside '${BOTTLE_NAME}': ${INSTALLER_PATH}"
+        else
+            echo "  5. Provide instructions to launch your user-downloaded TallyPrime setup.exe via 'kushagra-winrun' or Bottles."
+        fi
+        return 0
+    fi
+
+    if [ "$LIVE_SESSION" = "true" ]; then
+        echo "[BLOCKED] Cannot create persistent Bottles prefix in LiveCD mode (rd.live.image)." >&2
+        echo "          Install Kushagra OS to disk first, then run 'ujust setup-tally-bottles'." >&2
+        return 1
+    fi
+
+    if [ "$FLATPAK_CLI_AVAILABLE" != "true" ] || [ "$BOTTLES_FLATPAK_INSTALLED" != "true" ]; then
+        echo "[FAIL] Bottles Flatpak (${BOTTLES_APP_ID}) is not installed yet." >&2
+        echo "       Wait for background Flathub setup or install via Bazaar Store /:" >&2
+        echo "         flatpak install --system -y flathub ${BOTTLES_APP_ID}" >&2
+        return 1
+    fi
+
+    if [ "$PROFILE_CUPS_ENABLED" = "true" ]; then
+        echo "[INFO] Granting CUPS printing socket access to ${BOTTLES_APP_ID}..."
+        flatpak override --user --socket=cups "$BOTTLES_APP_ID"
+        echo "[PASS] Applied Flatpak CUPS override (--socket=cups)."
+        if [ "$CUPS_STATUS" != "ready" ]; then
+            echo "[WARN] Host CUPS spooler is currently ${CUPS_STATUS}; enable printing with: sudo systemctl enable --now ${PROFILE_CUPS_UNIT}"
+        fi
+    fi
+
+    local selected_runner=""
+    if selected_runner="$(choose_installed_runner)"; then
+        echo "[INFO] Selected installed Bottles runner: ${selected_runner}"
+    else
+        echo "[WARN] No Bottles Wine runner found under ${BOTTLES_RUNNERS_DIR} yet."
+        echo "       Open Bottles once while online so it fetches its default runner, then re-run 'ujust setup-tally-bottles'."
+    fi
+
+    if [ "$BOTTLE_EXISTS" != "true" ]; then
+        if [ -z "$selected_runner" ]; then
+            echo "[BLOCKED] Cannot initialize bottle '${BOTTLE_NAME}' offline before Bottles downloads a Wine runner." >&2
+            print_honest_disclosure
+            return 1
+        fi
+        echo "[INFO] Creating bottle '${BOTTLE_NAME}' (${PROFILE_ENV}, ${PROFILE_ARCH}, runner=${selected_runner})..."
+        flatpak run --command=bottles-cli "$BOTTLES_APP_ID" new \
+            --bottle-name "$BOTTLE_NAME" \
+            --environment "${PROFILE_ENV,,}" \
+            --arch "$PROFILE_ARCH" \
+            --runner "$selected_runner"
+    else
+        echo "[INFO] Reusing existing bottle '${BOTTLE_NAME}' at ${BOTTLES_DIR}/${BOTTLE_NAME}."
+    fi
+
+    echo "[INFO] Applying TallyPrime parameters (win=${PROFILE_WIN_VER}, dxvk=${PROFILE_DXVK}, renderer=${PROFILE_RENDERER})..."
+    flatpak run --command=bottles-cli "$BOTTLES_APP_ID" edit -b "$BOTTLE_NAME" --win "$PROFILE_WIN_VER" || true
+    flatpak run --command=bottles-cli "$BOTTLES_APP_ID" edit -b "$BOTTLE_NAME" --params "dxvk:${PROFILE_DXVK}" || true
+    flatpak run --command=bottles-cli "$BOTTLES_APP_ID" edit -b "$BOTTLE_NAME" --params "renderer:${PROFILE_RENDERER}" || true
+
+    stage_bottle_fonts
+
+    # Re-inspect bottle.yml dependencies after prefix creation/updates
+    detect_system_state
+    if [ -n "$DEPS_MISSING_CSV" ]; then
+        echo ""
+        echo "[ACTION REQUIRED] Bottles CLI does not auto-install Wine runtime dependencies headlessly."
+        echo "                  Open Bottles -> '${BOTTLE_NAME}' -> Dependencies and install:"
+        echo "                    ${DEPS_MISSING_CSV}"
+    else
+        echo "[PASS] All profile dependencies (${PROFILE_DEPS_CSV}) are present in '${BOTTLE_NAME}'."
+    fi
+
+    if [ -n "$INSTALLER_PATH" ]; then
+        local abs_installer installer_dir
+        abs_installer="$(readlink -f -- "$INSTALLER_PATH")"
+        installer_dir="$(dirname -- "$abs_installer")"
+        echo "[INFO] Launching user-supplied TallyPrime installer inside '${BOTTLE_NAME}'..."
+        flatpak run --filesystem="$installer_dir" --command=bottles-cli "$BOTTLES_APP_ID" \
+            run -b "$BOTTLE_NAME" -e "$abs_installer"
+    else
+        echo ""
+        echo "Next steps:"
+        echo "  1. Download official TallyPrime 7.2 setup.exe from Tally Solutions (user-supplied)."
+        echo "  2. Launch installer inside '${BOTTLE_NAME}':"
+        echo "       kushagra-tally-setup --installer ~/Downloads/setup.exe"
+    fi
+
+    echo ""
+    print_honest_disclosure
+    return 0
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        setup)
+            MODE="setup"
+            shift
+            ;;
+        status)
+            MODE="status"
+            shift
+            ;;
+        check|--check)
+            MODE="check"
+            shift
+            ;;
+        winapps-guide|--winapps-guide)
+            MODE="winapps-guide"
+            shift
+            ;;
+        --dry-run|-n)
+            DRY_RUN=1
+            shift
+            ;;
+        --json)
+            JSON_OUTPUT=1
+            shift
+            ;;
+        --profile)
+            if [ $# -lt 2 ] || [ -z "$2" ]; then
+                echo "[FAIL] --profile requires a YAML file path." >&2
+                exit 1
+            fi
+            PROFILE_PATH="$2"
+            shift 2
+            ;;
+        --installer|-i)
+            if [ $# -lt 2 ] || [ -z "$2" ]; then
+                echo "[FAIL] --installer requires an .exe file path." >&2
+                exit 1
+            fi
+            INSTALLER_PATH="$2"
+            shift 2
+            ;;
+        -h|--help|help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "[FAIL] Unknown argument: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "$MODE" in
+    setup)
+        cmd_setup
+        ;;
+    status|check)
+        cmd_check_or_status
+        ;;
+    winapps-guide)
+        cmd_winapps_guide
+        ;;
+esac
