@@ -553,6 +553,59 @@ def find_checkbox(
     return (xmin, ymin, xmax, ymax, (xmin + xmax) // 2, (ymin + ymax) // 2, len(xs))
 
 
+def find_all_checkboxes(
+    img_path: pathlib.Path,
+    x0: int = 175,
+    y0: int = 380,
+    x1: int = 220,
+    y1: int = 650,
+    min_pixels: int = 12,
+    min_gap: int = 20,
+) -> list:
+    """Return a list of all unchecked checkboxes in the confirmation screen, top-to-bottom.
+
+    Each checkbox is a tuple: (xmin, ymin, xmax, ymax, cx, cy, pixel_count).
+    Uses a row-cluster scan: pixels are grouped into separate checkboxes when
+    there is a vertical gap of >= min_gap rows between clusters.
+    """
+    with Image.open(img_path) as raw:
+        img = raw.convert("RGB")
+        w, h = img.size
+        px = img.load()
+        # Collect all matching pixels grouped by row
+        row_hits: dict[int, list[int]] = {}
+        for y in range(max(0, y0), min(h, y1)):
+            for x in range(max(0, x0), min(w, x1)):
+                r, g, b = px[x, y]
+                if 75 <= r <= 125 and 95 <= g <= 140 and 115 <= b <= 165:
+                    row_hits.setdefault(y, []).append(x)
+
+    if not row_hits:
+        return []
+
+    # Cluster rows into separate checkboxes (gap >= min_gap separates them)
+    sorted_rows = sorted(row_hits)
+    clusters: list[list[int]] = []
+    current: list[int] = [sorted_rows[0]]
+    for r in sorted_rows[1:]:
+        if r - current[-1] > min_gap:
+            clusters.append(current)
+            current = [r]
+        else:
+            current.append(r)
+    clusters.append(current)
+
+    result = []
+    for cluster in clusters:
+        xs_all = [x for row in cluster for x in row_hits[row]]
+        if len(xs_all) < min_pixels:
+            continue
+        xmin, xmax = min(xs_all), max(xs_all)
+        ymin, ymax = cluster[0], cluster[-1]
+        result.append((xmin, ymin, xmax, ymax, (xmin + xmax) // 2, (ymin + ymax) // 2, len(xs_all)))
+    return result
+
+
 def count_red_error_pixels(img_path: pathlib.Path, x0: int, y0: int, x1: int, y1: int) -> int:
     with Image.open(img_path) as raw:
         img = raw.convert("RGB")
@@ -928,7 +981,7 @@ def run_live_install(
             raise RuntimeError("Storage Next button did not highlight")
 
         conf = work / f"{shot_prefix}_confirm.png"
-        cb = None
+        all_cbs: list = []
         for _ in range(3):
             q = QMP(work, port)
             try:
@@ -942,15 +995,19 @@ def run_live_install(
                     q.screendump(conf)
                 finally:
                     q.close()
-                cb = find_checkbox(conf)
-                if cb:
+                all_cbs = find_all_checkboxes(conf)
+                if all_cbs:
                     break
-            if cb:
+            if all_cbs:
                 break
-        if not cb:
+        if not all_cbs:
             shutil.copy2(conf, arts / f"{shot_prefix}_confirm_fail.png")
             raise RuntimeError("Confirm checkbox not found on Screen 2")
 
+        # Click ONLY the last (bottom-most) checkbox ("I confirm installing…"),
+        # leaving the optional top "Enable Sealed Verified Boot" checkbox unchecked
+        # so run_live_install deterministically exercises the default GRUB track.
+        cb = all_cbs[-1]
         cb_x0, cb_y0, cb_x1, cb_y1 = max(0, cb[0] - 8), max(0, cb[1] - 8), cb[2] + 8, cb[3] + 8
         chk = work / f"{shot_prefix}_checked.png"
         inst_btn = None
