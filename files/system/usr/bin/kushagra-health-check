@@ -429,6 +429,35 @@ else
     record_fail "TallyPrime setup, accessibility tooling, Orca, or speech-dispatcher missing"
 fi
 
+# 28. Wave 2: Sealed Verified Boot (composefs + UKI + systemd-pcrlock + Recovery QR)
+echo -n "Checking Sealed Boot, systemd-pcrlock & Recovery QR readiness... "
+if grep -REiq -- '--tpm2-pcrs[=[:space:]]*["'\'']?7\+11' /usr/bin/kushagra-tpm-unlock 2>/dev/null; then
+    if grep -REv '^[[:space:]]*#' /usr/bin/kushagra-tpm-unlock | grep -Eiq -- '--tpm2-pcrs[=[:space:]]*["'\'']?7\+11'; then
+        record_fail "Forbidden non-comment raw --tpm2-pcrs=7+11 binding found in kushagra-tpm-unlock"
+    fi
+fi
+if [ -x "/usr/bin/kushagra-tpm-unlock" ] \
+    && [ -x "/usr/bin/kushagra-recovery-qr" ] \
+    && [ -f "/usr/share/kushagra-os/installer/sealed_deploy.py" ] \
+    && [ -x "/usr/lib/kernel/install.d/95-kushagra-uki-check.install" ] \
+    && command -v ukify >/dev/null 2>&1 \
+    && command -v qrencode >/dev/null 2>&1 \
+    && [ -x "/usr/lib/systemd/systemd-pcrlock" ]; then
+    record_pass "Sealed Boot UKI (ukify, systemd-boot, systemd-pcrlock, qrencode, sealed_deploy) staged cleanly"
+else
+    record_fail "Sealed Boot UKI tooling (ukify, systemd-pcrlock, qrencode, or kushagra-tpm-unlock) missing"
+fi
+
+# 29. Wave 2: IndicVoices-R (CC-BY-4.0) Voice Manifest & Benchmark Hygiene
+echo -n "Checking IndicVoices-R (CC-BY-4.0) voice manifest & benchmark... "
+if [ -x "/usr/bin/kushagra-voice-bench" ] \
+    && [ -f "/usr/share/kushagra-os/kai/voice_manifest.json" ] \
+    && python3 -c 'import json; m=json.load(open("/usr/share/kushagra-os/kai/voice_manifest.json")); iv=m["models"].get("indicvoices-r-hindi-vits-onnx",{}); assert iv.get("license")=="CC-BY-4.0" and "Non-Commercial" in m.get("policy",{}).get("excluded_licenses",[])' 2>/dev/null; then
+    record_pass "Voice manifest (IndicVoices-R CC-BY-4.0, NC excluded) & kushagra-voice-bench ready"
+else
+    record_fail "IndicVoices-R voice manifest contract or kushagra-voice-bench invalid/missing"
+fi
+
 echo "================================================================================"
 echo "Health Verification Summary: PASS: $pass_count | WARN: $warn_count | FAIL: $fail_count"
 echo "================================================================================"

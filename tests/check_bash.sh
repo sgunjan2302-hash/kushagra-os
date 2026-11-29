@@ -66,9 +66,11 @@ for py in \
     files/system/usr/share/kushagra-os/apkrun/*.py \
     files/system/usr/share/kushagra-os/kai/*.py \
     files/system/usr/libexec/kushagra-installer-backend \
+    files/system/usr/bin/kushagra-voice-bench \
     tests/audit_repo.py \
     tests/e2e_v060_f45.py \
-    tests/e2e_v070_india_dpi.py; do
+    tests/e2e_v070_india_dpi.py \
+    tests/e2e_v080_sealed_boot.py; do
     "$PY_BIN" -m py_compile "$py"
     echo "PASS py_compile: $py"
 done

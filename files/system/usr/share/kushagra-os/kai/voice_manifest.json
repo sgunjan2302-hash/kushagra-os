@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "description": "Kushagra OS v0.6.0 License-Clean Offline Hindi/Hinglish Voice Model Manifest",
+  "description": "Kushagra OS v0.8.0 License-Clean Offline Hindi/Hinglish Voice Model Manifest",
   "policy": {
     "untuned_whisper_small_forbidden": true,
     "espeak_ng_isolation": "out-of-process-subprocess-only",
@@ -21,6 +21,9 @@
         "ai4bharat-indicconformer-120m-int8",
         "whisper-hindi-small-ft",
         "kokoro-82m-q8-onnx"
+      ],
+      "optional_models": [
+        "indicvoices-r-hindi-vits-onnx"
       ]
     },
     "16gb_pro": {
@@ -33,6 +36,7 @@
         "kokoro-82m-q8-onnx"
       ],
       "optional_models": [
+        "indicvoices-r-hindi-vits-onnx",
         "indic-parler-tts-q8-gguf"
       ]
     }
@@ -82,6 +86,14 @@
       ],
       "16gb_pro": [
         "kokoro-82m-q8-onnx"
+      ]
+    },
+    "indicvoices-r": {
+      "8gb_standard": [
+        "indicvoices-r-hindi-vits-onnx"
+      ],
+      "16gb_pro": [
+        "indicvoices-r-hindi-vits-onnx"
       ]
     },
     "indic-parler": {
@@ -393,6 +405,60 @@
           "required": false,
           "format": "bin",
           "role": "voice"
+        }
+      ]
+    },
+    "indicvoices-r-hindi-vits-onnx": {
+      "id": "indicvoices-r-hindi-vits-onnx",
+      "name": "AI4Bharat IndicVoices-R Hindi VITS ONNX (CC-BY-4.0)",
+      "role": "tts",
+      "backend": "indicvoices-r-vits-onnx",
+      "supported_backends": [
+        "indicvoices-r-vits-onnx",
+        "vits-onnx"
+      ],
+      "license": "CC-BY-4.0",
+      "format": "onnx",
+      "ram_tier": "all",
+      "min_ram_gb": 8,
+      "approx_size_mb": 145,
+      "est_peak_rss_mb": 340,
+      "languages": [
+        "hi"
+      ],
+      "default_tts": false,
+      "opt_in": true,
+      "sample_rate_hz": 22050,
+      "requires_runtime": [
+        "python3-onnxruntime"
+      ],
+      "upstream_repo": "AI4Bharat/IndicVoices-R",
+      "upstream_dataset": "ai4bharat/indicvoices_r",
+      "notes": "License-clean CC-BY-4.0 Hindi VITS/ONNX TTS slot (vits-onnx / indicvoices-r-vits-onnx) compatible with 8 GB Standard & 16 GB Pro sequential lazy load. Seed locally via --from-local or K_AI_VOICE_MIRROR_URL.",
+      "files": [
+        {
+          "filename": "model.onnx",
+          "url": "",
+          "sha256": null,
+          "required": true,
+          "format": "onnx",
+          "role": "tts_model"
+        },
+        {
+          "filename": "tokens.txt",
+          "url": "",
+          "sha256": null,
+          "required": true,
+          "format": "txt",
+          "role": "tokenizer"
+        },
+        {
+          "filename": "config.json",
+          "url": "",
+          "sha256": null,
+          "required": false,
+          "format": "json",
+          "role": "config"
         }
       ]
     },

@@ -50,6 +50,7 @@ DEFAULT_IDLE_TIMEOUT = 300
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 SAMPLE_RATE_STT = 16000
 KOKORO_SAMPLE_RATE = 24000
+INDICVOICES_R_SAMPLE_RATE = 22050
 VAD_DISPLAY_VERSION = "silero-v6.2.3"
 VAD_MODEL_ID = "silero-vad-v6.2.3"
 NO_MODEL_ERROR = "no model installed — run kushagra-voice-models pull"
@@ -928,6 +929,128 @@ def _run_kokoro_tts(
         gc.collect()
 
 
+def _load_vits_tokens(mdir: Path) -> tuple[dict[str, int], dict[str, Any]]:
+    """Load character/phoneme token map from tokens.txt and optional config.json."""
+    tokens_path = mdir / "tokens.txt"
+    if not tokens_path.is_file():
+        raise VoiceModelMissingError(NO_MODEL_ERROR)
+    vocab: dict[str, int] = {}
+    for idx, line in enumerate(tokens_path.read_text(encoding="utf-8", errors="replace").splitlines()):
+        stripped = line.rstrip("\n")
+        if not stripped:
+            continue
+        parts = stripped.rsplit(" ", 1)
+        if len(parts) == 2 and parts[1].isdigit():
+            vocab[parts[0]] = int(parts[1])
+        else:
+            vocab[stripped] = idx
+
+    cfg: dict[str, Any] = {}
+    cfg_path = mdir / "config.json"
+    if cfg_path.is_file():
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cfg = loaded
+        except (OSError, json.JSONDecodeError):
+            cfg = {}
+    return vocab, cfg
+
+
+def _run_indicvoices_r_vits_tts(
+    sentences: list[str],
+    model_info: dict[str, Any],
+    lang: str,
+    play: bool,
+    out_wav: Path | None,
+    tmp_dir: Path,
+) -> int:
+    """Synthesize sentence-by-sentence via IndicVoices-R Hindi VITS ONNX and unload immediately."""
+    import numpy as np
+
+    if lang != "hi":
+        raise VoiceValidationError("IndicVoices-R Hindi VITS slot supports 'hi' synthesis; use voice='kokoro' for English.")
+
+    mdir = Path(model_info["path"])
+    model_onnx = mdir / "model.onnx"
+    if not model_onnx.is_file():
+        alts = sorted(mdir.rglob("*.onnx"))
+        if not alts:
+            raise VoiceModelMissingError(NO_MODEL_ERROR)
+        model_onnx = alts[0]
+
+    vocab, cfg = _load_vits_tokens(mdir)
+    audio_cfg = cfg.get("audio") if isinstance(cfg.get("audio"), dict) else {}
+    sample_rate = int(
+        audio_cfg.get("sample_rate")
+        or cfg.get("sample_rate")
+        or INDICVOICES_R_SAMPLE_RATE
+    )
+    add_blank = bool(cfg.get("data", {}).get("add_blank", True)) if isinstance(cfg.get("data"), dict) else True
+    scales = np.asarray(
+        [
+            float(cfg.get("noise_scale", 0.667)),
+            float(cfg.get("length_scale", 1.0)),
+            float(cfg.get("noise_scale_w", 0.8)),
+        ],
+        dtype=np.float32,
+    )
+
+    sess = None
+    all_pcm: list[int] = []
+    try:
+        sess = _create_ort_session(model_onnx)
+        input_names = {inp.name for inp in sess.get_inputs()}
+
+        for idx, sentence in enumerate(sentences):
+            ids = [vocab[ch] for ch in sentence if ch in vocab]
+            if not ids:
+                continue
+            if add_blank:
+                padded: list[int] = [0]
+                for tid in ids:
+                    padded.extend((tid, 0))
+                ids = padded
+
+            x = np.asarray([ids], dtype=np.int64)
+            x_len = np.asarray([len(ids)], dtype=np.int64)
+            feeds: dict[str, Any] = {}
+            for name in input_names:
+                low = name.lower()
+                if "length" in low or "len" in low:
+                    feeds[name] = x_len
+                elif "scale" in low:
+                    feeds[name] = scales
+                elif "sid" in low or "speaker" in low:
+                    feeds[name] = np.asarray([0], dtype=np.int64)
+                else:
+                    feeds[name] = x
+
+            outputs = sess.run(None, feeds)
+            waveform = np.asarray(outputs[0], dtype=np.float32).reshape(-1)
+            pcm16 = np.clip(waveform * 32767.0, -32768.0, 32767.0).astype(np.int16)
+            sent_samples = pcm16.tolist()
+
+            if out_wav is not None:
+                all_pcm.extend(sent_samples)
+
+            if play and sent_samples:
+                sent_wav = tmp_dir / f"vits_sent_{idx}.wav"
+                _write_wav_pcm16(sent_wav, sent_samples, sample_rate)
+                try:
+                    _play_wav_with_pw_play(sent_wav)
+                finally:
+                    sent_wav.unlink(missing_ok=True)
+
+        if out_wav is not None:
+            _write_wav_pcm16(out_wav, all_pcm, sample_rate)
+        return len(sentences)
+    finally:
+        if sess is not None:
+            del sess
+        gc.collect()
+
+
 def _run_indic_parler_tts(
     sentences: list[str],
     model_info: dict[str, Any],
@@ -1171,8 +1294,16 @@ class VoiceEngineState:
             raise VoiceValidationError("Invalid 'lang' for TTS; expected 'en' or 'hi'.")
 
         voice = str(payload.get("voice") or "kokoro").lower()
-        if voice not in ("kokoro", "indic-parler"):
-            raise VoiceValidationError("Invalid 'voice'; expected 'kokoro' or 'indic-parler'.")
+        voice_to_model = {
+            "kokoro": "kokoro-82m-q8-onnx",
+            "indicvoices-r": "indicvoices-r-hindi-vits-onnx",
+            "vits-onnx": "indicvoices-r-hindi-vits-onnx",
+            "indic-parler": "indic-parler-tts-q8-gguf",
+        }
+        if voice not in voice_to_model:
+            raise VoiceValidationError(
+                "Invalid 'voice'; expected 'kokoro', 'indicvoices-r', or 'indic-parler'."
+            )
 
         out_wav_raw = payload.get("out_wav")
         out_wav: Path | None = None
@@ -1185,7 +1316,7 @@ class VoiceEngineState:
         manifest = load_manifest()
         models_dir = get_voice_models_dir()
         installed = list_installed_models(manifest, models_dir)
-        target_id = "kokoro-82m-q8-onnx" if voice == "kokoro" else "indic-parler-tts-q8-gguf"
+        target_id = voice_to_model[voice]
         model_info = next((m for m in installed if m["id"] == target_id), None)
         if model_info is None:
             raise VoiceModelMissingError(NO_MODEL_ERROR)
@@ -1204,8 +1335,14 @@ class VoiceEngineState:
                     self.active_stage = "tts"
                     self.active_model = model_info["id"]
                 try:
-                    if model_info["id"] == "kokoro-82m-q8-onnx":
+                    backend = str(model_info.get("backend") or "")
+                    if model_info["id"] == "kokoro-82m-q8-onnx" or backend == "kokoro-onnx":
                         sent_count = _run_kokoro_tts(sentences, model_info, lang, play, out_wav, tmp_dir)
+                    elif model_info["id"] == "indicvoices-r-hindi-vits-onnx" or backend in (
+                        "indicvoices-r-vits-onnx",
+                        "vits-onnx",
+                    ):
+                        sent_count = _run_indicvoices_r_vits_tts(sentences, model_info, lang, play, out_wav, tmp_dir)
                     else:
                         sent_count = _run_indic_parler_tts(sentences, model_info, lang, play, out_wav, tmp_dir)
                 finally:
@@ -1567,7 +1704,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--model", default="", help="Optional installed ASR model ID override.")
 
     parser.add_argument("--text", default="", help="Input text for --tts.")
-    parser.add_argument("--voice", choices=["kokoro", "indic-parler"], default="kokoro")
+    parser.add_argument("--voice", choices=["kokoro", "indicvoices-r", "indic-parler"], default="kokoro")
     parser.add_argument("--play", action="store_true", help="Play synthesized speech via pw-play.")
     parser.add_argument("--no-play", action="store_true", help="Disable pw-play audio playback.")
     parser.add_argument("--out-wav", default="", help="Optional output WAV path for --tts.")

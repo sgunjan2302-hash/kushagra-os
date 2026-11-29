@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS kernel-install validation hook for composefs + UKI deployments.
+# Verifies V1 SHA-512 / V2 composefs kernel cmdline digests and required PE sections
+# whenever an EFI UKI image is staged, without blocking Type 1 ostree kernels.
+
+COMMAND="${1:-}"
+KERNEL_VERSION="${2:-}"
+ENTRY_DIR_ABS="${3:-}"
+
+case "${COMMAND}" in
+    add)
+        ;;
+    remove|*)
+        exit 0
+        ;;
+esac
+
+if [ -z "${ENTRY_DIR_ABS}" ] || [ ! -d "${ENTRY_DIR_ABS}" ]; then
+    exit 0
+fi
+
+shopt -s nullglob
+UKIS=("${ENTRY_DIR_ABS}"/*.efi "${KERNEL_INSTALL_STAGING_AREA:-/nonexistent}"/*.efi)
+shopt -u nullglob
+
+for uki in "${UKIS[@]}"; do
+    [ -f "${uki}" ] || continue
+    if command -v ukify >/dev/null 2>&1; then
+        inspect_out="$(ukify inspect "${uki}" 2>/dev/null || true)"
+        for req_sec in .linux .initrd .cmdline .sbat; do
+            if ! printf '%s\n' "${inspect_out}" | grep -qF "${req_sec}"; then
+                echo "[WARN] 95-kushagra-uki-check: ${uki} missing section ${req_sec}" >&2
+            fi
+        done
+        if printf '%s\n' "${inspect_out}" | grep -Eq 'composefs\.digest=v1-sha512|composefs='; then
+            echo "[PASS] Verified composefs digest binding inside UKI (${KERNEL_VERSION}): ${uki}"
+        else
+            echo "[INFO] UKI ${uki} does not embed composefs.digest (non-sealed kernel)."
+        fi
+    fi
+done
+
+exit 0

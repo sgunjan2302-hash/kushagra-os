@@ -1,0 +1,621 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS v0.8.0: Update-Resilient TPM 2.0 LUKS2 Unlock (systemd-pcrlock + Signed UKI Policy)
+# Dest: /usr/bin/kushagra-tpm-unlock
+#
+# Security Invariants:
+# - NEVER binds raw static PCR 7+11 (breaks across UKI kernel updates & UEFI db/dbx revocations).
+# - Uses Fedora 45 systemd 262.1 /usr/lib/systemd/systemd-pcrlock predictive policies
+#   (--tpm2-pcrlock=/var/lib/systemd/pcrlock.json) AND/OR signed UKI PCR 11 policy
+#   (--tpm2-public-key=... --tpm2-public-key-policyref=initrd --tpm2-public-key-pcrs=11).
+# - Supports optional Argon2id TPM PIN hardening (--tpm2-with-pin=yes --tpm2-argon2id-memory=64M).
+# - Requires verified offline LUKS2 Recovery Key (kushagra-recovery-qr) BEFORE enrolling TPM2.
+# - Provides non-locking passphrase/recovery fallback diagnostics if UEFI db/dbx shifts PCR 7
+#   or firmware TPM2 rejects NV_DefineSpace().
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+VERSION="0.8.0"
+PCRLOCK_POLICY="/var/lib/systemd/pcrlock.json"
+RECOVERY_MARKER="/var/lib/kushagra-security/recovery-key-confirmed"
+DEFAULT_PIN_MEMORY="64M"
+
+CMD=""
+DRY_RUN=0
+JSON_OUT=0
+WITH_PIN=0
+PIN_MEMORY="${DEFAULT_PIN_MEMORY}"
+LUKS_DEVICE=""
+SIGNED_UKI_KEY=""
+EXPLICIT_UKI=""
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-tpm-unlock [COMMAND] [OPTIONS]
+
+Commands:
+  status             Inspect TPM 2.0, systemd-pcrlock, recovery key, and LUKS2 readiness.
+  enroll             Predict PCR measurements via systemd-pcrlock and enroll LUKS2 TPM2 unlock.
+  wipe               Remove existing TPM2 LUKS2 token (keeps recovery key & passphrase intact).
+  dry-run            Simulate pcrlock prediction and cryptenroll flags without mutating disk/TPM.
+
+Options:
+  --device <DEV>     Explicit LUKS2 block device path (auto-detected if omitted).
+  --with-pin         Require a TPM PIN hardened with Argon2id (--tpm2-argon2id-memory).
+  --pin-memory <SZ>  Argon2id memory cost in bytes for --with-pin (default: 64M).
+  --pcr-pubkey <PEM> Signed UKI PCR 11 PEM public key (uses --tpm2-public-key-policyref=initrd).
+  --uki <PATH>       Explicit UKI .efi binary path for systemd-pcrlock lock-uki.
+  --dry-run, -n      Simulate commands without modifying TPM2 NVRAM or LUKS2 keyslots.
+  --json             Emit structured JSON output.
+  -h, --help         Show this help text.
+
+Policy Note:
+  Raw static PCR 7+11 binding is forbidden in Kushagra OS because kernel/UKI upgrades and
+  UEFI db/dbx updates invalidate static PCR hashes. Standard LUKS2 passphrase and offline
+  Recovery Key QR unlock always remain intact as fail-safe fallbacks.
+EOF
+}
+
+die_arg() {
+    echo "[FAIL] $1" >&2
+    usage >&2
+    exit 1
+}
+
+set_cmd() {
+    local next_cmd="$1"
+    if [ -n "$CMD" ] && [ "$CMD" != "$next_cmd" ]; then
+        die_arg "Conflicting commands specified: '${CMD}' and '${next_cmd}'."
+    fi
+    CMD="$next_cmd"
+}
+
+require_value() {
+    local flag="$1"
+    local val="${2:-}"
+    if [ -z "$val" ] || [[ "$val" == -* ]]; then
+        die_arg "Option '${flag}' requires a non-empty value."
+    fi
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        status|enroll|wipe)
+            set_cmd "$1"
+            shift
+            ;;
+        dry-run)
+            set_cmd "enroll"
+            DRY_RUN=1
+            shift
+            ;;
+        --device)
+            [ $# -ge 2 ] || die_arg "Option '--device' requires an argument."
+            require_value "--device" "$2"
+            LUKS_DEVICE="$2"
+            shift 2
+            ;;
+        --device=*)
+            LUKS_DEVICE="${1#*=}"
+            require_value "--device" "$LUKS_DEVICE"
+            shift
+            ;;
+        --with-pin)
+            WITH_PIN=1
+            shift
+            ;;
+        --pin-memory)
+            [ $# -ge 2 ] || die_arg "Option '--pin-memory' requires an argument."
+            require_value "--pin-memory" "$2"
+            PIN_MEMORY="$2"
+            shift 2
+            ;;
+        --pin-memory=*)
+            PIN_MEMORY="${1#*=}"
+            require_value "--pin-memory" "$PIN_MEMORY"
+            shift
+            ;;
+        --pcr-pubkey|--tpm2-public-key)
+            [ $# -ge 2 ] || die_arg "Option '$1' requires an argument."
+            require_value "$1" "$2"
+            SIGNED_UKI_KEY="$2"
+            shift 2
+            ;;
+        --pcr-pubkey=*|--tpm2-public-key=*)
+            SIGNED_UKI_KEY="${1#*=}"
+            require_value "${1%%=*}" "$SIGNED_UKI_KEY"
+            shift
+            ;;
+        --uki)
+            [ $# -ge 2 ] || die_arg "Option '--uki' requires an argument."
+            require_value "--uki" "$2"
+            EXPLICIT_UKI="$2"
+            shift 2
+            ;;
+        --uki=*)
+            EXPLICIT_UKI="${1#*=}"
+            require_value "--uki" "$EXPLICIT_UKI"
+            shift
+            ;;
+        --tpm2-pcrs|--tpm2-pcrs=*|--pcrs|--pcrs=*)
+            echo "[FAIL] Raw static PCR binding via --tpm2-pcrs (e.g. PCR 7+11) is strictly forbidden in Kushagra OS." >&2
+            echo "Use systemd-pcrlock (--tpm2-pcrlock) or signed UKI policy (--pcr-pubkey) instead." >&2
+            exit 1
+            ;;
+        --dry-run|-n)
+            DRY_RUN=1
+            shift
+            ;;
+        --json)
+            JSON_OUT=1
+            shift
+            ;;
+        -h|--help|help)
+            usage
+            exit 0
+            ;;
+        *)
+            die_arg "Unknown option or command: $1"
+            ;;
+    esac
+done
+
+if [ -z "$CMD" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        CMD="enroll"
+    else
+        CMD="status"
+    fi
+fi
+
+if ! printf '%s\n' "$PIN_MEMORY" | grep -Eq '^[1-9][0-9]*[KkMmGg]?$'; then
+    die_arg "Invalid --pin-memory value '${PIN_MEMORY}' (expected bytes like 64M, 128M, or 67108864)."
+fi
+
+run_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    elif command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        echo "[FAIL] Root privileges (sudo or pkexec) are required for this operation." >&2
+        return 1
+    fi
+}
+
+find_pcrlock_bin() {
+    if command -v systemd-pcrlock >/dev/null 2>&1; then
+        command -v systemd-pcrlock
+        return 0
+    elif [ -x /usr/lib/systemd/systemd-pcrlock ]; then
+        printf '%s\n' "/usr/lib/systemd/systemd-pcrlock"
+        return 0
+    fi
+    return 1
+}
+
+detect_tpm2_device() {
+    if [ -c /dev/tpmrm0 ]; then
+        printf '%s\n' "/dev/tpmrm0"
+    elif [ -c /dev/tpm0 ]; then
+        printf '%s\n' "/dev/tpm0"
+    fi
+}
+
+detect_luks_device() {
+    if [ -n "$LUKS_DEVICE" ]; then
+        printf '%s\n' "$LUKS_DEVICE"
+        return 0
+    fi
+    if command -v lsblk >/dev/null 2>&1; then
+        lsblk -rnpo NAME,FSTYPE 2>/dev/null | awk '$2=="crypto_LUKS"{print $1; exit}' || true
+    fi
+}
+
+detect_signed_uki_pubkey() {
+    if [ -n "$SIGNED_UKI_KEY" ]; then
+        printf '%s\n' "$SIGNED_UKI_KEY"
+        return 0
+    fi
+    local cand=""
+    for cand in /etc/systemd/tpm2-pcr-public-key.pem /usr/lib/systemd/tpm2-pcr-public-key.pem; do
+        if [ -f "$cand" ] && [ -r "$cand" ]; then
+            printf '%s\n' "$cand"
+            return 0
+        fi
+    done
+    return 1
+}
+
+discover_uki_files() {
+    if [ -n "$EXPLICIT_UKI" ]; then
+        [ -f "$EXPLICIT_UKI" ] && printf '%s\n' "$EXPLICIT_UKI"
+        return 0
+    fi
+    local dir="" uki=""
+    shopt -s nullglob
+    for dir in /boot/EFI/Linux /efi/EFI/Linux /boot/efi/EFI/Linux; do
+        for uki in "${dir}"/*.efi; do
+            [ -f "$uki" ] && printf '%s\n' "$uki"
+        done
+    done
+    shopt -u nullglob
+}
+
+check_luks_recovery_token() {
+    local dev="$1"
+    [ -n "$dev" ] || return 1
+    command -v cryptsetup >/dev/null 2>&1 || return 1
+    if [ ! -r "$dev" ] && [ "$(id -u)" -ne 0 ]; then
+        return 1
+    fi
+    cryptsetup luksDump "$dev" 2>/dev/null | grep -q 'systemd-recovery'
+}
+
+PCRLOCK_BIN="$(find_pcrlock_bin || true)"
+TPM2_DEV_PATH="$(detect_tpm2_device || true)"
+TPM_DEV="false"
+[ -n "$TPM2_DEV_PATH" ] && TPM_DEV="true"
+
+DETECTED_DEV="$(detect_luks_device || true)"
+AUTO_UKI_KEY="$(detect_signed_uki_pubkey || true)"
+[ -n "$SIGNED_UKI_KEY" ] || SIGNED_UKI_KEY="$AUTO_UKI_KEY"
+
+CRYPTENROLL_BIN=""
+if command -v systemd-cryptenroll >/dev/null 2>&1; then
+    CRYPTENROLL_BIN="$(command -v systemd-cryptenroll)"
+fi
+
+CRYPTENROLL_HAS_PCRLOCK="false"
+CRYPTENROLL_HAS_POLICYREF="false"
+CRYPTENROLL_HAS_ARGON2ID="false"
+if [ -n "$CRYPTENROLL_BIN" ]; then
+    ce_help="$("$CRYPTENROLL_BIN" --help 2>&1 || true)"
+    printf '%s\n' "$ce_help" | grep -q -- '--tpm2-pcrlock' && CRYPTENROLL_HAS_PCRLOCK="true"
+    printf '%s\n' "$ce_help" | grep -q -- '--tpm2-public-key-policyref' && CRYPTENROLL_HAS_POLICYREF="true"
+    printf '%s\n' "$ce_help" | grep -q -- '--tpm2-argon2id-memory' && CRYPTENROLL_HAS_ARGON2ID="true"
+fi
+
+PCRLOCK_SUPPORTED="unavailable"
+if [ -n "$PCRLOCK_BIN" ]; then
+    pcrlock_rc=0
+    pcrlock_sup_out="$("$PCRLOCK_BIN" is-supported 2>/dev/null)" || pcrlock_rc=$?
+    if [ "$pcrlock_rc" -eq 0 ]; then
+        PCRLOCK_SUPPORTED="${pcrlock_sup_out:-yes}"
+    elif [ -n "$pcrlock_sup_out" ]; then
+        PCRLOCK_SUPPORTED="$pcrlock_sup_out"
+    else
+        PCRLOCK_SUPPORTED="no"
+    fi
+fi
+
+POLICY_PRESENT="false"
+[ -f "$PCRLOCK_POLICY" ] && POLICY_PRESENT="true"
+
+RECOVERY_MARKER_PRESENT="false"
+[ -f "$RECOVERY_MARKER" ] && RECOVERY_MARKER_PRESENT="true"
+
+LUKS_RECOVERY_TOKEN="false"
+if check_luks_recovery_token "$DETECTED_DEV"; then
+    LUKS_RECOVERY_TOKEN="true"
+fi
+
+RECOVERY_READY="false"
+if [ "$RECOVERY_MARKER_PRESENT" = "true" ] || [ "$LUKS_RECOVERY_TOKEN" = "true" ]; then
+    RECOVERY_READY="true"
+fi
+
+FALLBACK_GUIDANCE="If UEFI db/dbx updates shift PCR 7 or firmware TPM2 rejects NV_DefineSpace(), unlock at boot using your LUKS2 passphrase or offline Recovery Key QR (kushagra-recovery-qr), then re-run 'kushagra-tpm-unlock enroll' to re-predict PCR values without lockout."
+
+emit_status_json() {
+    python3 - \
+        "$VERSION" \
+        "$TPM_DEV" \
+        "$TPM2_DEV_PATH" \
+        "$PCRLOCK_BIN" \
+        "$PCRLOCK_SUPPORTED" \
+        "$POLICY_PRESENT" \
+        "$PCRLOCK_POLICY" \
+        "$CRYPTENROLL_BIN" \
+        "$CRYPTENROLL_HAS_PCRLOCK" \
+        "$CRYPTENROLL_HAS_POLICYREF" \
+        "$CRYPTENROLL_HAS_ARGON2ID" \
+        "$RECOVERY_MARKER_PRESENT" \
+        "$LUKS_RECOVERY_TOKEN" \
+        "$RECOVERY_READY" \
+        "$DETECTED_DEV" \
+        "$SIGNED_UKI_KEY" \
+        "$FALLBACK_GUIDANCE" <<'PYEOF'
+import json
+import sys
+
+(
+    version,
+    tpm_dev,
+    tpm_path,
+    pcrlock_bin,
+    pcrlock_supported,
+    policy_present,
+    policy_path,
+    cryptenroll_bin,
+    has_pcrlock,
+    has_policyref,
+    has_argon2id,
+    marker_present,
+    luks_token,
+    recovery_ready,
+    luks_dev,
+    signed_uki_key,
+    fallback_guidance,
+) = sys.argv[1:]
+
+def to_bool(v: str) -> bool:
+    return v == "true"
+
+print(json.dumps({
+    "ok": True,
+    "schema_version": 1,
+    "version": version,
+    "command": "status",
+    "tpm2_device_present": to_bool(tpm_dev),
+    "tpm2_device": tpm_path or None,
+    "pcrlock_bin": pcrlock_bin or None,
+    "pcrlock_supported": pcrlock_supported,
+    "pcrlock_policy_exists": to_bool(policy_present),
+    "pcrlock_policy_path": policy_path,
+    "systemd_cryptenroll_bin": cryptenroll_bin or None,
+    "systemd_cryptenroll_pcrlock": to_bool(has_pcrlock),
+    "systemd_cryptenroll_policyref_initrd": to_bool(has_policyref),
+    "systemd_cryptenroll_argon2id": to_bool(has_argon2id),
+    "recovery_key_confirmed": to_bool(marker_present),
+    "luks_recovery_token_present": to_bool(luks_token),
+    "recovery_ready": to_bool(recovery_ready),
+    "luks_device": luks_dev or None,
+    "signed_uki_pubkey": signed_uki_key or None,
+    "static_raw_pcr_7_11_forbidden": True,
+    "passphrase_fallback_preserved": True,
+    "fallback_guidance": fallback_guidance,
+}, indent=2))
+PYEOF
+}
+
+emit_plan_json() {
+    local ok_flag="$1"
+    local dry_flag="$2"
+    local cmd_name="$3"
+    local message="$4"
+    shift 4
+    python3 - \
+        "$ok_flag" \
+        "$dry_flag" \
+        "$cmd_name" \
+        "$VERSION" \
+        "${PCRLOCK_BIN:-/usr/lib/systemd/systemd-pcrlock}" \
+        "$PCRLOCK_POLICY" \
+        "${DETECTED_DEV}" \
+        "$RECOVERY_READY" \
+        "$SIGNED_UKI_KEY" \
+        "$WITH_PIN" \
+        "$PIN_MEMORY" \
+        "$FALLBACK_GUIDANCE" \
+        "$message" \
+        "$@" <<'PYEOF'
+import json
+import sys
+
+(
+    ok_flag,
+    dry_flag,
+    cmd_name,
+    version,
+    pcrlock_bin,
+    pcrlock_policy,
+    luks_dev,
+    recovery_ready,
+    signed_uki_key,
+    with_pin,
+    pin_memory,
+    fallback_guidance,
+    message,
+    *enroll_args,
+) = sys.argv[1:]
+
+print(json.dumps({
+    "ok": ok_flag == "true",
+    "schema_version": 1,
+    "version": version,
+    "dry_run": dry_flag == "true",
+    "command": cmd_name,
+    "message": message,
+    "pcrlock_bin": pcrlock_bin,
+    "pcrlock_policy_path": pcrlock_policy,
+    "luks_device": luks_dev or None,
+    "recovery_key_required_first": True,
+    "recovery_ready": recovery_ready == "true",
+    "signed_uki_pubkey": signed_uki_key or None,
+    "argon2id_pin_enabled": with_pin == "1",
+    "argon2id_memory": pin_memory if with_pin == "1" else None,
+    "planned_pcrlock_steps": [
+        "lock-firmware-code",
+        "lock-firmware-config",
+        "lock-secureboot-policy",
+        "lock-secureboot-authority",
+        "lock-uki",
+        "make-policy",
+    ],
+    "planned_cryptenroll_args": enroll_args,
+    "static_raw_pcr_7_11_forbidden": True,
+    "passphrase_fallback_preserved": True,
+    "fallback_guidance": fallback_guidance,
+}, indent=2))
+PYEOF
+}
+
+if [ "$CMD" = "status" ]; then
+    if [ "$JSON_OUT" -eq 1 ]; then
+        emit_status_json
+    else
+        echo "=== Kushagra OS TPM 2.0 pcrlock Status ==="
+        echo "TPM 2.0 device          : ${TPM2_DEV_PATH:-missing}"
+        echo "systemd-pcrlock binary  : ${PCRLOCK_BIN:-missing}"
+        echo "pcrlock TPM2 support    : ${PCRLOCK_SUPPORTED}"
+        echo "pcrlock policy file     : ${POLICY_PRESENT} (${PCRLOCK_POLICY})"
+        echo "cryptenroll --pcrlock   : ${CRYPTENROLL_HAS_PCRLOCK}"
+        echo "policyref=initrd flag   : ${CRYPTENROLL_HAS_POLICYREF}"
+        echo "Argon2id PIN flags      : ${CRYPTENROLL_HAS_ARGON2ID}"
+        echo "Signed UKI pubkey       : ${SIGNED_UKI_KEY:-none}"
+        echo "LUKS2 device detected   : ${DETECTED_DEV:-none}"
+        echo "Recovery QR marker      : ${RECOVERY_MARKER_PRESENT}"
+        echo "LUKS recovery token     : ${LUKS_RECOVERY_TOKEN}"
+        echo "Policy note             : Raw static PCR 7+11 binding is forbidden; passphrase & recovery QR always remain active."
+    fi
+    exit 0
+fi
+
+if [ "$CMD" = "wipe" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        if [ "$JSON_OUT" -eq 1 ]; then
+            emit_plan_json "true" "true" "wipe" \
+                "Dry-run: would wipe only TPM2 LUKS2 token while preserving passphrase and recovery key." \
+                "--wipe-slot=tpm2"
+        else
+            echo "[DRY-RUN] systemd-cryptenroll --wipe-slot=tpm2 ${DETECTED_DEV:-<LUKS_DEV>}"
+            echo "[DRY-RUN] Recovery key and LUKS2 passphrase remain intact."
+        fi
+        exit 0
+    fi
+    [ -n "$DETECTED_DEV" ] || { echo "[FAIL] No LUKS2 device found (pass --device <DEV>)." >&2; exit 1; }
+    [ -n "$CRYPTENROLL_BIN" ] || { echo "[FAIL] systemd-cryptenroll not found." >&2; exit 1; }
+    run_root "$CRYPTENROLL_BIN" --wipe-slot=tpm2 "$DETECTED_DEV"
+    if [ -n "$PCRLOCK_BIN" ] && [ -f "$PCRLOCK_POLICY" ]; then
+        run_root "$PCRLOCK_BIN" remove-policy >/dev/null 2>&1 || true
+    fi
+    if [ "$JSON_OUT" -eq 1 ]; then
+        emit_plan_json "true" "false" "wipe" \
+            "Wiped TPM2 token from ${DETECTED_DEV}; recovery key and passphrase remain intact." \
+            "--wipe-slot=tpm2"
+    else
+        echo "[PASS] Wiped TPM2 slot from ${DETECTED_DEV} (recovery key & passphrase intact)."
+    fi
+    exit 0
+fi
+
+# Build enrollment arguments for enroll / dry-run
+ENROLL_ARGS=("--tpm2-device=auto" "--tpm2-pcrlock=${PCRLOCK_POLICY}")
+if [ -n "$SIGNED_UKI_KEY" ]; then
+    if [ "$DRY_RUN" -eq 1 ] || [ "$CRYPTENROLL_HAS_POLICYREF" = "true" ]; then
+        ENROLL_ARGS+=("--tpm2-public-key=${SIGNED_UKI_KEY}" "--tpm2-public-key-policyref=initrd" "--tpm2-public-key-pcrs=11")
+    else
+        echo "[WARN] Installed systemd-cryptenroll lacks --tpm2-public-key-policyref; skipping signed UKI policy binding." >&2
+    fi
+fi
+if [ "$WITH_PIN" -eq 1 ]; then
+    ENROLL_ARGS+=("--tpm2-with-pin=yes")
+    if [ "$DRY_RUN" -eq 1 ] || [ "$CRYPTENROLL_HAS_ARGON2ID" = "true" ]; then
+        ENROLL_ARGS+=("--tpm2-argon2id-memory=${PIN_MEMORY}")
+    fi
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    if [ "$JSON_OUT" -eq 1 ]; then
+        emit_plan_json "true" "true" "enroll" \
+            "Dry-run: predictive systemd-pcrlock + TPM2 enrollment plan verified without modifying TPM NVRAM or LUKS2." \
+            "${ENROLL_ARGS[@]}"
+    else
+        echo "[DRY-RUN] Step 1: Verify offline recovery QR generated first (kushagra-recovery-qr generate)"
+        echo "[DRY-RUN] Step 2: ${PCRLOCK_BIN:-/usr/lib/systemd/systemd-pcrlock} lock-{firmware-code,firmware-config,secureboot-policy,secureboot-authority} + lock-uki --pcrlock=/var/lib/pcrlock.d/650-uki.pcrlock.d/<uki>.pcrlock <UKI> + make-policy"
+        echo "[DRY-RUN] Step 3: ${CRYPTENROLL_BIN:-systemd-cryptenroll} ${ENROLL_ARGS[*]} ${DETECTED_DEV:-<LUKS_DEV>}"
+        echo "[DRY-RUN] Recovery Note: ${FALLBACK_GUIDANCE}"
+    fi
+    exit 0
+fi
+
+# Pre-enrollment safety gates
+if [ "$RECOVERY_READY" != "true" ]; then
+    if [ "$JSON_OUT" -eq 1 ]; then
+        emit_plan_json "false" "false" "enroll" \
+            "Blocked: run 'kushagra-recovery-qr generate' before enrolling TPM2 auto-unlock." \
+            "${ENROLL_ARGS[@]}" >&2
+    fi
+    echo "[BLOCKED] Generate and back up an offline LUKS2 Recovery Key BEFORE enrolling TPM 2.0:" >&2
+    echo "  sudo kushagra-recovery-qr generate" >&2
+    exit 1
+fi
+
+[ "$TPM_DEV" = "true" ] || { echo "[FAIL] TPM 2.0 device (/dev/tpmrm0 or /dev/tpm0) not available." >&2; exit 1; }
+[ -n "$PCRLOCK_BIN" ] || { echo "[FAIL] systemd-pcrlock not found (expected /usr/lib/systemd/systemd-pcrlock)." >&2; exit 1; }
+[ -n "$CRYPTENROLL_BIN" ] || { echo "[FAIL] systemd-cryptenroll not found." >&2; exit 1; }
+[ -n "$DETECTED_DEV" ] || { echo "[FAIL] No LUKS2 partition detected (pass --device <DEV>)." >&2; exit 1; }
+if [ ! -b "$DETECTED_DEV" ] && [ ! -f "$DETECTED_DEV" ]; then
+    echo "[FAIL] Target LUKS2 device does not exist: ${DETECTED_DEV}" >&2
+    exit 1
+fi
+
+if [ -n "$SIGNED_UKI_KEY" ] && [ ! -r "$SIGNED_UKI_KEY" ]; then
+    echo "[FAIL] Signed UKI PCR public key is not readable: ${SIGNED_UKI_KEY}" >&2
+    exit 1
+fi
+
+echo "==> Generating update-resilient systemd-pcrlock predictions..."
+for act in lock-firmware-code lock-firmware-config lock-secureboot-policy lock-secureboot-authority; do
+    if ! run_root "$PCRLOCK_BIN" "$act" 2>/dev/null; then
+        echo "[WARN] pcrlock step '${act}' skipped or unavailable on this firmware." >&2
+    fi
+done
+
+mapfile -t uki_list < <(discover_uki_files || true)
+if [ "${#uki_list[@]}" -gt 0 ]; then
+    run_root mkdir -p /var/lib/pcrlock.d/650-uki.pcrlock.d
+    uki_idx=0
+    for uki_path in "${uki_list[@]}"; do
+        uki_base="$(basename "${uki_path%.efi}")"
+        uki_out="/var/lib/pcrlock.d/650-uki.pcrlock.d/${uki_idx}-${uki_base}.pcrlock"
+        if ! run_root "$PCRLOCK_BIN" lock-uki --pcrlock="$uki_out" "$uki_path" 2>/dev/null; then
+            echo "[WARN] pcrlock lock-uki skipped for ${uki_path}." >&2
+        fi
+        uki_idx=$((uki_idx + 1))
+    done
+else
+    echo "[INFO] No UKI .efi images found under /boot/EFI/Linux or /efi/EFI/Linux (non-UKI or pending UKI track)." >&2
+fi
+
+USE_SIGNED_UKI_FALLBACK=0
+make_err=""
+if ! make_err="$(run_root "$PCRLOCK_BIN" make-policy 2>&1)"; then
+    echo "[WARN] systemd-pcrlock make-policy failed: ${make_err}" >&2
+    if printf '%s\n' "$make_err" | grep -qiE 'nv|allocate|define|tpm|space|policy'; then
+        echo "[DIAG] Firmware TPM2 rejected NV_DefineSpace() / NV index policy allocation, or UEFI db/dbx shifted PCR 7." >&2
+    fi
+    if [ -n "$SIGNED_UKI_KEY" ] && [ "$CRYPTENROLL_HAS_POLICYREF" = "true" ]; then
+        echo "[INFO] Falling back to signed UKI PCR 11 policy (--tpm2-public-key-policyref=initrd) without TPM NV index." >&2
+        USE_SIGNED_UKI_FALLBACK=1
+        ENROLL_ARGS=("--tpm2-device=auto" "--tpm2-public-key=${SIGNED_UKI_KEY}" "--tpm2-public-key-policyref=initrd" "--tpm2-public-key-pcrs=11")
+        if [ "$WITH_PIN" -eq 1 ]; then
+            ENROLL_ARGS+=("--tpm2-with-pin=yes")
+            [ "$CRYPTENROLL_HAS_ARGON2ID" = "true" ] && ENROLL_ARGS+=("--tpm2-argon2id-memory=${PIN_MEMORY}")
+        fi
+    else
+        echo "[RECOVERY] ${FALLBACK_GUIDANCE}" >&2
+        exit 1
+    fi
+fi
+
+echo "==> Enrolling TPM 2.0 unlock onto ${DETECTED_DEV}..."
+enroll_err=""
+if ! enroll_err="$(run_root "$CRYPTENROLL_BIN" "${ENROLL_ARGS[@]}" "$DETECTED_DEV" 2>&1)"; then
+    echo "[FAIL] TPM 2.0 enrollment failed: ${enroll_err}" >&2
+    echo "[RECOVERY] ${FALLBACK_GUIDANCE}" >&2
+    exit 1
+fi
+
+if [ "$JSON_OUT" -eq 1 ]; then
+    mode_msg="Enrolled update-resilient systemd-pcrlock TPM2 unlock on ${DETECTED_DEV}."
+    [ "$USE_SIGNED_UKI_FALLBACK" -eq 1 ] && mode_msg="Enrolled signed UKI PCR 11 policy (policyref=initrd) fallback on ${DETECTED_DEV} after NV_DefineSpace() rejection."
+    emit_plan_json "true" "false" "enroll" "$mode_msg" "${ENROLL_ARGS[@]}"
+else
+    echo "[PASS] TPM 2.0 unlock enrolled on ${DETECTED_DEV}."
+    echo "[INFO] ${FALLBACK_GUIDANCE}"
+fi

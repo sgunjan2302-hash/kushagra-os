@@ -181,6 +181,10 @@ for bin in \
     /usr/share/kushagra-os/power/amd-abm-hook.sh \
     /usr/bin/kushagra-accessibility \
     /usr/bin/kushagra-passkeys-preview \
+    /usr/bin/kushagra-tpm-unlock \
+    /usr/bin/kushagra-recovery-qr \
+    /usr/bin/kushagra-voice-bench \
+    /usr/lib/kernel/install.d/95-kushagra-uki-check.install \
     /usr/lib/greenboot/check/required.d/10_kushagra_core.sh \
     /usr/lib/greenboot/check/required.d/20_kushagra_graphics.sh \
     /usr/lib/greenboot/check/wanted.d/10_kushagra_desktop_sanity.sh \

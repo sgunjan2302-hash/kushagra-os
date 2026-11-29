@@ -479,6 +479,12 @@ def pull_model(
                 url = str(fspec.get("url", ""))
                 if mirror_base and rel:
                     url = f"{mirror_base}/{model_id}/{rel}"
+                if not url:
+                    if bool(fspec.get("required", True)):
+                        errors.append(
+                            f"{rel}: no direct upstream URL; seed with --from-local or set K_AI_VOICE_MIRROR_URL"
+                        )
+                    continue
                 expected_sha = fspec.get("sha256")
                 fmt = str(fspec.get("format") or "")
                 req_flag = bool(fspec.get("required", True))
@@ -831,7 +837,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pull.add_argument("models", nargs="*", help="Optional explicit model IDs to pull.")
     p_pull.add_argument(
         "--profile",
-        choices=["recommended", "hindi", "bilingual", "tts", "indic-parler"],
+        choices=["recommended", "hindi", "bilingual", "tts", "indicvoices-r", "indic-parler"],
         default="recommended",
         help="Model profile to install when no explicit IDs are passed.",
     )

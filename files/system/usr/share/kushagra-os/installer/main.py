@@ -78,18 +78,19 @@ class InstallWorker(QThread):
     progressUpdated = pyqtSignal(int, str, list)
     finishedInstall = pyqtSignal(bool, str)
 
-    def __init__(self, target_id: str, preview_mode: bool = False, parent=None):
+    def __init__(self, target_id: str, preview_mode: bool = False, sealed_uki: bool = False, parent=None):
         super().__init__(parent)
         self.target_id = target_id
         self.preview_mode = preview_mode
+        self.sealed_uki = sealed_uki
 
     def run(self):
         if self.preview_mode:
             steps = [
                 (12, "Preview: Verifying offline OCI payload & EFI partition...", ["Dry-run: /run/initramfs/live/kushagra-oci validated."]),
-                (25, "Preview: Creating Btrfs sysroot & var/home subvolume...", ["Dry-run: subvolid=5,compress=zstd:1 & var/home ready."]),
+                (25, "Preview: Preparing storage & subvolumes...", [f"Dry-run: track={'sealed-uki (composefs+XBOOTLDR)' if self.sealed_uki else 'ostree+grub2'} ready."]),
                 (68, "Preview: Deploying offline Kushagra OS bootc image...", ["Dry-run: bootc install to-filesystem simulation..."]),
-                (90, "Preview: Writing update-safe GRUB2 custom.cfg & arming Stage 2 OOBE...", ["Dry-run: kushagra-dualboot-grub custom.cfg & /var/lib/kushagra-oobe-pending staged."]),
+                (90, "Preview: Configuring bootloader & arming Stage 2 OOBE...", ["Dry-run: Boot entry & /var/lib/kushagra-oobe-pending staged."]),
                 (100, "Preview complete (no disk writes performed).", ["Preview mode succeeded cleanly."]),
             ]
             for pct, stage, logs in steps:
@@ -104,7 +105,13 @@ class InstallWorker(QThread):
             return
 
         cmd = [helper, "--install"] if os.geteuid() == 0 else ["pkexec", helper, "--install"]
-        payload = json.dumps({"targetId": self.target_id, "confirmed": True})
+        if self.sealed_uki:
+            cmd.append("--sealed-uki")
+        payload = json.dumps({
+            "targetId": self.target_id,
+            "confirmed": True,
+            "sealedUki": bool(self.sealed_uki),
+        })
 
         try:
             proc = subprocess.Popen(
@@ -363,7 +370,8 @@ class InstallerBackend(QObject):
         self.scanningChanged.emit()
 
     @pyqtSlot(str)
-    def startInstall(self, target_id: str):
+    @pyqtSlot(str, bool)
+    def startInstall(self, target_id: str, sealed_uki: bool = False):
         if self._installing or not target_id:
             return
         self._installing = True
@@ -379,7 +387,7 @@ class InstallerBackend(QObject):
         self.installStageChanged.emit()
         self.installLogsChanged.emit()
 
-        worker = InstallWorker(target_id, preview_mode=self.preview_mode, parent=self)
+        worker = InstallWorker(target_id, preview_mode=self.preview_mode, sealed_uki=bool(sealed_uki), parent=self)
         worker.progressUpdated.connect(self._on_progress_updated)
         worker.finishedInstall.connect(self._on_install_finished)
         self._workers.append(worker)

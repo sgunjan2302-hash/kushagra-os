@@ -447,3 +447,15 @@ setup-accessibility *ARGS:
 # Configure opt-in FIDO2/Passkeys desktop portal preview (with honest TPM platform status)
 enable-passkeys-preview *ARGS:
     @/usr/bin/kushagra-passkeys-preview {{ARGS}}
+
+# Enroll update-resilient TPM 2.0 LUKS2 unlock via systemd-pcrlock (never raw static PCR 7+11)
+setup-tpm-unlock *ARGS:
+    @/usr/bin/kushagra-tpm-unlock {{ARGS}}
+
+# Generate offline LUKS2 Recovery Key and printable QR code (never persisted to /etc or /tmp)
+recovery-qr *ARGS:
+    @/usr/bin/kushagra-recovery-qr {{ARGS}}
+
+# Benchmark offline Hindi/Hinglish voice latency & 8 GB RSS ceiling and audit CC-BY-NC exclusion
+voice-bench *ARGS:
+    @/usr/bin/kushagra-voice-bench {{ARGS}}

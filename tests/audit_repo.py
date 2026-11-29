@@ -1765,4 +1765,107 @@ try:
 except Exception as e:
     record('v0.7.0 India DPI, Continuity, Business, S0ix & Accessibility Contract', 'FAIL', str(e))
 
+# 30. v0.8.0 Sealed Verified Boot (composefs + UKI + XBOOTLDR + pcrlock + IndicVoices-R) Contract
+try:
+    import json as _json_w2
+    rec_w2 = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8'))
+    pkgs_w2 = yaml.safe_load(open('recipes/packages.yml', 'r', encoding='utf-8')).get('install', {}).get('packages', [])
+    scripts_w2 = [s for m in rec_w2.get('modules', []) if m.get('type') == 'script' for s in m.get('scripts', [])]
+    tuning_w2 = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
+    hook_09_w2 = open('files/scripts/09-configure-composefs-uki.sh', 'r', encoding='utf-8').read()
+    sealed_py_raw = open('files/system/usr/share/kushagra-os/installer/sealed_deploy.py', 'r', encoding='utf-8').read()
+    bootc_py_raw = open('files/system/usr/share/kushagra-os/installer/bootc_deploy.py', 'r', encoding='utf-8').read()
+    backend_w2 = open('files/system/usr/libexec/kushagra-installer-backend', 'r', encoding='utf-8').read()
+    inst_main_w2 = open('files/system/usr/share/kushagra-os/installer/main.py', 'r', encoding='utf-8').read()
+    inst_qml_w2 = open('files/system/usr/share/kushagra-os/installer/Main.qml', 'r', encoding='utf-8').read()
+    tpm_unlock_raw = open('files/system/usr/bin/kushagra-tpm-unlock', 'r', encoding='utf-8').read()
+    rec_qr_raw = open('files/system/usr/bin/kushagra-recovery-qr', 'r', encoding='utf-8').read()
+    hc_w2 = open('files/system/usr/bin/kushagra-health-check', 'r', encoding='utf-8').read()
+    just_w2 = open('files/system/usr/share/ublue-os/just/60-custom.just', 'r', encoding='utf-8').read()
+
+    # Check sealed UKI packages & hook ordering (before initramfs)
+    initramfs_idx = next((i for i, m in enumerate(rec_w2.get('modules', [])) if m.get('type') == 'initramfs'), -1)
+    script_mod_idx = next((i for i, m in enumerate(rec_w2.get('modules', [])) if m.get('type') == 'script' and '09-configure-composefs-uki.sh' in m.get('scripts', [])), -1)
+    has_w2_pkgs = (
+        all(p in pkgs_w2 for p in ['systemd-ukify', 'systemd-boot-unsigned', 'systemd-boot-x64', 'composefs', 'erofs-utils', 'qrencode'])
+        and '09-configure-composefs-uki.sh' in scripts_w2
+        and script_mod_idx != -1 and initramfs_idx != -1 and script_mod_idx < initramfs_idx
+        and 'mkdir -p /efi' in hook_09_w2
+        and 'add_dracutmodules+=" bootc "' in hook_09_w2
+        and os.path.exists('files/system/usr/lib/kernel/install.d/95-kushagra-uki-check.install')
+        and os.path.exists('files/system/etc/kernel/uki-cmdline.d/10-kushagra-sealed.conf')
+    )
+
+    # Check XBOOTLDR GUID + /efi separation + dual-track installer wiring (no --stateroot in composefs cmd)
+    has_w2_installer = (
+        'BC13C2FF-59E6-4262-A352-B275FD6F7172' in sealed_py_raw
+        and '/efi' in sealed_py_raw
+        and '--composefs-backend' in sealed_py_raw
+        and '--bootloader=systemd' in sealed_py_raw
+        and '--stateroot' not in sealed_py_raw
+        and 'sealed_uki' in bootc_py_raw
+        and '--sealed-uki' in backend_w2
+        and 'sealed_uki' in inst_main_w2
+        and 'sealedBootEnabled' in inst_qml_w2
+    )
+
+    # Check pcrlock + zero non-comment raw --tpm2-pcrs=7+11 + zero /etc recovery persistence
+    raw_7_11_hits = [
+        ln.strip() for ln in tpm_unlock_raw.splitlines()
+        if ln.strip() and not ln.strip().startswith('#')
+        and re.search(r'--tpm2-pcrs(?:=|\s+)["\']?7\+11', ln)
+    ]
+    has_w2_tpm = (
+        'systemd-pcrlock' in tpm_unlock_raw
+        and not raw_7_11_hits
+        and 'kushagra-recovery-qr' in tpm_unlock_raw
+        and 'qrencode' in rec_qr_raw
+        and os.path.exists('files/system/usr/share/kushagra-os/security/pcrlock-policy.md')
+    )
+
+    # Check IndicVoices-R CC-BY-4.0, zero banned NC voice tokens, voice dispatcher & benchmark
+    vm_json = _json_w2.loads(open('files/system/usr/share/kushagra-os/kai/voice_manifest.json', 'r', encoding='utf-8').read())
+    iv_model = vm_json.get('models', {}).get('indicvoices-r-hindi-vits-onnx', {})
+    vm_raw_low = open('files/system/usr/share/kushagra-os/kai/voice_manifest.json', 'r', encoding='utf-8').read().lower()
+    banned_w2_voices = ['pra' + 'tham', 'priyam' + 'vada', 'ro' + 'han', 'bodhan' + '-ai', 'indic-transcribe-' + 'core']
+    banned_hits_w2 = [t for t in banned_w2_voices if t in vm_raw_low]
+    kai_voice_raw = open('files/system/usr/libexec/k-ai-voice', 'r', encoding='utf-8').read()
+    voice_models_raw = open('files/system/usr/bin/kushagra-voice-models', 'r', encoding='utf-8').read()
+    voice_bench_raw = open('files/system/usr/bin/kushagra-voice-bench', 'r', encoding='utf-8').read()
+    e2e_v8 = open('tests/e2e_v080_sealed_boot.py', 'r', encoding='utf-8').read()
+    has_w2_voice = (
+        iv_model.get('license') == 'CC-BY-4.0'
+        and iv_model.get('sample_rate_hz') == 22050
+        and 'Non-Commercial' in (vm_json.get('policy') or {}).get('excluded_licenses', [])
+        and not banned_hits_w2
+        and '_run_indicvoices_r_vits_tts' in kai_voice_raw
+        and 'indicvoices-r' in voice_models_raw
+        and 'indicvoices-r' in voice_bench_raw
+        and 'V080_SEALED_BOOT_E2E_PASS' in e2e_v8
+        and 'kushagra-tpm-unlock' in hc_w2 and 'kushagra-voice-bench' in hc_w2
+        and 'kushagra-tpm-unlock' in tuning_w2 and '95-kushagra-uki-check.install' in tuning_w2
+        and all(r in just_w2 for r in ['setup-tpm-unlock *ARGS:', 'recovery-qr *ARGS:', 'voice-bench *ARGS:'])
+    )
+
+    # AST parse new v0.8.0 Python files & zero shell=True
+    v8_shell_true = []
+    for vp in [
+        'files/system/usr/share/kushagra-os/installer/sealed_deploy.py',
+        'files/system/usr/bin/kushagra-voice-bench',
+        'tests/e2e_v080_sealed_boot.py',
+    ]:
+        _t8 = ast.parse(open(vp, 'r', encoding='utf-8').read(), filename=vp)
+        for _n8 in ast.walk(_t8):
+            if isinstance(_n8, ast.Call):
+                for _kw8 in _n8.keywords:
+                    if _kw8.arg == 'shell' and isinstance(_kw8.value, ast.Constant) and _kw8.value.value is True:
+                        v8_shell_true.append(vp)
+
+    if has_w2_pkgs and has_w2_installer and has_w2_tpm and has_w2_voice and not v8_shell_true:
+        record('v0.8.0 Sealed Verified Boot, pcrlock, Recovery QR & IndicVoices-R Contract', 'PASS', 'XBOOTLDR /efi separation, ukify+composefs, pcrlock (no 7+11), IndicVoices-R CC-BY-4.0 & E2E verified')
+    else:
+        record('v0.8.0 Sealed Verified Boot, pcrlock, Recovery QR & IndicVoices-R Contract', 'FAIL', f'pkgs={has_w2_pkgs}, inst={has_w2_installer}, tpm={has_w2_tpm}, voice={has_w2_voice}, raw_7_11={raw_7_11_hits}, banned={banned_hits_w2}, shell_true={v8_shell_true}')
+except Exception as e:
+    record('v0.8.0 Sealed Verified Boot, pcrlock, Recovery QR & IndicVoices-R Contract', 'FAIL', str(e))
+
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

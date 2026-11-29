@@ -120,6 +120,7 @@
             "hindi",
             "bilingual",
             "tts",
+            "indicvoices-r",
             "status"
           ],
           "required": true

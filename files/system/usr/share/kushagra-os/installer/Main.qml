@@ -22,6 +22,7 @@ Window {
     property bool isHindi: uiLang === "hi_IN"
     property var selectedTarget: null
     property bool confirmChecked: false
+    property bool sealedBootEnabled: false
     property bool logsExpanded: false
 
     palette.windowText: "#FFFFFF"
@@ -666,6 +667,28 @@ Window {
                     }
 
                     GlassCheckBox {
+                        id: sealedBootBox
+                        Layout.fillWidth: true
+                        visible: root.selectedTarget !== null && root.selectedTarget.kind === "unallocated"
+                        checked: root.sealedBootEnabled
+                        text: isHindi
+                              ? "Sealed Verified Boot चुनें (v0.8.0 प्रीव्यू: composefs + XBOOTLDR 1.5 GiB /boot + systemd-boot)"
+                              : "Enable Sealed Verified Boot (v0.8.0 opt-in: composefs + XBOOTLDR 1.5 GiB /boot + systemd-boot)"
+                        onToggled: root.sealedBootEnabled = checked
+                    }
+
+                    Text {
+                        visible: sealedBootBox.visible && root.sealedBootEnabled
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        color: "#FDE68A"
+                        font.pixelSize: 12
+                        text: isHindi
+                              ? "सलाह: यदि आपका BIOS 'Fast Boot' चालू है और वह XBOOTLDR (/boot) को छोड़ देता है, तो UEFI सेटअप में Fast Boot बंद करें ताकि systemd-boot विकल्प दिखाई दें।"
+                              : "Advisory: Some motherboards with UEFI/BIOS Fast Boot skip XBOOTLDR (/boot) partitions during early storage enumeration. Disable Fast Boot in UEFI if Kushagra OS entries do not appear."
+                    }
+
+                    GlassCheckBox {
                         id: confirmBox
                         Layout.fillWidth: true
                         checked: root.confirmChecked
@@ -816,7 +839,10 @@ Window {
                     onClicked: {
                         if (!root.selectedTarget) return
                         root.currentStep = 3
-                        installerBackend.startInstall(root.selectedTarget.id)
+                        installerBackend.startInstall(
+                            root.selectedTarget.id,
+                            root.selectedTarget.kind === "unallocated" && root.sealedBootEnabled
+                        )
                     }
                 }
 

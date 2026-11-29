@@ -1041,8 +1041,18 @@ def _configure_installed_sysroot(
                 _unmount_recursive(var_home_mnt)
 
 
-def deploy_system(target: dict, emit_progress: ProgressCallback | None = None) -> None:
-    """Deploy Kushagra OS offline via native bootc to-filesystem with dual-boot safety."""
+def deploy_system(
+    target: dict,
+    emit_progress: ProgressCallback | None = None,
+    sealed_uki: bool = False,
+) -> None:
+    """Deploy Kushagra OS offline via native bootc to-filesystem (GRUB2/ostree or opt-in --sealed-uki)."""
+    if sealed_uki or bool(target.get("sealedUki")) or bool(target.get("sealed_uki")):
+        import sealed_deploy
+
+        sealed_deploy.deploy_sealed_system(target, emit_progress)
+        return
+
     _preflight_checks(target, emit_progress)
 
     os.makedirs(RUN_DIR, mode=0o755, exist_ok=True)

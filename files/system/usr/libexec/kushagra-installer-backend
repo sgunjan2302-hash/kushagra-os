@@ -21,9 +21,12 @@ def emit_progress(percent: int, stage: str, log_lines=None) -> None:
     print("PROGRESS " + json.dumps(payload), flush=True)
 
 
-def run_install(payload: dict) -> int:
+def run_install(payload: dict, cli_sealed_uki: bool = False) -> int:
     target_id = str(payload.get("targetId", "")).strip()
     confirmed = bool(payload.get("confirmed", False))
+    use_sealed_uki = bool(
+        cli_sealed_uki or payload.get("sealedUki", False) or payload.get("sealed_uki", False)
+    )
     if not confirmed:
         print("Installation confirmation missing.", file=sys.stderr)
         return 1
@@ -53,13 +56,15 @@ def run_install(payload: dict) -> int:
                 log_fp.flush()
                 emit_progress(percent, stage, lines)
 
-            emit_and_log(3, f"Validated target {target['displayName']} (EFI {target.get('espPath') or 'new'})", [
+            mode_label = "sealed-uki (composefs+XBOOTLDR)" if use_sealed_uki else "ostree+grub2"
+            emit_and_log(3, f"Validated target {target['displayName']} ({mode_label}; EFI {target.get('espPath') or 'new'})", [
                 f"Target: {target['displayName']} [{target['kind']}]",
                 f"Disk: {disk['path']} ({disk['model']})",
+                f"Deploy track: {mode_label}",
             ])
 
             try:
-                bootc_deploy.deploy_system(target, emit_and_log)
+                bootc_deploy.deploy_system(target, emit_and_log, sealed_uki=use_sealed_uki)
                 install_ok = True
             except Exception as exc:
                 err_msg = str(exc).strip() or exc.__class__.__name__
@@ -83,7 +88,7 @@ def run_install(payload: dict) -> int:
         shutil.rmtree(RUN_DIR, ignore_errors=True)
 
     emit_progress(100, "Kushagra OS installed cleanly! Ready to restart into Setup Wizard.", [
-        "Offline native bootc deployment completed with exit code 0.",
+        f"Offline native bootc deployment ({mode_label}) completed with exit code 0.",
         "Stage 2 OOBE (/var/lib/kushagra-oobe-pending) is armed for first reboot.",
     ])
     return 0
@@ -91,10 +96,11 @@ def run_install(payload: dict) -> int:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("Usage: kushagra-installer-backend [--scan|--install]", file=sys.stderr)
+        print("Usage: kushagra-installer-backend [--scan|--install [--sealed-uki]]", file=sys.stderr)
         return 2
 
     action = sys.argv[1]
+    extra_args = set(sys.argv[2:])
     if action == "--scan":
         print(json.dumps(storage_probe.scan_storage(allow_privileged=(os.geteuid() == 0))))
         return 0
@@ -108,7 +114,7 @@ def main() -> int:
         except Exception as exc:
             print(f"Invalid installer JSON payload: {exc}", file=sys.stderr)
             return 1
-        return run_install(payload)
+        return run_install(payload, cli_sealed_uki=("--sealed-uki" in extra_args))
 
     print(f"Unknown action: {action}", file=sys.stderr)
     return 2

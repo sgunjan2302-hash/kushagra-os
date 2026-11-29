@@ -119,3 +119,9 @@ install:
     - dosfstools
     - e2fsprogs
     - btrfs-progs
+    - systemd-ukify
+    - systemd-boot-unsigned
+    - systemd-boot-x64
+    - composefs
+    - erofs-utils
+    - qrencode

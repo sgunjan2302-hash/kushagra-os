@@ -1,0 +1,376 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS v0.8.0: Mandatory Offline LUKS2 Recovery Key & Printable QR Backup
+# Dest: /usr/bin/kushagra-recovery-qr
+#
+# Wraps systemd-cryptenroll --recovery-key and qrencode (-t UTF8 terminal & optional 0600 PNG
+# to user-specified external/removable storage).
+# Security Invariant: NEVER persists plaintext recovery keys or QR images inside /etc,
+# world-readable /tmp, /var/tmp, /dev/shm, or OS system directories.
+
+export PATH="/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+
+VERSION="0.8.0"
+CMD=""
+DRY_RUN=0
+JSON_OUT=0
+OUT_PNG=""
+LUKS_DEVICE=""
+RECOVERY_MARKER="/var/lib/kushagra-security/recovery-key-confirmed"
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-recovery-qr [COMMAND] [OPTIONS]
+
+Commands:
+  status             Check qrencode, systemd-cryptenroll, and recovery-key confirmation marker.
+  generate           Enroll a LUKS2 recovery key and render terminal/PNG QR backup.
+
+Options:
+  --device <DEV>     Explicit LUKS2 block device path (auto-detected if omitted).
+  --out-png <PATH>   Optional PNG output path on removable/user storage (mode 0600).
+                     Refuses /etc, /tmp, /var/tmp, /dev/shm, /usr, /var/log, /run/lock.
+  --dry-run, -n      Simulate recovery QR rendering without mutating LUKS2 or writing files.
+  --json             Emit structured JSON output.
+  -h, --help         Show this help text.
+EOF
+}
+
+die_arg() {
+    echo "[FAIL] $1" >&2
+    usage >&2
+    exit 1
+}
+
+set_cmd() {
+    local next_cmd="$1"
+    if [ -n "$CMD" ] && [ "$CMD" != "$next_cmd" ]; then
+        die_arg "Conflicting commands specified: '${CMD}' and '${next_cmd}'."
+    fi
+    CMD="$next_cmd"
+}
+
+require_value() {
+    local flag="$1"
+    local val="${2:-}"
+    if [ -z "$val" ] || [[ "$val" == -* ]]; then
+        die_arg "Option '${flag}' requires a non-empty value."
+    fi
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        status|generate)
+            set_cmd "$1"
+            shift
+            ;;
+        dry-run)
+            set_cmd "generate"
+            DRY_RUN=1
+            shift
+            ;;
+        --device)
+            [ $# -ge 2 ] || die_arg "Option '--device' requires an argument."
+            require_value "--device" "$2"
+            LUKS_DEVICE="$2"
+            shift 2
+            ;;
+        --device=*)
+            LUKS_DEVICE="${1#*=}"
+            require_value "--device" "$LUKS_DEVICE"
+            shift
+            ;;
+        --out-png)
+            [ $# -ge 2 ] || die_arg "Option '--out-png' requires an argument."
+            require_value "--out-png" "$2"
+            OUT_PNG="$2"
+            shift 2
+            ;;
+        --out-png=*)
+            OUT_PNG="${1#*=}"
+            require_value "--out-png" "$OUT_PNG"
+            shift
+            ;;
+        --dry-run|-n)
+            DRY_RUN=1
+            shift
+            ;;
+        --json)
+            JSON_OUT=1
+            shift
+            ;;
+        -h|--help|help)
+            usage
+            exit 0
+            ;;
+        *)
+            die_arg "Unknown option or command: $1"
+            ;;
+    esac
+done
+
+if [ -z "$CMD" ]; then
+    if [ "$DRY_RUN" -eq 1 ]; then
+        CMD="generate"
+    else
+        CMD="status"
+    fi
+fi
+
+validate_png_dest() {
+    local dst="$1"
+    [ -n "$dst" ] || return 0
+
+    local raw_dst="$dst"
+    local real_dst=""
+    if command -v realpath >/dev/null 2>&1; then
+        real_dst="$(realpath -m "$dst" 2>/dev/null || printf '%s' "$dst")"
+    else
+        real_dst="$dst"
+    fi
+
+    local p=""
+    for p in "$raw_dst" "$real_dst"; do
+        case "$p" in
+            /etc|/etc/*|/tmp|/tmp/*|/var/tmp|/var/tmp/*|/dev/shm|/dev/shm/*|/usr|/usr/*|/var/log|/var/log/*|/run/lock|/run/lock/*)
+                echo "[FAIL] Refusing to persist sensitive recovery QR under restricted/world-readable path: ${p}" >&2
+                exit 1
+                ;;
+        esac
+    done
+
+    if [ -d "$real_dst" ]; then
+        echo "[FAIL] --out-png target is a directory, expected a file path: ${real_dst}" >&2
+        exit 1
+    fi
+}
+
+validate_png_dest "$OUT_PNG"
+
+run_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    elif command -v pkexec >/dev/null 2>&1; then
+        pkexec "$@"
+    else
+        echo "[FAIL] Root privileges (sudo or pkexec) are required for LUKS2 recovery key enrollment." >&2
+        return 1
+    fi
+}
+
+detect_luks_device() {
+    if [ -n "$LUKS_DEVICE" ]; then
+        printf '%s\n' "$LUKS_DEVICE"
+        return 0
+    fi
+    if command -v lsblk >/dev/null 2>&1; then
+        lsblk -rnpo NAME,FSTYPE 2>/dev/null | awk '$2=="crypto_LUKS"{print $1; exit}' || true
+    fi
+}
+
+QRENCODE_BIN=""
+command -v qrencode >/dev/null 2>&1 && QRENCODE_BIN="$(command -v qrencode)"
+QRENCODE_OK="false"
+[ -n "$QRENCODE_BIN" ] && QRENCODE_OK="true"
+
+CRYPTENROLL_BIN=""
+command -v systemd-cryptenroll >/dev/null 2>&1 && CRYPTENROLL_BIN="$(command -v systemd-cryptenroll)"
+CRYPTENROLL_OK="false"
+[ -n "$CRYPTENROLL_BIN" ] && CRYPTENROLL_OK="true"
+
+MARKER_OK="false"
+[ -f "$RECOVERY_MARKER" ] && MARKER_OK="true"
+
+DETECTED_DEV="$(detect_luks_device || true)"
+
+if [ "$CMD" = "status" ]; then
+    if [ "$JSON_OUT" -eq 1 ]; then
+        python3 - \
+            "$VERSION" \
+            "$QRENCODE_OK" \
+            "$QRENCODE_BIN" \
+            "$CRYPTENROLL_OK" \
+            "$CRYPTENROLL_BIN" \
+            "$MARKER_OK" \
+            "$RECOVERY_MARKER" \
+            "$DETECTED_DEV" <<'PYEOF'
+import json
+import sys
+
+(
+    version,
+    qr_ok,
+    qr_bin,
+    ce_ok,
+    ce_bin,
+    marker_ok,
+    marker_path,
+    luks_dev,
+) = sys.argv[1:]
+
+print(json.dumps({
+    "ok": True,
+    "schema_version": 1,
+    "version": version,
+    "command": "status",
+    "qrencode_installed": qr_ok == "true",
+    "qrencode_bin": qr_bin or None,
+    "systemd_cryptenroll_installed": ce_ok == "true",
+    "systemd_cryptenroll_bin": ce_bin or None,
+    "recovery_confirmed": marker_ok == "true",
+    "recovery_marker_path": marker_path,
+    "luks_device": luks_dev or None,
+    "never_persists_in_etc": True,
+    "never_persists_in_tmp": True,
+}, indent=2))
+PYEOF
+    else
+        echo "=== Kushagra OS LUKS2 Recovery QR Status ==="
+        echo "qrencode installed     : ${QRENCODE_OK} (${QRENCODE_BIN:-missing})"
+        echo "systemd-cryptenroll    : ${CRYPTENROLL_OK} (${CRYPTENROLL_BIN:-missing})"
+        echo "recovery confirmed     : ${MARKER_OK} (${RECOVERY_MARKER})"
+        echo "LUKS2 device detected  : ${DETECTED_DEV:-none}"
+        echo "Storage policy         : Never persists plaintext keys in /etc or /tmp."
+    fi
+    exit 0
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    # Safe clearly-labeled simulated ModHex format matching systemd-cryptenroll --recovery-key
+    SAMPLE_KEY="dryrun00-cbdefghi-jklmnrtu-cbdefghi-jklmnrtu-cbdefghi-jklmnrtu-cbdefghi"
+    QR_PREVIEW=""
+    if [ "$QRENCODE_OK" = "true" ]; then
+        QR_PREVIEW="$(printf '%s' "$SAMPLE_KEY" | "$QRENCODE_BIN" -t UTF8 2>/dev/null || true)"
+    fi
+    if [ "$JSON_OUT" -eq 1 ]; then
+        python3 - \
+            "$VERSION" \
+            "$QRENCODE_OK" \
+            "$QR_PREVIEW" \
+            "$DETECTED_DEV" \
+            "$OUT_PNG" <<'PYEOF'
+import json
+import sys
+
+version, qr_ok, qr_preview, luks_dev, out_png = sys.argv[1:]
+
+print(json.dumps({
+    "ok": True,
+    "schema_version": 1,
+    "version": version,
+    "dry_run": True,
+    "command": "generate",
+    "qrencode_installed": qr_ok == "true",
+    "qrencode_rendered": bool(qr_preview.strip()),
+    "writes_to_etc": False,
+    "writes_to_disk": False,
+    "luks_device": luks_dev or None,
+    "planned_out_png": out_png or None,
+    "out_png_mode": "0600" if out_png else None,
+    "simulated_key_format": "8x8 ModHex groups (systemd-cryptenroll --recovery-key)",
+    "planned_cmd": "systemd-cryptenroll --recovery-key <LUKS_DEV>",
+    "qr_utf8": qr_preview if qr_preview.strip() else None,
+}, indent=2))
+PYEOF
+    else
+        echo "[DRY-RUN] Recovery key QR preview rendered without disk or LUKS2 mutation (0 /etc writes)."
+        echo "[DRY-RUN] Simulated key format: ${SAMPLE_KEY}"
+        if [ -n "$OUT_PNG" ]; then
+            echo "[DRY-RUN] Would write mode 0600 PNG to validated path: ${OUT_PNG}"
+        fi
+        [ -n "$QR_PREVIEW" ] && printf '%s\n' "$QR_PREVIEW"
+    fi
+    exit 0
+fi
+
+[ -n "$DETECTED_DEV" ] || { echo "[FAIL] No LUKS2 device found (pass --device <DEV>)." >&2; exit 1; }
+if [ ! -b "$DETECTED_DEV" ] && [ ! -f "$DETECTED_DEV" ]; then
+    echo "[FAIL] Target LUKS2 device does not exist: ${DETECTED_DEV}" >&2
+    exit 1
+fi
+[ "$CRYPTENROLL_OK" = "true" ] || { echo "[FAIL] systemd-cryptenroll not found." >&2; exit 1; }
+
+if [ -n "$OUT_PNG" ] && [ "$QRENCODE_OK" != "true" ]; then
+    echo "[FAIL] --out-png requires 'qrencode', which is not installed." >&2
+    exit 1
+fi
+
+if [ -n "$OUT_PNG" ]; then
+    case "$OUT_PNG" in
+        /run/media/*|/media/*|/mnt/*)
+            ;;
+        *)
+            echo "[WARN] '${OUT_PNG}' does not look like removable media (/run/media, /media, /mnt). Move it offline and shred local copies." >&2
+            ;;
+    esac
+fi
+
+# Capture stdout only (systemd-cryptenroll writes recovery key to stdout and human prompt/banner to stderr).
+RAW_REC_OUT="$(run_root "$CRYPTENROLL_BIN" --recovery-key "$DETECTED_DEV")"
+REC_KEY="$(printf '%s\n' "$RAW_REC_OUT" | tr -d '[:space:]')"
+if [ -z "$REC_KEY" ]; then
+    echo "[FAIL] Failed to extract generated recovery key from systemd-cryptenroll." >&2
+    exit 1
+fi
+
+QR_TERMINAL=""
+if [ "$QRENCODE_OK" = "true" ]; then
+    # Feed key via stdin so secret material never appears in process argv (ps).
+    QR_TERMINAL="$(printf '%s' "$REC_KEY" | "$QRENCODE_BIN" -t UTF8)"
+fi
+
+if [ -n "$OUT_PNG" ]; then
+    (
+        umask 077
+        mkdir -p "$(dirname "$OUT_PNG")"
+        printf '%s' "$REC_KEY" | "$QRENCODE_BIN" -o "$OUT_PNG"
+        chmod 0600 "$OUT_PNG"
+    )
+fi
+
+run_root install -d -m 0755 "$(dirname "$RECOVERY_MARKER")"
+run_root touch "$RECOVERY_MARKER"
+run_root chmod 0644 "$RECOVERY_MARKER"
+
+if [ "$JSON_OUT" -eq 1 ]; then
+    python3 - \
+        "$VERSION" \
+        "$DETECTED_DEV" \
+        "$REC_KEY" \
+        "$QRENCODE_OK" \
+        "$QR_TERMINAL" \
+        "$OUT_PNG" \
+        "$RECOVERY_MARKER" <<'PYEOF'
+import json
+import sys
+
+version, luks_dev, rec_key, qr_ok, qr_utf8, out_png, marker = sys.argv[1:]
+
+print(json.dumps({
+    "ok": True,
+    "schema_version": 1,
+    "version": version,
+    "dry_run": False,
+    "command": "generate",
+    "luks_device": luks_dev,
+    "recovery_key": rec_key,
+    "qrencode_rendered": bool(qr_utf8.strip()),
+    "qr_utf8": qr_utf8 if qr_utf8.strip() else None,
+    "out_png": out_png or None,
+    "out_png_mode": "0600" if out_png else None,
+    "recovery_marker_path": marker,
+    "writes_to_etc": False,
+}, indent=2))
+PYEOF
+else
+    echo "=== OFFLINE LUKS2 RECOVERY KEY (Store Safely Outside This Computer) ==="
+    echo "${REC_KEY}"
+    [ -n "$QR_TERMINAL" ] && printf '%s\n' "$QR_TERMINAL"
+    if [ -n "$OUT_PNG" ]; then
+        echo "[PASS] Saved QR PNG (mode 0600) to: ${OUT_PNG}"
+    fi
+    echo "[PASS] Recovery key enrolled and confirmed. Next step: sudo kushagra-tpm-unlock enroll"
+fi

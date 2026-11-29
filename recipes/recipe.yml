@@ -27,6 +27,7 @@ modules:
       - 06-patch-greenboot.sh
       - 07-build-whisper-vulkan.sh
       - 09-install-rag-python-deps.sh
+      - 09-configure-composefs-uki.sh
 
   - type: systemd
     system:
@@ -52,7 +53,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 45 (v0.7.0)"
+      PRETTY_NAME: "Kushagra OS 45 (v0.8.0)"
       DEFAULT_HOSTNAME: "kushagra-pc"
       HOME_URL: "https://github.com/kushagra-os"
       SUPPORT_URL: "https://github.com/kushagra-os/kushagra-os/issues"
