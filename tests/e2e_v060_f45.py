@@ -833,6 +833,7 @@ def wait_plasma_desktop(
     port: int,
     frame_path: pathlib.Path,
     timeout_sec: int = 420,
+    stable_sec: float = 5.0,
 ) -> int:
     t0 = time.time()
     max_green = 0
@@ -846,13 +847,16 @@ def wait_plasma_desktop(
         info = analyze_desktop_or_oobe(frame_path)
         max_green = max(max_green, info["green_ok_pixels"])
         if info["is_plasma"]:
-            time.sleep(5)
+            time.sleep(stable_sec)
             q = QMP(work, port)
             try:
                 q.screendump(frame_path)
             finally:
                 q.close()
-            return max_green
+            recheck = analyze_desktop_or_oobe(frame_path)
+            max_green = max(max_green, recheck["green_ok_pixels"])
+            if recheck["is_plasma"]:
+                return max_green
     raise RuntimeError(f"Plasma desktop did not settle within {timeout_sec}s")
 
 
@@ -1737,7 +1741,10 @@ def run_gate5(args: argparse.Namespace, work: pathlib.Path, arts: pathlib.Path) 
             accel=args.accel, ram_mb=args.ram_mb, smp=args.smp, offline=offline,
         )
         try:
-            wait_plasma_desktop(g5_work, port, g5_work / f"{tag}_desktop.png", timeout_sec=720)
+            wait_plasma_desktop(
+                g5_work, port, g5_work / f"{tag}_desktop.png",
+                timeout_sec=720, stable_sec=15.0,
+            )
             q = QMP(g5_work, port)
             vt_login(q, ser, OOBE_USER, OOBE_PASS, vt=3)
             return proc, q, ser
@@ -1805,6 +1812,7 @@ def run_gate5(args: argparse.Namespace, work: pathlib.Path, arts: pathlib.Path) 
                 "' 2>&1 || true"
             ),
             "S grub2-editenv list 2>&1 || true",
+            "S cat /var/log/kushagra-greenboot-failure.log 2>&1 | tail -n 25 || true",
             "S cat /var/log/kushagra-greenboot-status.log 2>&1 | tail -n 10 || true",
             f"echo {end_m}",
         ]) + "\n"
