@@ -1,0 +1,21 @@
+[Unit]
+Description=Kushagra OS Podman 6 BoltDB-to-SQLite Storage Migration
+Documentation=https://podman.io
+ConditionKernelCommandLine=!rd.live.image
+ConditionPathExists=|/var/lib/containers/storage/libpod/bolt_state.db
+ConditionPathExists=|/var/lib/containers/storage/bolt_state.db
+ConditionPathExists=|/var/lib/containers/storage/libpod/db.sql
+ConditionPathExists=|/var/lib/containers/storage/db.sql
+ConditionPathExists=|/var/home
+After=local-fs.target basic.target
+Before=systemd-user-sessions.service podman.service podman.socket
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/kushagra-podman6-migrate
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

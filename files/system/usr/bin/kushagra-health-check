@@ -322,6 +322,60 @@ else
     record_fail "Missing kushagra-mok-enroll, kushagra-eac-status, or kushagra-eac-mode"
 fi
 
+# 20. Fedora 45 PAM KWallet Ordering & gnome-keyring Socket Isolation
+echo -n "Checking PAM KWallet ordering & ksecretd ownership... "
+if [ -f "/etc/pam.d/plasmalogin" ] && grep -q 'pam_kwallet5\.so' /etc/pam.d/plasmalogin; then
+    kw_auth=$(grep -n '^-auth.*pam_kwallet5\.so' /etc/pam.d/plasmalogin | head -n1 | cut -d: -f1)
+    gk_auth=$(grep -n '^-auth.*pam_gnome_keyring\.so' /etc/pam.d/plasmalogin | head -n1 | cut -d: -f1)
+    kw_sess=$(grep -n '^-session.*pam_kwallet5\.so' /etc/pam.d/plasmalogin | head -n1 | cut -d: -f1)
+    gk_sess=$(grep -n '^-session.*pam_gnome_keyring\.so' /etc/pam.d/plasmalogin | head -n1 | cut -d: -f1)
+    if [ -n "$kw_auth" ] && [ -n "$gk_auth" ] && [ "$kw_auth" -lt "$gk_auth" ] \
+        && [ -n "$kw_sess" ] && [ -n "$gk_sess" ] && [ "$kw_sess" -lt "$gk_sess" ]; then
+        record_pass "PAM plasmalogin orders pam_kwallet5.so above pam_gnome_keyring.so"
+    else
+        record_fail "PAM plasmalogin ordering places gnome-keyring above kwallet5"
+    fi
+else
+    record_fail "Missing /etc/pam.d/plasmalogin KWallet ordering overlay"
+fi
+
+# 21. kmscon Console, Podman 6 Migration & BadUSB udev Lock
+echo -n "Checking kmscon, Podman 6 migration & udev USB lock... "
+if [ -f "/etc/kmscon/kmscon.conf" ] \
+    && [ -x "/usr/libexec/kushagra-podman6-migrate" ] \
+    && [ -f "/usr/lib/systemd/system/kushagra-podman6-migrate.service" ] \
+    && [ -x "/usr/bin/kushagra-usb-lock" ] \
+    && [ -f "/etc/udev/rules.d/85-kushagra-usb-lock.rules" ]; then
+    record_pass "kmscon config, Podman 6 SQLite migration & udev USB lock helpers staged"
+else
+    record_fail "Missing kmscon config, Podman 6 migration unit, or kushagra-usb-lock helper"
+fi
+
+# 22. License-Clean Offline Voice Engine (k-ai-voice.socket)
+echo -n "Checking K-AI Offline Voice Engine... "
+if [ -x "/usr/libexec/k-ai-voice" ] \
+    && [ -x "/usr/bin/kushagra-voice-models" ] \
+    && [ -f "/usr/share/kushagra-os/kai/voice_manifest.json" ] \
+    && [ -f "/usr/lib/systemd/user/k-ai-voice.socket" ] \
+    && grep -q '127\.0\.0\.1:11436' /usr/lib/systemd/user/k-ai-voice.socket; then
+    record_pass "k-ai-voice socket-activated engine & license-clean voice manifest staged"
+else
+    record_fail "K-AI offline voice helper or manifest missing"
+fi
+
+# 23. Baloo Metadata Lock & Local Semantic RAG (k-ai-ragd)
+echo -n "Checking Baloo lock & K-AI Semantic RAG daemon... "
+if [ -f "/etc/xdg/baloofilerc" ] \
+    && grep -q 'only basic indexing=true' /etc/xdg/baloofilerc \
+    && [ -x "/usr/libexec/k-ai-ragd" ] \
+    && [ -f "/usr/share/kushagra-os/kai/rag_schema.sql" ] \
+    && [ -f "/usr/share/kushagra-os/kai/rag_parsers.py" ] \
+    && [ -d "/usr/lib/kushagra-rag-venv" ]; then
+    record_pass "Baloo locked to metadata-only; k-ai-ragd & /usr/lib/kushagra-rag-venv ready"
+else
+    record_fail "Baloo lock, k-ai-ragd, or /usr/lib/kushagra-rag-venv incomplete"
+fi
+
 echo "================================================================================"
 echo "Health Verification Summary: PASS: $pass_count | WARN: $warn_count | FAIL: $fail_count"
 echo "================================================================================"

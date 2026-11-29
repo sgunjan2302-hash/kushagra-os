@@ -2,14 +2,18 @@
 ---
 name: kushagra-os
 description: Kushagra OS - An unbreakable, India-first universal desktop operating system combining familiar desktop UX, low-RAM resilience, and immutable reliability.
-base-image: ghcr.io/ublue-os/kinoite-main
-image-version: 44
+base-image: quay.io/fedora-ostree-desktops/kinoite
+image-version: 45
 
 modules:
   - type: files
     files:
       - source: system
         destination: /
+
+  - type: script
+    scripts:
+      - 08-f45-repo-keys.sh
 
   - from-file: packages.yml
 
@@ -21,6 +25,8 @@ modules:
       - 04-build-kwin-glass.sh
       - 05-build-llama-vulkan.sh
       - 06-patch-greenboot.sh
+      - 07-build-whisper-vulkan.sh
+      - 09-install-rag-python-deps.sh
 
   - type: systemd
     system:
@@ -34,6 +40,7 @@ modules:
         - kushagra-oobe.service
         - kushagra-dualboot-detect.service
         - kushagra-flatpak-verified-init.service
+        - kushagra-podman6-migrate.service
       disabled:
         - plasma-setup.service
 
@@ -44,7 +51,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 44 (v0.5.0)"
+      PRETTY_NAME: "Kushagra OS 45 (v0.6.0)"
       DEFAULT_HOSTNAME: "kushagra-pc"
       HOME_URL: "https://github.com/kushagra-os"
       SUPPORT_URL: "https://github.com/kushagra-os/kushagra-os/issues"

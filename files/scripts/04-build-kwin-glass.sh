@@ -9,6 +9,8 @@ POST_PLUGINS="/tmp/post_glass_plugins.txt"
 SRC_DIR="/tmp/kwin-glass-src"
 PLUGIN_DIR="/usr/lib64/qt6/plugins/kwin/effects/plugins"
 BACKEND_FILE="/etc/kushagra-glass-backend"
+GLASS_REPO="https://github.com/4v3ngR/kwin-effects-glass.git"
+GLASS_TAG="20261016-6.8.0-support"
 
 cleanup_tmp() {
     rm -rf -- "${PRE_RPMS}" "${PRE_PLUGINS}" "${POST_PLUGINS}" "${SRC_DIR}"
@@ -28,7 +30,7 @@ else
     : > "${PRE_PLUGINS}"
 fi
 
-# 2. Install Fedora 44 -devel/build dependencies (strictly NO COPR repos)
+# 2. Install Fedora 45 -devel/build dependencies (strictly NO COPR repos)
 BUILD_DEPS=(
     kwin-devel
     extra-cmake-modules
@@ -73,14 +75,16 @@ else
     echo "Notice: dnf5 not available; skipping upstream KWin glass compilation."
 fi
 
-# 3. Guarded build attempt against Plasma 6.8.3 headers with clean fallback
+# 3. Guarded build attempt against Plasma 6.8.3 / GCC 16 headers with clean fallback
 INSTALLED_BACKEND=""
 INSTALLED_PLUGIN=""
 INSTALLED_SO=""
+INSTALLED_CONFIG_SO=""
 
 try_build_glass() {
     local repo_url="$1"
-    local backend_label="$2"
+    local repo_tag="$2"
+    local backend_label="$3"
     local config_dir="/usr/lib64/qt6/plugins/kwin/effects/configs"
     local pre_configs="/tmp/pre_glass_configs.txt"
     local post_configs="/tmp/post_glass_configs.txt"
@@ -92,9 +96,9 @@ try_build_glass() {
     fi
 
     rm -rf -- "${SRC_DIR}"
-    echo "Attempting shallow clone (${repo_url})..."
-    if ! GIT_TERMINAL_PROMPT=0 git clone --depth 1 "${repo_url}" "${SRC_DIR}"; then
-        echo "Notice: git clone failed for ${repo_url}."
+    echo "Attempting shallow clone (${repo_url} @ ${repo_tag})..."
+    if ! GIT_TERMINAL_PROMPT=0 git clone --depth 1 --branch "${repo_tag}" "${repo_url}" "${SRC_DIR}"; then
+        echo "Notice: git clone failed for ${repo_url} (${repo_tag})."
         rm -rf -- "${SRC_DIR}" "${pre_configs}" "${post_configs}"
         return 1
     fi
@@ -113,7 +117,7 @@ try_build_glass() {
 
     echo "Compiling ${backend_label} with ninja..."
     if ! ninja -C "${SRC_DIR}/build"; then
-        echo "Notice: Ninja compilation failed for ${backend_label} against Plasma 6.8.3 headers."
+        echo "Notice: Ninja compilation failed for ${backend_label} against Plasma 6.8.3 / GCC 16 headers."
         rm -rf -- "${SRC_DIR}" "${pre_configs}" "${post_configs}"
         return 1
     fi
@@ -145,10 +149,13 @@ try_build_glass() {
         INSTALLED_BACKEND="${backend_label}"
         INSTALLED_PLUGIN="${new_so%.so}"
         INSTALLED_SO="${PLUGIN_DIR}/${new_so}"
+        if [ -n "${new_cfg}" ] && [ -f "${config_dir}/${new_cfg}" ]; then
+            INSTALLED_CONFIG_SO="${config_dir}/${new_cfg}"
+        fi
         if command -v strip >/dev/null 2>&1; then
             strip --strip-unneeded "${INSTALLED_SO}" || true
-            if [ -n "${new_cfg}" ] && [ -f "${config_dir}/${new_cfg}" ]; then
-                strip --strip-unneeded "${config_dir}/${new_cfg}" || true
+            if [ -n "${INSTALLED_CONFIG_SO}" ] && [ -f "${INSTALLED_CONFIG_SO}" ]; then
+                strip --strip-unneeded "${INSTALLED_CONFIG_SO}" || true
             fi
         fi
         rm -rf -- "${SRC_DIR}"
@@ -168,8 +175,8 @@ try_build_glass() {
 }
 
 if [ "${DEPS_INSTALLED}" -eq 1 ] && command -v git >/dev/null 2>&1 && command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
-    if try_build_glass "https://github.com/4v3ngR/kwin-effects-glass.git" "kwin-effects-glass"; then
-        echo "Compiled and installed kwin-effects-glass plugin (${INSTALLED_SO})."
+    if try_build_glass "${GLASS_REPO}" "${GLASS_TAG}" "kwin-effects-glass"; then
+        echo "Compiled and installed kwin-effects-glass (${GLASS_TAG}) plugin (${INSTALLED_SO})."
     fi
 fi
 
@@ -211,16 +218,31 @@ if command -v rpm >/dev/null 2>&1 && command -v dnf5 >/dev/null 2>&1 && [ -s "${
         echo "Removing ${#LEFTOVER_DEVEL[@]} leftover newly added build packages: ${LEFTOVER_DEVEL[*]}"
         dnf5 remove -y "${LEFTOVER_DEVEL[@]}" || true
     fi
-fi
 
-if [ -n "${INSTALLED_SO}" ] && [ -f "${INSTALLED_SO}" ] && command -v ldd >/dev/null 2>&1; then
-    echo "Verifying shared library linkage for ${INSTALLED_SO}..."
-    if ldd "${INSTALLED_SO}" | grep -q 'not found'; then
-        echo "ERROR: Missing shared library dependency in ${INSTALLED_SO} after cleanup!" >&2
-        ldd "${INSTALLED_SO}" >&2
+    mapfile -t REMAINING_DEVEL < <(
+        comm -13 "${PRE_RPMS}" <(rpm -qa --qf '%{NAME}\n' | sort -u) | \
+        grep -E '(-devel$|-headers$|-static$|-rpm-macros$)' || true
+    )
+    if [ "${#REMAINING_DEVEL[@]}" -gt 0 ]; then
+        echo "ERROR: Leaked -devel/build RPMs remain after cleanup: ${REMAINING_DEVEL[*]}" >&2
+        exit 1
+    fi
+    if grep -qx 'jq' "${PRE_RPMS}" && ! rpm -q jq >/dev/null 2>&1; then
+        echo "ERROR: Core package jq was unexpectedly removed during cleanup!" >&2
         exit 1
     fi
 fi
+
+for verify_so in "${INSTALLED_SO}" "${INSTALLED_CONFIG_SO}"; do
+    if [ -n "${verify_so}" ] && [ -f "${verify_so}" ] && command -v ldd >/dev/null 2>&1; then
+        echo "Verifying shared library linkage for ${verify_so}..."
+        if ldd "${verify_so}" | grep -q 'not found'; then
+            echo "ERROR: Missing shared library dependency in ${verify_so} after cleanup!" >&2
+            ldd "${verify_so}" >&2
+            exit 1
+        fi
+    fi
+done
 
 rm -rf -- "${PRE_RPMS}" "${PRE_PLUGINS}" "${POST_PLUGINS}" "${SRC_DIR}"
 if command -v dnf5 >/dev/null 2>&1; then

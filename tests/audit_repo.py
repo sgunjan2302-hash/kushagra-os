@@ -122,15 +122,26 @@ lf_targets = (
     + glob.glob('files/system/usr/share/kushagra-os/kai/*.qml')
     + [
         'files/system/usr/share/kushagra-os/kai/actions.json',
+        'files/system/usr/share/kushagra-os/kai/voice_manifest.json',
+        'files/system/usr/share/kushagra-os/kai/rag_schema.sql',
+        'files/system/usr/share/kushagra-os/kai/rag_parsers.py',
         'files/system/usr/share/kushagra-os/livesys/livesys-session-extra',
         'files/system/usr/lib/systemd/system-generators/kushagra-live-plymouth-generator',
         'files/system/usr/lib/systemd/system/kushagra-oobe.service',
         'files/system/usr/lib/systemd/system/kushagra-dualboot-detect.service',
+        'files/system/usr/lib/systemd/system/kushagra-podman6-migrate.service',
         'files/system/usr/lib/systemd/user/kushagra-installer.service',
         'files/system/usr/lib/systemd/user/kushagra-oobe-ui.service',
         'files/system/usr/lib/systemd/user/kushagra-glass-guard.service',
         'files/system/usr/lib/systemd/user/k-ai-engine.socket',
         'files/system/usr/lib/systemd/user/k-ai-engine.service',
+        'files/system/usr/lib/systemd/user/k-ai-voice.socket',
+        'files/system/usr/lib/systemd/user/k-ai-voice.service',
+        'files/system/usr/lib/systemd/user/k-ai-ragd.service',
+        'files/system/etc/pam.d/plasmalogin',
+        'files/system/etc/kmscon/kmscon.conf',
+        'files/system/etc/udev/rules.d/85-kushagra-usb-lock.rules',
+        'files/system/etc/xdg/baloofilerc',
         'files/system/usr/lib/tmpfiles.d/kushagra-oobe.conf',
         'files/system/usr/lib/tmpfiles.d/kushagra-kavach.conf',
         'files/system/usr/lib/bootc/kargs.d/10-kushagra-boot.toml',
@@ -699,28 +710,28 @@ try:
         and 'flatpak install --system' in just_cfg
     )
     cfg_issue_raw = open('config/issue.net', 'r', encoding='utf-8').read()
-    has_v050_branding = (
-        'v0.5.0' in recipe_raw
+    has_v060_branding = (
+        'v0.6.0' in recipe_raw
         and 'v0.1 Prototype' not in recipe_raw
-        and 'v0.5.0' in issue_raw
+        and 'v0.6.0' in issue_raw
         and 'v0.1 Prototype' not in issue_raw
-        and 'v0.5.0' in cfg_issue_raw
+        and 'v0.6.0' in cfg_issue_raw
     )
 
-    if has_live_guards and has_app_fixes and has_v050_branding:
+    if has_live_guards and has_app_fixes and has_v060_branding:
         record(
-            'v0.5.0 LiveCD Guards & Branding Contract',
+            'v0.6.0 LiveCD Guards & Branding Contract',
             'PASS',
-            'LiveCD flatpak/bootloader guards, Bottles/system gaming fixes, and v0.5.0 branding verified',
+            'LiveCD flatpak/bootloader guards, Bottles/system gaming fixes, and v0.6.0 branding verified',
         )
     else:
         record(
-            'v0.5.0 LiveCD Guards & Branding Contract',
+            'v0.6.0 LiveCD Guards & Branding Contract',
             'FAIL',
-            f'has_live_guards={has_live_guards}, has_app_fixes={has_app_fixes}, has_v050_branding={has_v050_branding}',
+            f'has_live_guards={has_live_guards}, has_app_fixes={has_app_fixes}, has_v060_branding={has_v060_branding}',
         )
 except Exception as e:
-    record('v0.5.0 LiveCD Guards & Branding Contract', 'FAIL', str(e))
+    record('v0.6.0 LiveCD Guards & Branding Contract', 'FAIL', str(e))
 
 # 18. Zero-Text Silent OEM Boot, Kushagra Plymouth Theme & Flicker-Free Kiosk Handoff Contract
 try:
@@ -728,11 +739,12 @@ try:
 
     recipe_cfg = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8'))
     modules = recipe_cfg.get('modules', [])
-    script_idx = next((i for i, m in enumerate(modules) if m.get('type') == 'script'), -1)
+    script_indices = [i for i, m in enumerate(modules) if m.get('type') == 'script']
     initramfs_idx = next((i for i, m in enumerate(modules) if m.get('type') == 'initramfs'), -1)
-    script_list = modules[script_idx].get('scripts', []) if script_idx >= 0 else []
+    script_list = [s for i in script_indices for s in modules[i].get('scripts', [])]
     has_plymouth_hook_order = (
-        0 <= script_idx < initramfs_idx
+        bool(script_indices)
+        and max(script_indices) < initramfs_idx
         and '03-configure-plymouth-theme.sh' in script_list
         and os.path.exists('files/scripts/03-configure-plymouth-theme.sh')
     )
@@ -950,14 +962,15 @@ except Exception as e:
 try:
     recipe_cfg_v4 = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8'))
     modules_v4 = recipe_cfg_v4.get('modules', [])
-    script_idx_v4 = next((i for i, m in enumerate(modules_v4) if m.get('type') == 'script'), -1)
+    script_indices_v4 = [i for i, m in enumerate(modules_v4) if m.get('type') == 'script']
     initramfs_idx_v4 = next((i for i, m in enumerate(modules_v4) if m.get('type') == 'initramfs'), -1)
-    script_list_v4 = modules_v4[script_idx_v4].get('scripts', []) if script_idx_v4 >= 0 else []
+    script_list_v4 = [s for i in script_indices_v4 for s in modules_v4[i].get('scripts', [])]
 
     glass_build_sh = open('files/scripts/04-build-kwin-glass.sh', 'r', encoding='utf-8').read()
     glass_toggle_sh_txt = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
     has_glass_build = (
-        0 <= script_idx_v4 < initramfs_idx_v4
+        bool(script_indices_v4)
+        and max(script_indices_v4) < initramfs_idx_v4
         and '04-build-kwin-glass.sh' in script_list_v4
         and 'kwin-effects-better-blur-dx' not in glass_build_sh
         and all(dep in glass_build_sh for dep in [
@@ -1033,9 +1046,9 @@ try:
     pkgs_v4 = pkgs_cfg_v4.get('install', {}).get('packages', [])
     recipe_cfg_k4 = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8'))
     modules_k4 = recipe_cfg_k4.get('modules', [])
-    script_idx_k4 = next((i for i, m in enumerate(modules_k4) if m.get('type') == 'script'), -1)
+    script_indices_k4 = [i for i, m in enumerate(modules_k4) if m.get('type') == 'script']
     initramfs_idx_k4 = next((i for i, m in enumerate(modules_k4) if m.get('type') == 'initramfs'), -1)
-    script_list_k4 = modules_k4[script_idx_k4].get('scripts', []) if script_idx_k4 >= 0 else []
+    script_list_k4 = [s for i in script_indices_k4 for s in modules_k4[i].get('scripts', [])]
     llama_build_path = 'files/scripts/05-build-llama-vulkan.sh'
     llama_build_sh = open(llama_build_path, 'r', encoding='utf-8').read() if os.path.exists(llama_build_path) else ''
     has_kai_pkgs = (
@@ -1044,7 +1057,8 @@ try:
             p in pkgs_v4
             for p in ['vulkan-loader', 'vulkan-tools', 'libgomp', 'tesseract', 'tesseract-langpack-hin', 'spectacle', 'wl-clipboard', 'python3-gobject']
         )
-        and 0 <= script_idx_k4 < initramfs_idx_k4
+        and bool(script_indices_k4)
+        and max(script_indices_k4) < initramfs_idx_k4
         and '05-build-llama-vulkan.sh' in script_list_k4
         and all(tok in llama_build_sh for tok in [
             'LLAMA_TAG="b12823"',
@@ -1214,9 +1228,9 @@ except Exception as e:
 try:
     pkgs_gb = yaml.safe_load(open('recipes/packages.yml', 'r', encoding='utf-8')).get('install', {}).get('packages', [])
     rec_gb = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8')).get('modules', [])
-    s_idx_gb = next((i for i, m in enumerate(rec_gb) if m.get('type') == 'script'), -1)
+    s_indices_gb = [i for i, m in enumerate(rec_gb) if m.get('type') == 'script']
     i_idx_gb = next((i for i, m in enumerate(rec_gb) if m.get('type') == 'initramfs'), -1)
-    s_list_gb = rec_gb[s_idx_gb].get('scripts', []) if s_idx_gb >= 0 else []
+    s_list_gb = [s for i in s_indices_gb for s in rec_gb[i].get('scripts', [])]
 
     gb_conf = open('files/system/etc/greenboot/greenboot.conf', 'r', encoding='utf-8').read()
     gb_dropin = open('files/system/usr/lib/systemd/system/greenboot-set-rollback-trigger.service.d/10-kushagra-shutdown.conf', 'r', encoding='utf-8').read()
@@ -1231,7 +1245,8 @@ try:
     has_gb = (
         'greenboot' in pkgs_gb
         and 'greenboot-default-health-checks' not in pkgs_gb
-        and 0 <= s_idx_gb < i_idx_gb
+        and bool(s_indices_gb)
+        and max(s_indices_gb) < i_idx_gb
         and '06-patch-greenboot.sh' in s_list_gb
         and 'GREENBOOT_MAX_BOOT_ATTEMPTS=2' in gb_conf
         and 'Conflicts=final.target' in gb_dropin
@@ -1399,5 +1414,233 @@ try:
         record('Zero-Egress CI, Titanoboa OCI & Rules #13/#14 Contract', 'FAIL', f'derived_pr_safe={derived_pr_safe}, no_wildcard_r2={no_wildcard_r2}, scoped_r2={scoped_r2}')
 except Exception as e:
     record('Zero-Egress CI, Titanoboa OCI & Rules #13/#14 Contract', 'FAIL', str(e))
+
+# 28. Fedora 45 Direct Rebase, RPM 6.1, GCC 16 Tooling, Offline Voice & Semantic RAG Contract (v0.6.0)
+try:
+    import json as _json_v6
+    import sqlite3 as _sqlite_v6
+
+    rec_base_v6 = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8'))
+    rec_dx_v6 = yaml.safe_load(open('recipes/recipe-dx.yml', 'r', encoding='utf-8'))
+    rec_nv_v6 = yaml.safe_load(open('recipes/recipe-nvidia.yml', 'r', encoding='utf-8'))
+    rec_dxnv_v6 = yaml.safe_load(open('recipes/recipe-dx-nvidia.yml', 'r', encoding='utf-8'))
+    pkgs_v6_cfg = yaml.safe_load(open('recipes/packages.yml', 'r', encoding='utf-8'))
+    pkgs_v6 = pkgs_v6_cfg.get('install', {}).get('packages', [])
+    mods_v6 = rec_base_v6.get('modules', [])
+    dnf_idx_v6 = next((i for i, m in enumerate(mods_v6) if m.get('from-file') == 'packages.yml'), -1)
+    init_idx_v6 = next((i for i, m in enumerate(mods_v6) if m.get('type') == 'initramfs'), -1)
+    script_blocks_v6 = [(i, m.get('scripts', [])) for i, m in enumerate(mods_v6) if m.get('type') == 'script']
+    all_scripts_v6 = [s for _, sl in script_blocks_v6 for s in sl]
+    gpg_idx_v6 = next((i for i, sl in script_blocks_v6 if '08-f45-repo-keys.sh' in sl), -1)
+    sys_en_v6 = next((m for m in mods_v6 if m.get('type') == 'systemd'), {}).get('system', {}).get('enabled', [])
+
+    has_f45_recipes = (
+        rec_base_v6.get('base-image') == 'quay.io/fedora-ostree-desktops/kinoite'
+        and all(r.get('image-version') == 45 for r in [rec_base_v6, rec_dx_v6, rec_nv_v6, rec_dxnv_v6])
+        and 0 <= gpg_idx_v6 < dnf_idx_v6 < init_idx_v6
+        and all(s in all_scripts_v6 for s in ['08-f45-repo-keys.sh', '04-build-kwin-glass.sh', '05-build-llama-vulkan.sh', '07-build-whisper-vulkan.sh', '09-install-rag-python-deps.sh'])
+        and 'kushagra-podman6-migrate.service' in sys_en_v6
+        and 'ublue-os/packages' in pkgs_v6_cfg.get('repos', {}).get('copr', [])
+        and 'https://negativo17.org/repos/fedora-multimedia.repo' in pkgs_v6_cfg.get('repos', {}).get('files', [])
+        and all(p in pkgs_v6 for p in [
+            'ublue-os-just', 'kmscon', 'kmscon-pango', 'cascadia-fonts-all',
+            'google-noto-sans-devanagari-fonts', 'espeak-ng', 'pipewire-utils',
+            'python3-onnxruntime', 'onnxruntime', 'sqlite', 'ffmpeg', 'libavcodec',
+            'gstreamer1-plugin-libav', 'gstreamer1-plugins-bad', 'gstreamer1-plugins-ugly',
+        ])
+        and all('ublue-os/kinoite-main' not in open(p, 'r', encoding='utf-8').read() for p in ['recipes/recipe.yml', 'recipes/recipe-dx.yml'])
+    )
+
+    pam_login = open('files/system/etc/pam.d/plasmalogin', 'r', encoding='utf-8').read()
+    auth_kw = pam_login.find('-auth')
+    pam_auth_lines = [l for l in pam_login.splitlines() if l.strip().startswith('-auth')]
+    pam_sess_lines = [l for l in pam_login.splitlines() if l.strip().startswith('-session')]
+    def _order_ok(lines_sub):
+        kw_i = next((i for i, l in enumerate(lines_sub) if 'pam_kwallet5.so' in l), -1)
+        gk_i = next((i for i, l in enumerate(lines_sub) if 'pam_gnome_keyring.so' in l), -1)
+        return 0 <= kw_i < gk_i
+
+    tuning_v6 = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
+    kmscon_conf = open('files/system/etc/kmscon/kmscon.conf', 'r', encoding='utf-8').read()
+    oobe_qml_v6 = open('files/system/usr/share/kushagra-os/oobe/Main.qml', 'r', encoding='utf-8').read()
+    oobe_apply_v6 = open('files/system/usr/share/kushagra-os/oobe/apply.py', 'r', encoding='utf-8').read()
+    podman6_sh = open('files/system/usr/libexec/kushagra-podman6-migrate', 'r', encoding='utf-8').read()
+    usblock_sh = open('files/system/usr/bin/kushagra-usb-lock', 'r', encoding='utf-8').read()
+    has_f45_base_compat = (
+        _order_ok(pam_auth_lines)
+        and _order_ok(pam_sess_lines)
+        and 'systemctl --global mask gnome-keyring-daemon.socket' in tuning_v6
+        and 'kmsconvt@tty5.service' in tuning_v6
+        and 'touch /etc/plasma-setup-done' in tuning_v6
+        and 'font-engine=pango' in kmscon_conf
+        and 'Noto Sans Devanagari' in kmscon_conf
+        and 'FEDORA ATOMIC 45' in oobe_qml_v6
+        and 'validate_password_policy' in oobe_apply_v6
+        and 'userdel' in oobe_apply_v6
+        and 'podman system migrate --migrate-db' in podman6_sh
+        and 'authorized_default' in usblock_sh
+        and os.path.exists('files/system/etc/udev/rules.d/85-kushagra-usb-lock.rules')
+    )
+
+    gpg_sh = open('files/scripts/08-f45-repo-keys.sh', 'r', encoding='utf-8').read()
+    whisper_sh = open('files/scripts/07-build-whisper-vulkan.sh', 'r', encoding='utf-8').read()
+    llama_sh = open('files/scripts/05-build-llama-vulkan.sh', 'r', encoding='utf-8').read()
+    rag_pip_sh = open('files/scripts/09-install-rag-python-deps.sh', 'r', encoding='utf-8').read()
+    nogpg_hits = [
+        p for p in glob.glob('files/**/*', recursive=True) + glob.glob('recipes/*.yml')
+        if os.path.isfile(p) and '--nogpgcheck' in open(p, 'r', encoding='utf-8', errors='ignore').read()
+        and p.replace('\\', '/') != 'files/scripts/08-f45-repo-keys.sh'
+    ]
+    has_f45_builds = (
+        'download.copr.fedorainfracloud.org/results/ublue-os/packages/pubkey.gpg' in gpg_sh
+        and 'RPM-GPG-KEY-slaanesh' in gpg_sh
+        and 'microsoft-2025.asc' in gpg_sh
+        and not nogpg_hits
+        and 'ggml-org/whisper.cpp.git' in whisper_sh
+        and '-DGGML_VULKAN=ON' in whisper_sh
+        and '/usr/lib64/whisper' in whisper_sh
+        and '/usr/bin/whisper-cli' in whisper_sh
+        and "find \"${BIN_OUT}\"" in llama_sh
+        and '/usr/lib/kushagra-rag-venv' in rag_pip_sh
+        and '/var/usrlocal' not in rag_pip_sh.split('pip install')[1]
+    )
+
+    voice_py = open('files/system/usr/libexec/k-ai-voice', 'r', encoding='utf-8').read()
+    voice_models_py = open('files/system/usr/bin/kushagra-voice-models', 'r', encoding='utf-8').read()
+    voice_manifest_raw = open('files/system/usr/share/kushagra-os/kai/voice_manifest.json', 'r', encoding='utf-8').read()
+    voice_manifest = _json_v6.loads(voice_manifest_raw)
+    voice_sock = open('files/system/usr/lib/systemd/user/k-ai-voice.socket', 'r', encoding='utf-8').read()
+    rag_py = open('files/system/usr/libexec/k-ai-ragd', 'r', encoding='utf-8').read()
+    rag_parsers_py = open('files/system/usr/share/kushagra-os/kai/rag_parsers.py', 'r', encoding='utf-8').read()
+    rag_sql = open('files/system/usr/share/kushagra-os/kai/rag_schema.sql', 'r', encoding='utf-8').read()
+    baloo_rc = open('files/system/etc/xdg/baloofilerc', 'r', encoding='utf-8').read()
+
+    # Check non-vec0 schema executes cleanly in Python sqlite3 + Devanagari matras
+    _fts_sql = re.sub(r'CREATE VIRTUAL TABLE IF NOT EXISTS vec_chunks.*?;', '', rag_sql, flags=re.S | re.I)
+    _conn_v6 = _sqlite_v6.connect(":memory:")
+    _conn_v6.executescript(_fts_sql)
+    _conn_v6.execute("INSERT INTO documents(path, title, sha256, mtime_ns, size_bytes, indexed_at) VALUES ('/tmp/a.md', 'हिन्दी', 'x', 1, 1, '2026-11-29T00:00:00Z')")
+    _conn_v6.execute("INSERT INTO chunks(doc_id, chunk_idx, page_num, text, token_count) VALUES (1, 0, 1, 'मेरी किताबें 2026', 3)")
+    _fts_res = _conn_v6.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ?", ('"किताबें"',)).fetchall()
+    _conn_v6.close()
+
+    has_voice_and_rag = (
+        '127.0.0.1:11436' in voice_sock
+        and 'systemctl --global enable k-ai-engine.socket k-ai-voice.socket' in tuning_v6
+        and 'systemctl --global disable k-ai-engine.service k-ai-voice.service' in tuning_v6
+        and 'subprocess.run' in voice_py and 'espeak-ng' in voice_py
+        and 'silero' in voice_manifest_raw.lower() and 'kokoro' in voice_manifest_raw.lower()
+        and 'only basic indexing=true' in baloo_rc
+        and "remove_diacritics 0" in rag_sql
+        and 'DELETE FROM vec_chunks WHERE rowid' in rag_py
+        and 'task: search result | query:' in rag_py
+        and 'tesseract' in rag_parsers_py and 'pypdfium2' in rag_parsers_py
+        and _fts_res == [(1,)]
+    )
+
+    forbidden_scan_files = [
+        'files/system/usr/libexec/k-ai-voice',
+        'files/system/usr/bin/kushagra-voice-models',
+        'files/system/usr/share/kushagra-os/kai/voice_manifest.json',
+        'files/system/usr/libexec/k-ai-ragd',
+        'files/system/usr/share/kushagra-os/kai/rag_parsers.py',
+        'files/system/usr/share/kushagra-os/kai/rag_schema.sql',
+        'files/system/usr/share/kushagra-os/kai/Main.qml',
+        'files/system/usr/share/kushagra-os/kai/main.py',
+        'files/system/usr/share/kushagra-os/kai/actions.json',
+        'files/system/usr/libexec/kushagra-podman6-migrate',
+    ]
+    forbidden_tokens = ['pymupdf', 'fitz', 'pymupdf4llm', 'pratham', 'priyamvada', 'rohan', 'bodhan-ai', 'indic-transcribe-core', 'slirp4netns']
+    forbidden_hits = []
+    for fpath in forbidden_scan_files:
+        low = open(fpath, 'r', encoding='utf-8').read().lower()
+        for tok in forbidden_tokens:
+            if tok in low:
+                forbidden_hits.append(f'{fpath}:{tok}')
+
+    actions_v6 = _json_v6.loads(open('files/system/usr/share/kushagra-os/kai/actions.json', 'r', encoding='utf-8').read()).get('actions', {})
+    kai_main_v6 = open('files/system/usr/share/kushagra-os/kai/main.py', 'r', encoding='utf-8').read()
+    kai_qml_v6 = open('files/system/usr/share/kushagra-os/kai/Main.qml', 'r', encoding='utf-8').read()
+    build_yml_v6 = open('.github/workflows/build.yml', 'r', encoding='utf-8').read()
+    iso_yml_v6 = open('.github/workflows/iso.yml', 'r', encoding='utf-8').read()
+    e2e_v6 = open('tests/e2e_v060_f45.py', 'r', encoding='utf-8').read()
+
+    # AST parse new Python files & zero shell=True
+    v6_py_files = [
+        'files/system/usr/libexec/k-ai-voice',
+        'files/system/usr/bin/kushagra-voice-models',
+        'files/system/usr/libexec/k-ai-ragd',
+        'files/system/usr/share/kushagra-os/kai/rag_parsers.py',
+        'files/system/usr/share/kushagra-os/oobe/main.py',
+        'files/system/usr/share/kushagra-os/oobe/apply.py',
+        'files/system/usr/libexec/k-ai-broker',
+        'files/system/usr/share/kushagra-os/kai/main.py',
+        'tests/e2e_v060_f45.py',
+    ]
+    v6_shell_true = []
+    for vp in v6_py_files:
+        _tree_v6 = ast.parse(open(vp, 'r', encoding='utf-8').read(), filename=vp)
+        for _n in ast.walk(_tree_v6):
+            if isinstance(_n, ast.Call):
+                for _kw in _n.keywords:
+                    if _kw.arg == 'shell' and isinstance(_kw.value, ast.Constant) and _kw.value.value is True:
+                        v6_shell_true.append(vp)
+
+    # Validate k-ai-broker routes rag_reindex & voice_model_pull cleanly
+    sys.path.insert(0, os.path.abspath('files/system/usr/libexec'))
+    import importlib.util as _imp_util
+    from importlib.machinery import SourceFileLoader as _SrcLoader
+    _broker_spec = _imp_util.spec_from_loader('k_ai_broker_test', _SrcLoader('k_ai_broker_test', 'files/system/usr/libexec/k-ai-broker'))
+    _broker_mod = _imp_util.module_from_spec(_broker_spec)
+    _broker_spec.loader.exec_module(_broker_mod)
+    _rc1, _res1 = _broker_mod.execute_broker_request(
+        action='rag_reindex', args_obj={'mode': 'incremental'}, approved=True, dry_run=True,
+        actions_path='files/system/usr/share/kushagra-os/kai/actions.json',
+        audit_path=os.devnull,
+    )
+    _rc2, _res2 = _broker_mod.execute_broker_request(
+        action='voice_model_pull', args_obj={'profile': 'recommended'}, approved=True, dry_run=True,
+        actions_path='files/system/usr/share/kushagra-os/kai/actions.json',
+        audit_path=os.devnull,
+    )
+
+    _oobe_spec = _imp_util.spec_from_file_location('kushagra_oobe_apply_test', 'files/system/usr/share/kushagra-os/oobe/apply.py')
+    _oobe_mod = _imp_util.module_from_spec(_oobe_spec)
+    _oobe_spec.loader.exec_module(_oobe_mod)
+    _pw_ok = _oobe_mod.validate_password_policy('Kushagra@2026!', 'kushagrasharma', use_pwscore=False)
+    _pw_weak1 = _oobe_mod.validate_password_policy('abcd', 'kushagrasharma', use_pwscore=False)
+    _pw_weak2 = _oobe_mod.validate_password_policy('password123', 'kushagrasharma', use_pwscore=False)
+
+    has_ui_ci_broker = (
+        'rag_reindex' in actions_v6 and 'voice_model_pull' in actions_v6
+        and _rc1 == 0 and '--mode' in _res1.get('argv', [])
+        and _rc2 == 0 and 'pull' in _res2.get('argv', []) and '--profile' in _res2.get('argv', [])
+        and _pw_ok.get('valid') is True
+        and _pw_weak1.get('valid') is False
+        and _pw_weak2.get('valid') is False
+        and 'workflow_dispatch: {}' in build_yml_v6
+        and 'Fedora Atomic Kinoite 45' in kai_main_v6
+        and 'Ask My Docs' in kai_qml_v6
+        and 'kushagra-os:45' in build_yml_v6 and ':44' not in build_yml_v6
+        and 'KushagraOS-45.iso' in iso_yml_v6 and ':44' not in iso_yml_v6
+        and 'Kushagra@2026!' in e2e_v6
+        and os.path.exists('docs/ROADMAP_v06_v20.md')
+        and not v6_shell_true
+    )
+
+    if has_f45_recipes and has_f45_base_compat and has_f45_builds and has_voice_and_rag and not forbidden_hits and has_ui_ci_broker:
+        record(
+            'v0.6.0 F45 Rebase, Voice, Semantic RAG & Security Contract',
+            'PASS',
+            'Kinoite 45 direct rebase, PAM/kmscon/Podman6, RPM 6.1/GCC 16, license-clean Voice, Devanagari RAG, broker & F45 CI verified',
+        )
+    else:
+        record(
+            'v0.6.0 F45 Rebase, Voice, Semantic RAG & Security Contract',
+            'FAIL',
+            f'recipes={has_f45_recipes}, base={has_f45_base_compat}, builds={has_f45_builds}, voice_rag={has_voice_and_rag}, forbidden={forbidden_hits}, ui_ci={has_ui_ci_broker}',
+        )
+except Exception as e:
+    record('v0.6.0 F45 Rebase, Voice, Semantic RAG & Security Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

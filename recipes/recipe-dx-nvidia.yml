@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
 ---
 name: kushagra-os-dx-nvidia
-description: Kushagra OS DX NVIDIA (v0.5.0) - Developer Edition with signed NVIDIA Open Kernel Modules built on Kushagra OS DX Fedora Atomic Kinoite 44.
+description: Kushagra OS DX NVIDIA (v0.6.0) - Developer Edition with signed NVIDIA Open Kernel Modules built on Kushagra OS DX Fedora Atomic Kinoite 45.
 base-image: ghcr.io/sgunjan2302-hash/kushagra-os-dx
-image-version: 44
+image-version: 45
 
 modules:
   - type: files
@@ -20,7 +20,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 44 DX NVIDIA (v0.5.0)"
+      PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v0.6.0)"
 
   - type: signing
 

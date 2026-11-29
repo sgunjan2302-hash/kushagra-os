@@ -17,7 +17,7 @@ on:
       - '**.md'
       - 'docs/**'
       - '.gitignore'
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -61,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os:44"
+          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os:45"
           echo "${{ github.token }}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
           if command -v docker >/dev/null 2>&1; then
             echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 || true
@@ -96,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os:44"
+          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os:45"
 
       - name: Trigger LiveCD ISO Build with Exact Digest
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -106,10 +106,10 @@ jobs:
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           echo "Resolving exact container digest from GHCR..."
-          DIGEST="$(skopeo inspect "docker://ghcr.io/${OWNER}/kushagra-os:44" --format '{{.Digest}}' 2>/dev/null || true)"
+          DIGEST="$(skopeo inspect "docker://ghcr.io/${OWNER}/kushagra-os:45" --format '{{.Digest}}' 2>/dev/null || true)"
           echo "Pushed container digest: ${DIGEST}"
           echo "Triggering LiveCD ISO workflow with immutable digest to eliminate race conditions..."
-          gh workflow run iso.yml -f image_tag="44" -f image_digest="${DIGEST}"
+          gh workflow run iso.yml -f image_tag="45" -f image_digest="${DIGEST}"
 
   bluebuild-dx:
     name: Build DX OCI Image (kushagra-os-dx)
@@ -143,7 +143,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os-dx:44"
+          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os-dx:45"
           echo "${{ github.token }}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
           if command -v docker >/dev/null 2>&1; then
             echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 || true
@@ -178,7 +178,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os-dx:44"
+          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os-dx:45"
 
   bluebuild-nvidia:
     name: Build NVIDIA OCI Image (kushagra-os-nvidia)
@@ -212,7 +212,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os-nvidia:44"
+          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os-nvidia:45"
           echo "${{ github.token }}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
           if command -v docker >/dev/null 2>&1; then
             echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 || true
@@ -247,7 +247,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os-nvidia:44"
+          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os-nvidia:45"
 
   bluebuild-dx-nvidia:
     name: Build DX + NVIDIA OCI Image (kushagra-os-dx-nvidia)
@@ -281,7 +281,7 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os-dx-nvidia:44"
+          IMAGE_REF="ghcr.io/${OWNER}/kushagra-os-dx-nvidia:45"
           echo "${{ github.token }}" | skopeo login ghcr.io -u "${{ github.actor }}" --password-stdin
           if command -v docker >/dev/null 2>&1; then
             echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 || true
@@ -316,4 +316,4 @@ jobs:
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
-          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os-dx-nvidia:44"
+          bash files/scripts/r2-sync-oci.sh "ghcr.io/${OWNER}/kushagra-os-dx-nvidia:45"

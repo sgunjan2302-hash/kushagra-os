@@ -1,0 +1,17 @@
+# Kushagra OS - Zero-Dependency BadUSB Port Lock (Kernel authorized_default)
+# Enforces authorized_default=0 on newly added/changed USB root hubs (usb[0-9]*)
+# whenever kushagra-usb-lock lock state is active, while never de-authorizing
+# already-authorized active HID class 03 keyboards/mice or clashing with usbguard.
+
+SUBSYSTEM!="usb", GOTO="kushagra_usb_lock_end"
+ENV{DEVTYPE}!="usb_device", GOTO="kushagra_usb_lock_end"
+
+# Apply authorized_default=0 on USB host root hubs only when lock marker is present
+ACTION=="add|change", KERNEL=="usb[0-9]*", TEST=="/run/kushagra-usb-lock/locked", ATTR{authorized_default}="0", GOTO="kushagra_usb_lock_end"
+ACTION=="add|change", KERNEL=="usb[0-9]*", TEST=="/etc/kushagra-usb-lock.locked", ATTR{authorized_default}="0", GOTO="kushagra_usb_lock_end"
+
+# Never touch already-authorized devices or HID class 03 inputs
+ATTR{authorized}=="1", GOTO="kushagra_usb_lock_end"
+ATTR{bDeviceClass}=="03", GOTO="kushagra_usb_lock_end"
+
+LABEL="kushagra_usb_lock_end"

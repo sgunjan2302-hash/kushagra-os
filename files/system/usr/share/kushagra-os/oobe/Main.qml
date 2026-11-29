@@ -27,6 +27,46 @@ Window {
     property bool setupDoneBanner: false
     property bool isHindi: selectedLanguage === "hi_IN"
 
+    property string currentUsernameError: (oobeBackend && usernameField.text.trim().length > 0)
+        ? oobeBackend.validateUsername(usernameField.text)
+        : ""
+    property var passwordStatus: (oobeBackend && passwordField.text.length > 0)
+        ? oobeBackend.validatePassword(passwordField.text, usernameField.text)
+        : ({
+            "valid": false,
+            "score": 0,
+            "level": "empty",
+            "label": "Empty",
+            "labelHi": "खाली",
+            "error": "",
+            "errorHi": "",
+            "checks": {
+                "minLength": false,
+                "mixedClasses": false,
+                "noForbiddenChars": true,
+                "notUsername": true,
+                "notDictionary": true
+            }
+        })
+    property bool isAccountReady: Boolean(
+        oobeBackend
+        && !oobeBackend.applyBusy
+        && !root.setupDoneBanner
+        && usernameField.text.trim().length > 0
+        && root.currentUsernameError.length === 0
+        && passwordField.text.length >= 8
+        && root.passwordStatus.valid === true
+        && confirmField.text === passwordField.text
+    )
+
+    function strengthColor(level) {
+        if (level === "strong") return "#22C55E"
+        if (level === "good") return "#38BDF8"
+        if (level === "fair") return "#F59E0B"
+        if (level === "weak") return "#EF4444"
+        return "#334155"
+    }
+
     onCurrentStepChanged: {
         if (currentStep === 3) {
             fullNameField.forceActiveFocus()
@@ -180,7 +220,7 @@ Window {
         id: glassCard
         anchors.centerIn: parent
         width: Math.min(parent.width - 96, 860)
-        height: Math.min(parent.height - 80, 620)
+        height: Math.min(parent.height - 64, 660)
         radius: 24
         color: "#CC0F172A"
         border.color: "#2EFFFFFF"
@@ -188,8 +228,8 @@ Window {
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 36
-            spacing: 20
+            anchors.margins: 30
+            spacing: 16
 
             // Top Brand Header + Step Indicator Pills
             RowLayout {
@@ -214,7 +254,7 @@ Window {
                         font.letterSpacing: 1.8
                     }
                     Text {
-                        text: isHindi ? "फ़ेडोरा एटॉमिक 44 · अपरिवर्तनीय डेस्कटॉप" : "FEDORA ATOMIC 44 · IMMUTABLE DESKTOP"
+                        text: isHindi ? "फ़ेडोरा एटॉमिक 45 · अपरिवर्तनीय डेस्कटॉप" : "FEDORA ATOMIC 45 · IMMUTABLE DESKTOP"
                         color: "#94A3B8"
                         font.pixelSize: 11
                         font.letterSpacing: 1.2
@@ -680,16 +720,17 @@ Window {
                                 background: Rectangle {
                                     radius: 8
                                     color: "#1AFFFFFF"
-                                    border.color: usernameField.activeFocus ? "#FF9933" : "#33FFFFFF"
+                                    border.color: root.currentUsernameError.length > 0 ? "#EF4444" : (usernameField.activeFocus ? "#FF9933" : "#33FFFFFF")
                                     border.width: 1
                                 }
                                 onTextEdited: root.usernameManuallyEdited = true
+                                onTextChanged: if (oobeBackend) oobeBackend.clearSetupError()
                             }
                         }
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            Text { text: isHindi ? "पासवर्ड (कम से कम 4 अक्षर)" : "Password (min 4 chars)"; color: "#CBD5E1"; font.pixelSize: 12 }
+                            Text { text: isHindi ? "पासवर्ड (कम से कम 8 अक्षर)" : "Password (min 8 chars)"; color: "#CBD5E1"; font.pixelSize: 12 }
                             TextField {
                                 id: passwordField
                                 Layout.fillWidth: true
@@ -698,9 +739,12 @@ Window {
                                 background: Rectangle {
                                     radius: 8
                                     color: "#1AFFFFFF"
-                                    border.color: passwordField.activeFocus ? "#FF9933" : "#33FFFFFF"
+                                    border.color: (passwordField.text.length > 0 && !root.passwordStatus.valid)
+                                        ? "#EF4444"
+                                        : (passwordField.activeFocus ? "#FF9933" : "#33FFFFFF")
                                     border.width: 1
                                 }
+                                onTextChanged: if (oobeBackend) oobeBackend.clearSetupError()
                             }
                         }
 
@@ -715,9 +759,102 @@ Window {
                                 background: Rectangle {
                                     radius: 8
                                     color: "#1AFFFFFF"
-                                    border.color: confirmField.activeFocus ? "#FF9933" : "#33FFFFFF"
+                                    border.color: (confirmField.text.length > 0 && confirmField.text !== passwordField.text)
+                                        ? "#EF4444"
+                                        : (confirmField.activeFocus ? "#FF9933" : "#33FFFFFF")
                                     border.width: 1
                                 }
+                                onTextChanged: if (oobeBackend) oobeBackend.clearSetupError()
+                            }
+                        }
+                    }
+
+                    // Live Password Strength & Policy Indicator (FESCo #3589 PAM Compliance)
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: strengthCol.implicitHeight + 16
+                        radius: 10
+                        color: "#14FFFFFF"
+                        border.color: passwordField.text.length === 0 ? "#22FFFFFF" : root.strengthColor(root.passwordStatus.level)
+                        border.width: 1
+
+                        ColumnLayout {
+                            id: strengthCol
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 6
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+
+                                Text {
+                                    text: isHindi ? "पासवर्ड मज़बूती:" : "Password strength:"
+                                    color: "#94A3B8"
+                                    font.pixelSize: 11
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 6
+                                    radius: 3
+                                    color: "#22FFFFFF"
+                                    clip: true
+
+                                    Rectangle {
+                                        height: parent.height
+                                        radius: 3
+                                        width: passwordField.text.length === 0
+                                               ? 0
+                                               : parent.width * Math.max(0.12, Math.min(1.0, (root.passwordStatus.score || 0) / 100.0))
+                                        color: root.strengthColor(root.passwordStatus.level)
+                                        Behavior on width { NumberAnimation { duration: 140 } }
+                                    }
+                                }
+
+                                Text {
+                                    text: passwordField.text.length === 0
+                                          ? (isHindi ? "8+ अक्षर दर्ज करें" : "Enter 8+ chars")
+                                          : (isHindi ? (root.passwordStatus.labelHi || "") : (root.passwordStatus.label || ""))
+                                    color: passwordField.text.length === 0 ? "#64748B" : root.strengthColor(root.passwordStatus.level)
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+
+                                Text {
+                                    property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.minLength)
+                                    text: (ok ? "✓ " : "• ") + (isHindi ? "8+ अक्षर" : "8+ chars")
+                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    font.pixelSize: 11
+                                }
+                                Text {
+                                    property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.mixedClasses)
+                                    text: (ok ? "✓ " : "• ") + (isHindi ? "मिश्रित श्रेणियाँ (अक्षर/अंक/प्रतीक)" : "Mixed classes")
+                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    font.pixelSize: 11
+                                }
+                                Text {
+                                    property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.noForbiddenChars)
+                                    text: (ok ? "✓ " : "✗ ") + (isHindi ? "':' या कंट्रोल अक्षर नहीं" : "No ':' / control chars")
+                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    font.pixelSize: 11
+                                }
+                                Text {
+                                    property bool ok: Boolean(
+                                        root.passwordStatus.checks
+                                        && root.passwordStatus.checks.notUsername
+                                        && root.passwordStatus.checks.notDictionary
+                                    )
+                                    text: (ok ? "✓ " : "• ") + (isHindi ? "यूज़रनेम/सामान्य शब्द नहीं" : "Not username / common word")
+                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    font.pixelSize: 11
+                                }
+                                Item { Layout.fillWidth: true }
                             }
                         }
                     }
@@ -740,18 +877,36 @@ Window {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 42
+                        Layout.preferredHeight: Math.max(38, accountErrorLabel.implicitHeight + 14)
                         radius: 10
-                        visible: Boolean(oobeBackend && oobeBackend.setupError.length > 0) || (confirmField.text.length > 0 && confirmField.text !== passwordField.text)
+                        visible: Boolean(oobeBackend && oobeBackend.setupError.length > 0)
+                              || root.currentUsernameError.length > 0
+                              || (passwordField.text.length > 0 && !root.passwordStatus.valid)
+                              || (confirmField.text.length > 0 && confirmField.text !== passwordField.text)
                         color: "#33EF4444"
                         border.color: "#EF4444"
                         Text {
+                            id: accountErrorLabel
                             anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left; anchors.leftMargin: 12
+                            anchors.left: parent.left; anchors.right: parent.right
+                            anchors.leftMargin: 12; anchors.rightMargin: 12
+                            wrapMode: Text.WordWrap
                             color: "#FCA5A5"; font.pixelSize: 12
-                            text: (oobeBackend && oobeBackend.setupError.length > 0)
-                                  ? oobeBackend.setupError
-                                  : (isHindi ? "दोनों पासवर्ड मेल नहीं खा रहे हैं।" : "Passwords do not match.")
+                            text: {
+                                if (oobeBackend && oobeBackend.setupError.length > 0) {
+                                    return oobeBackend.setupError
+                                }
+                                if (root.currentUsernameError.length > 0) {
+                                    return root.currentUsernameError
+                                }
+                                if (passwordField.text.length > 0 && !root.passwordStatus.valid) {
+                                    return isHindi ? (root.passwordStatus.errorHi || root.passwordStatus.error || "") : (root.passwordStatus.error || "")
+                                }
+                                if (confirmField.text.length > 0 && confirmField.text !== passwordField.text) {
+                                    return isHindi ? "दोनों पासवर्ड मेल नहीं खा रहे हैं।" : "Passwords do not match."
+                                }
+                                return ""
+                            }
                         }
                     }
 
@@ -814,7 +969,7 @@ Window {
                 GlassButton {
                     visible: root.currentStep === 3
                     highlighted: true
-                    enabled: Boolean(oobeBackend && !oobeBackend.applyBusy) && !root.setupDoneBanner && passwordField.text.length >= 4 && passwordField.text === confirmField.text && usernameField.text.trim().length > 0
+                    enabled: root.isAccountReady
                     text: isHindi ? "सेटअप पूरा करें ✓" : "Complete Setup ✓"
                     onClicked: {
                         if (oobeBackend) {

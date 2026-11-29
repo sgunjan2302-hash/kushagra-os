@@ -119,6 +119,19 @@ if command -v rpm >/dev/null 2>&1 && command -v dnf5 >/dev/null 2>&1 && [ -s "${
         echo "Removing ${#LEFTOVER_BUILD_RPMS[@]} leftover newly added build RPMs: ${LEFTOVER_BUILD_RPMS[*]}"
         dnf5 remove -y "${LEFTOVER_BUILD_RPMS[@]}" || true
     fi
+
+    mapfile -t REMAINING_DEVEL < <(
+        comm -13 "${PRE_RPMS}" <(rpm -qa --qf '%{NAME}\n' | sort -u) | \
+        grep -E '(-devel$|-headers$|-static$|-rpm-macros$)' || true
+    )
+    if [ "${#REMAINING_DEVEL[@]}" -gt 0 ]; then
+        echo "ERROR: Leaked -devel/build RPMs remain after cleanup: ${REMAINING_DEVEL[*]}" >&2
+        exit 1
+    fi
+    if grep -qx 'jq' "${PRE_RPMS}" && ! rpm -q jq >/dev/null 2>&1; then
+        echo "ERROR: Core package jq was unexpectedly removed during cleanup!" >&2
+        exit 1
+    fi
 fi
 
 rm -rf -- "${PRE_RPMS}" "${SRC_DIR}"
@@ -127,9 +140,9 @@ ldconfig
 
 # 7. Verify post-cleanup dynamic linkage & Vulkan device listing
 echo "Verifying post-cleanup shared library linkage for /usr/bin/llama-server..."
-if ldd /usr/bin/llama-server | grep -q 'not found'; then
-    echo "ERROR: Missing runtime shared library in /usr/bin/llama-server!" >&2
-    ldd /usr/bin/llama-server >&2
+if ldd -r /usr/bin/llama-server 2>&1 | grep -qE 'not found|undefined symbol'; then
+    echo "ERROR: Missing or unresolved runtime shared library symbol in /usr/bin/llama-server!" >&2
+    ldd -r /usr/bin/llama-server >&2 || true
     exit 1
 fi
 ldd /usr/bin/llama-server

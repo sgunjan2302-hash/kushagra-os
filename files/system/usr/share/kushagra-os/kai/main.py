@@ -4,6 +4,9 @@
 Features:
 - Live Model Tier Badge from `/usr/bin/k-ai-detect --json`
 - Live engine status & idle RAM (`0 MB`) from `http://127.0.0.1:11435/v1/status`
+- Offline Hindi/Hinglish Voice STT + Kokoro TTS client (`k-ai-voice` on `127.0.0.1:11436`)
+- Privacy-first Local Document RAG client (`k-ai-ragd` on `127.0.0.1:11437`) with
+  toggleable "Ask My Docs" context injection & page-cited chips (`filename.pdf · p.N`)
 - Multilingual Hindi / Hinglish / English UI & conversation support
 - Interactive Action Confirmation Cards validated read-only against
   `/usr/share/kushagra-os/kai/actions.json`, executed ONLY on explicit user
@@ -16,12 +19,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -42,9 +50,12 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import QGuiApplication, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
 
-ENGINE_BASE_URL = "http://127.0.0.1:11435"
+ENGINE_BASE_URL = os.environ.get("K_AI_ENGINE_URL", "http://127.0.0.1:11435").rstrip("/")
+VOICE_BASE_URL = os.environ.get("K_AI_VOICE_URL", "http://127.0.0.1:11436").rstrip("/")
+RAG_BASE_URL = os.environ.get("K_AI_RAG_URL", "http://127.0.0.1:11437").rstrip("/")
 ACTIONS_JSON_PATH = Path("/usr/share/kushagra-os/kai/actions.json")
 MAX_HISTORY_TURNS = 12
+PTT_MAX_SECONDS = 45.0
 
 ACTION_PRESETS = {
     "translate": (
@@ -68,6 +79,12 @@ SLASH_ALIAS_HINTS = {
     "convert": ("resolve_convert", "convert", "doc_convert"),
     "health": ("health_report", "health", "health_check"),
     "windows": ("reboot_windows", "windows", "winrun"),
+    "rag": ("rag_reindex",),
+    "reindex": ("rag_reindex",),
+    "rag-reindex": ("rag_reindex",),
+    "voice": ("voice_model_pull",),
+    "voice-pull": ("voice_model_pull",),
+    "voice-models": ("voice_model_pull",),
 }
 
 
@@ -455,6 +472,113 @@ def normalize_status_info(raw: dict[str, Any] | None, online: bool) -> dict[str,
     }
 
 
+def normalize_voice_info(
+    http_raw: dict[str, Any] | None,
+    cli_raw: dict[str, Any] | None,
+    *,
+    online: bool,
+    socket_active: bool = False,
+) -> dict[str, Any]:
+    """Normalize voice status from `k-ai-voice` `/v1/voice/status` and `kushagra-voice-models`."""
+    installed = []
+    if isinstance(http_raw, dict) and isinstance(http_raw.get("installed_models"), list):
+        installed = http_raw["installed_models"]
+    elif isinstance(cli_raw, dict) and isinstance(cli_raw.get("installed_models"), list):
+        installed = cli_raw["installed_models"]
+
+    asr_ready = any(isinstance(m, dict) and m.get("role") == "asr" for m in installed)
+    tts_ready = any(isinstance(m, dict) and m.get("role") == "tts" for m in installed)
+    models_loaded = bool(http_raw.get("models_loaded", False)) if isinstance(http_raw, dict) else False
+    try:
+        rss_mb = int(round(float((http_raw or {}).get("rss_mb", 0) or 0)))
+    except (TypeError, ValueError):
+        rss_mb = 0
+
+    available = online or socket_active
+    if not available and not installed:
+        return {
+            "online": False,
+            "asrReady": False,
+            "ttsReady": False,
+            "textEn": "Voice: Offline",
+            "textHi": "वॉइस: ऑफ़लाइन",
+        }
+
+    if models_loaded and rss_mb > 0:
+        stage = str((http_raw or {}).get("active_stage") or "active").upper()
+        return {
+            "online": True,
+            "asrReady": asr_ready,
+            "ttsReady": tts_ready,
+            "textEn": f"Voice: {stage} · {rss_mb} MB",
+            "textHi": f"वॉइस: {stage} · {rss_mb} MB",
+        }
+
+    if not asr_ready and not tts_ready:
+        return {
+            "online": available,
+            "asrReady": False,
+            "ttsReady": False,
+            "textEn": "Voice: No model (0 MB)",
+            "textHi": "वॉइस: मॉडल नहीं (0 MB)",
+        }
+
+    caps = "+".join(part for part, ok in (("STT", asr_ready), ("TTS", tts_ready)) if ok)
+    return {
+        "online": available,
+        "asrReady": asr_ready,
+        "ttsReady": tts_ready,
+        "textEn": f"Voice: {caps} Idle (0 MB)",
+        "textHi": f"वॉइस: {caps} तैयार (0 MB)",
+    }
+
+
+def normalize_rag_info(raw: dict[str, Any] | None, online: bool) -> dict[str, Any]:
+    """Normalize local RAG daemon status from `http://127.0.0.1:11437/v1/status`."""
+    if not online or raw is None:
+        return {
+            "online": False,
+            "docsCount": 0,
+            "chunksCount": 0,
+            "vectorReady": False,
+            "indexingActive": False,
+            "indexingPaused": False,
+            "textEn": "Docs: Offline",
+            "textHi": "डॉक्यूमेंट्स: ऑफ़लाइन",
+        }
+
+    docs_cnt = int(raw.get("documents_count") or 0)
+    chunks_cnt = int(raw.get("chunks_count") or 0)
+    vec_ready = bool(raw.get("vector_ready", False))
+    idx_active = bool(raw.get("indexing_active", False))
+    idx_paused = bool(raw.get("indexing_paused", False))
+
+    if idx_active:
+        en_txt = f"Docs: Indexing ({docs_cnt})"
+        hi_txt = f"डॉक्यूमेंट्स: इंडेक्सिंग ({docs_cnt})"
+    elif idx_paused:
+        en_txt = f"Docs: {docs_cnt} (Battery paused)"
+        hi_txt = f"डॉक्यूमेंट्स: {docs_cnt} (बैटरी पर रुका)"
+    elif docs_cnt == 0:
+        en_txt = "Docs: 0 indexed"
+        hi_txt = "डॉक्यूमेंट्स: 0 इंडेक्स"
+    else:
+        mode = "Hybrid" if vec_ready else "FTS5"
+        en_txt = f"Docs: {docs_cnt} ({mode})"
+        hi_txt = f"डॉक्यूमेंट्स: {docs_cnt} ({mode})"
+
+    return {
+        "online": True,
+        "docsCount": docs_cnt,
+        "chunksCount": chunks_cnt,
+        "vectorReady": vec_ready,
+        "indexingActive": idx_active,
+        "indexingPaused": idx_paused,
+        "textEn": en_txt,
+        "textHi": hi_txt,
+    }
+
+
 def _http_get_json(url: str, timeout: float = 2.5) -> tuple[bool, dict[str, Any] | None]:
     req = urllib.request.Request(url, method="GET")
     try:
@@ -468,17 +592,121 @@ def _http_get_json(url: str, timeout: float = 2.5) -> tuple[bool, dict[str, Any]
         return False, None
 
 
-def _build_system_prompt(is_hindi: bool, registry: dict[str, dict[str, Any]]) -> str:
+def _http_post_json(
+    url: str,
+    payload: dict[str, Any],
+    timeout: float = 30.0,
+) -> tuple[int, dict[str, Any] | None, str]:
+    """POST JSON payload and return `(http_status, parsed_dict, err_msg)` cleanly."""
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed = json.loads(raw) if raw.strip() else {}
+            return int(resp.status), parsed if isinstance(parsed, dict) else {}, ""
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        parsed_err: dict[str, Any] | None = None
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace").strip()
+            if err_body:
+                obj = json.loads(err_body)
+                if isinstance(obj, dict):
+                    parsed_err = obj
+        except Exception:
+            pass
+        msg = (
+            str(parsed_err.get("error"))
+            if parsed_err and parsed_err.get("error")
+            else (err_body or f"HTTP {exc.code}: {exc.reason}")
+        )
+        return int(exc.code), parsed_err, msg
+    except (urllib.error.URLError, ConnectionRefusedError, OSError) as exc:
+        return 0, None, str(exc)
+    except Exception as exc:
+        return -1, None, str(exc)
+
+
+def _try_start_user_unit(unit_name: str) -> bool:
+    """Best-effort non-shell systemd user unit activation."""
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", "start", unit_name],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _is_user_unit_active(unit_name: str) -> bool:
+    if not shutil.which("systemctl"):
+        return False
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", "is-active", "--quiet", unit_name],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _clean_text_for_tts(text: str) -> str:
+    """Strip action JSON blocks and markdown formatting noise before Kokoro TTS."""
+    cleaned = re.sub(r"\{[^{}]*\"k_ai_action\"[^{}]*\}", "", text)
+    cleaned = re.sub(r"```[\s\S]*?```", "", cleaned)
+    cleaned = re.sub(r"`([^`]+)`", r"\1", cleaned)
+    cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:1600]
+
+
+def _detect_tts_lang(text: str, prefer_hindi: bool) -> str:
+    """Return 'hi' when Devanagari text is present or Hindi is preferred with non-ASCII text."""
+    if any("\u0900" <= ch <= "\u097f" for ch in text):
+        return "hi"
+    return "hi" if (prefer_hindi and not text.isascii()) else "en"
+
+
+def _build_system_prompt(
+    is_hindi: bool,
+    registry: dict[str, dict[str, Any]],
+    *,
+    has_rag_sources: bool = False,
+) -> str:
     actions_desc = ", ".join(f"{aid}" for aid in sorted(registry.keys())) or "none"
     lang_hint = (
         "Prefer clear Hindi (Devanagari) unless the user writes in English or Hinglish."
         if is_hindi
         else "Respond in the same language/script as the user (English, Hindi Devanagari, or Hinglish)."
     )
+    rag_hint = (
+        " Local document excerpts from ~/Documents and ~/Notes are provided below; ground answers in them "
+        "and cite supporting passages inline using [filename · p.N]."
+        if has_rag_sources
+        else ""
+    )
     return (
-        "You are K-AI, the privacy-first desktop assistant of Kushagra OS (Fedora Atomic Kinoite 44, "
+        "You are K-AI, the privacy-first desktop assistant of Kushagra OS (Fedora Atomic Kinoite 45, "
         "KDE Plasma 6 Wayland). "
-        f"{lang_hint} Be concise, truthful, and technically accurate. "
+        f"{lang_hint} Be concise, truthful, and technically accurate.{rag_hint} "
         "NEVER fabricate file paths, package names, or command outputs. "
         f"Allowed system actions in registry ({ACTIONS_JSON_PATH}): [{actions_desc}]. "
         "If the user asks to perform a system action from that registry, propose it ONLY as a JSON object "
@@ -488,13 +716,21 @@ def _build_system_prompt(is_hindi: bool, registry: dict[str, dict[str, Any]]) ->
 
 
 class StatusWorker(QThread):
-    """Non-blocking poller for k-ai-detect and engine /v1/status."""
+    """Non-blocking poller for k-ai-detect, k-ai-engine, k-ai-voice, and k-ai-ragd."""
 
-    statusReady = pyqtSignal(dict, dict)
+    statusReady = pyqtSignal(dict, dict, dict, dict)
 
-    def __init__(self, preview_mode: bool = False, parent=None):
+    def __init__(
+        self,
+        preview_mode: bool = False,
+        include_voice_http: bool = False,
+        allow_autostart: bool = False,
+        parent=None,
+    ):
         super().__init__(parent)
         self.preview_mode = preview_mode
+        self.include_voice_http = include_voice_http
+        self.allow_autostart = allow_autostart
 
     def run(self) -> None:
         if self.preview_mode:
@@ -510,7 +746,31 @@ class StatusWorker(QThread):
                 {"state": "idle", "ram_mb": 0, "model_loaded": False, "cloud_configured": False},
                 online=True,
             )
-            self.statusReady.emit(tier, status)
+            voice = normalize_voice_info(
+                {
+                    "models_loaded": False,
+                    "rss_mb": 0.0,
+                    "installed_models": [
+                        {"id": "whisper-hindi-small-ft", "role": "asr"},
+                        {"id": "kokoro-82m-q8-onnx", "role": "tts"},
+                    ],
+                },
+                None,
+                online=True,
+                socket_active=True,
+            )
+            rag = normalize_rag_info(
+                {
+                    "status": "ok",
+                    "documents_count": 3,
+                    "chunks_count": 24,
+                    "vector_ready": True,
+                    "indexing_active": False,
+                    "indexing_paused": False,
+                },
+                online=True,
+            )
+            self.statusReady.emit(tier, status, voice, rag)
             return
 
         raw_detect = None
@@ -535,15 +795,238 @@ class StatusWorker(QThread):
                 pass
 
         online, raw_status = _http_get_json(f"{ENGINE_BASE_URL}/v1/status", timeout=2.5)
+
+        # RAG daemon status (k-ai-ragd on 127.0.0.1:11437)
+        rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/v1/status", timeout=2.0)
+        if not rag_online:
+            rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/health", timeout=1.5)
+        if not rag_online and self.allow_autostart:
+            if _try_start_user_unit("k-ai-ragd.service"):
+                self.msleep(450)
+                rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/v1/status", timeout=2.0)
+
+        # Voice status: avoid waking socket-activated 0 MB k-ai-voice.service unless
+        # already active or no systemd socket is managing it.
+        cli_voice = None
+        vmod_bin = "/usr/bin/kushagra-voice-models"
+        if not os.path.exists(vmod_bin):
+            vmod_bin = shutil.which("kushagra-voice-models") or ""
+        if vmod_bin:
+            try:
+                vres = subprocess.run(
+                    [vmod_bin, "status", "--json"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                )
+                if vres.returncode == 0 and vres.stdout.strip():
+                    parsed_v = json.loads(vres.stdout)
+                    if isinstance(parsed_v, dict):
+                        cli_voice = parsed_v
+            except Exception:
+                pass
+
+        socket_active = _is_user_unit_active("k-ai-voice.socket")
+        service_active = _is_user_unit_active("k-ai-voice.service")
+        if not socket_active and self.allow_autostart:
+            if _try_start_user_unit("k-ai-voice.socket"):
+                socket_active = _is_user_unit_active("k-ai-voice.socket")
+
+        voice_online = False
+        raw_voice = None
+        if service_active or (not socket_active and self.include_voice_http):
+            voice_online, raw_voice = _http_get_json(f"{VOICE_BASE_URL}/v1/voice/status", timeout=2.0)
+            if not voice_online:
+                voice_online, raw_voice = _http_get_json(f"{VOICE_BASE_URL}/health", timeout=1.5)
+
         self.statusReady.emit(
             normalize_tier_info(raw_detect),
             normalize_status_info(raw_status, online),
+            normalize_voice_info(raw_voice, cli_voice, online=voice_online, socket_active=socket_active),
+            normalize_rag_info(raw_rag, rag_online),
         )
 
 
-class ChatWorker(QThread):
-    """Non-blocking streaming/non-streaming client for local k-ai-engine."""
+class VoiceCaptureWorker(QThread):
+    """Non-blocking Push-to-Talk microphone capture + `k-ai-voice` STT worker."""
 
+    liveStatus = pyqtSignal(str)
+    transcriptReady = pyqtSignal(bool, str, str, str)  # ok, text, err_code, err_msg
+
+    def __init__(self, lang: str = "auto", preview_mode: bool = False, parent=None):
+        super().__init__(parent)
+        self.lang = lang
+        self.preview_mode = preview_mode
+        self._stop_event = threading.Event()
+
+    def stop_capture(self) -> None:
+        self._stop_event.set()
+
+    def _call_stt(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any] | None, str]:
+        code, data, err = _http_post_json(f"{VOICE_BASE_URL}/v1/voice/stt", payload, timeout=180.0)
+        if code == 0 and _try_start_user_unit("k-ai-voice.socket"):
+            self.msleep(350)
+            code, data, err = _http_post_json(f"{VOICE_BASE_URL}/v1/voice/stt", payload, timeout=180.0)
+        return code, data, err
+
+    def run(self) -> None:
+        if self.preview_mode:
+            t0 = time.monotonic()
+            while not self._stop_event.wait(timeout=0.2):
+                el = time.monotonic() - t0
+                self.liveStatus.emit(f"Listening (Preview · {self.lang}) {el:.1f}s...")
+                if el >= 3.0:
+                    break
+            self.liveStatus.emit("Transcribing Hindi/Hinglish (Preview)...")
+            self.msleep(250)
+            self.transcriptReady.emit(True, "मेरा सिस्टम हेल्थ और नेटवर्क जांचें", "", "")
+            return
+
+        pw_record = shutil.which("pw-record") or "/usr/bin/pw-record"
+        has_pw_record = os.path.isfile(pw_record) and os.access(pw_record, os.X_OK)
+
+        if not has_pw_record:
+            self.liveStatus.emit("Capturing 5s audio via k-ai-voice...")
+            code, data, err = self._call_stt({"record_seconds": 5.0, "lang": self.lang})
+            if code == 200 and data and data.get("ok"):
+                self.transcriptReady.emit(True, str(data.get("text", "")).strip(), "", "")
+            else:
+                err_code = str((data or {}).get("code") or ("voice_offline" if code == 0 else "voice_error"))
+                self.transcriptReady.emit(False, "", err_code, err or "Voice STT failed.")
+            return
+
+        tmp_dir = Path(tempfile.mkdtemp(prefix="k-ai-ptt-"))
+        proc: subprocess.Popen[bytes] | None = None
+        try:
+            os.chmod(tmp_dir, 0o700)
+            wav_path = tmp_dir / "ptt_16k.wav"
+            proc = subprocess.Popen(
+                [pw_record, "--format", "s16", "--rate", "16000", "--channels", "1", str(wav_path)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+
+            t0 = time.monotonic()
+            prev_size = 44
+            while not self._stop_event.wait(timeout=0.25):
+                if proc.poll() is not None:
+                    stderr_txt = ""
+                    if proc.stderr is not None:
+                        stderr_txt = proc.stderr.read().decode("utf-8", errors="replace").strip()
+                    self.transcriptReady.emit(
+                        False,
+                        "",
+                        "capture_failed",
+                        stderr_txt or f"pw-record exited early (code {proc.returncode})",
+                    )
+                    return
+
+                elapsed = time.monotonic() - t0
+                speech_hint = ""
+                try:
+                    if wav_path.is_file():
+                        sz = wav_path.stat().st_size
+                        if sz > prev_size + 1024:
+                            with open(wav_path, "rb") as wf:
+                                wf.seek(max(44, sz - 4096))
+                                raw = wf.read(4096)
+                            cnt = len(raw) // 2
+                            if cnt > 0:
+                                samples = struct.unpack(f"<{cnt}h", raw[: cnt * 2])
+                                peak = max(abs(s) for s in samples)
+                                if peak >= 450:
+                                    speech_hint = " · Voice active"
+                        prev_size = sz
+                except OSError:
+                    pass
+
+                self.liveStatus.emit(f"Listening ({self.lang}) · {elapsed:.1f}s{speech_hint}")
+                if elapsed >= PTT_MAX_SECONDS:
+                    break
+
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGINT)
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+
+            if not wav_path.is_file() or wav_path.stat().st_size <= 44:
+                self.transcriptReady.emit(False, "", "empty_audio", "No microphone audio captured.")
+                return
+
+            self.liveStatus.emit("Transcribing Hindi / Hinglish...")
+            code, data, err = self._call_stt({"audio_path": str(wav_path), "lang": self.lang})
+            if code == 200 and data and data.get("ok"):
+                self.transcriptReady.emit(True, str(data.get("text", "")).strip(), "", "")
+            else:
+                err_code = str((data or {}).get("code") or ("voice_offline" if code == 0 else "voice_error"))
+                self.transcriptReady.emit(False, "", err_code, err or "Voice transcription failed.")
+        except Exception as exc:
+            self.transcriptReady.emit(False, "", "voice_error", str(exc))
+        finally:
+            if proc is not None:
+                if proc.poll() is None:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except Exception:
+                        pass
+                if proc.stderr is not None:
+                    try:
+                        proc.stderr.close()
+                    except Exception:
+                        pass
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+class VoiceTtsWorker(QThread):
+    """Non-blocking Kokoro / Indic Parler TTS playback worker via `k-ai-voice`."""
+
+    finishedTts = pyqtSignal(bool, str, str)  # ok, err_code, err_msg
+
+    def __init__(self, text: str, lang: str = "en", preview_mode: bool = False, parent=None):
+        super().__init__(parent)
+        self.text = text
+        self.lang = lang if lang in ("en", "hi") else "en"
+        self.preview_mode = preview_mode
+
+    def run(self) -> None:
+        if self.preview_mode:
+            self.msleep(300)
+            self.finishedTts.emit(True, "", "")
+            return
+
+        payload = {
+            "text": self.text,
+            "lang": self.lang,
+            "voice": "kokoro",
+            "play": True,
+        }
+        code, data, err = _http_post_json(f"{VOICE_BASE_URL}/v1/voice/tts", payload, timeout=120.0)
+        if code == 0 and _try_start_user_unit("k-ai-voice.socket"):
+            self.msleep(350)
+            code, data, err = _http_post_json(f"{VOICE_BASE_URL}/v1/voice/tts", payload, timeout=120.0)
+
+        if code == 200 and data and data.get("ok"):
+            self.finishedTts.emit(True, "", "")
+        else:
+            err_code = str((data or {}).get("code") or ("voice_offline" if code == 0 else "tts_error"))
+            self.finishedTts.emit(False, err_code, err or "Voice TTS failed.")
+
+
+class ChatWorker(QThread):
+    """Non-blocking streaming/non-streaming client for local k-ai-engine (+ optional RAG)."""
+
+    ragSourcesReady = pyqtSignal(str, list, str)  # msg_id, citations, notice
     chunkReceived = pyqtSignal(str, str)  # msg_id, delta_text
     finishedReply = pyqtSignal(str, str, bool, str)  # msg_id, full_text, ok, err
 
@@ -552,33 +1035,81 @@ class ChatWorker(QThread):
         msg_id: str,
         messages: list[dict[str, str]],
         model_hint: str = "",
+        ask_my_docs: bool = False,
+        rag_query: str = "",
+        is_hindi: bool = False,
+        actions_registry: dict[str, dict[str, Any]] | None = None,
         preview_mode: bool = False,
         parent=None,
     ):
         super().__init__(parent)
         self.msg_id = msg_id
-        self.messages = messages
+        self.messages = [dict(m) for m in messages]
         self.model_hint = model_hint
+        self.ask_my_docs = ask_my_docs
+        self.rag_query = rag_query.strip()
+        self.is_hindi = is_hindi
+        self.actions_registry = actions_registry or {}
         self.preview_mode = preview_mode
         self._cancelled = False
 
     def cancel(self) -> None:
         self._cancelled = True
 
-    def _try_start_engine(self) -> None:
-        if not shutil.which("systemctl"):
-            return
-        try:
-            subprocess.run(
-                ["systemctl", "--user", "start", "k-ai-engine.service"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=4,
-                check=False,
+    def _query_rag(self) -> tuple[list[dict[str, Any]], str]:
+        if self.preview_mode:
+            demo_cites = [
+                {
+                    "filename": "kushagra-notes.pdf",
+                    "page": 2,
+                    "path": "~/Documents/kushagra-notes.pdf",
+                    "snippet": "Sample verified excerpt from Kushagra OS local document RAG store.",
+                    "score": 0.032,
+                    "label": "kushagra-notes.pdf · p.2",
+                }
+            ]
+            return demo_cites, ""
+
+        payload = {"query": self.rag_query, "top_k": 4}
+        code, data, err = _http_post_json(f"{RAG_BASE_URL}/v1/query", payload, timeout=20.0)
+        if code == 0 and _try_start_user_unit("k-ai-ragd.service"):
+            self.msleep(600)
+            code, data, err = _http_post_json(f"{RAG_BASE_URL}/v1/query", payload, timeout=20.0)
+
+        if code != 200 or not isinstance(data, dict):
+            return [], f"Local Docs RAG unavailable ({err or 'offline'}); answering without local docs."
+
+        raw_results = data.get("results") or []
+        citations: list[dict[str, Any]] = []
+        seen_keys: set[tuple[str, int]] = set()
+        for item in raw_results:
+            if not isinstance(item, dict):
+                continue
+            fpath = str(item.get("path") or "")
+            fname = str(item.get("filename") or (Path(fpath).name if fpath else "doc"))
+            try:
+                page = int(item.get("page") or 1)
+            except (TypeError, ValueError):
+                page = 1
+            snippet = str(item.get("snippet") or "").strip()
+            key = (fpath or fname, page)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            citations.append(
+                {
+                    "filename": fname,
+                    "page": page,
+                    "path": fpath,
+                    "snippet": snippet,
+                    "score": item.get("score", 0.0),
+                    "label": f"{fname} · p.{page}",
+                }
             )
-        except Exception:
-            pass
+
+        if not citations:
+            return [], "No matching passages in indexed ~/Documents or ~/Notes (try /rag_reindex incremental)."
+        return citations, ""
 
     def _post_chat(self, url: str, payload: dict[str, Any]) -> tuple[str, str]:
         data = json.dumps(payload).encode("utf-8")
@@ -646,10 +1177,35 @@ class ChatWorker(QThread):
             return text, ""
 
     def run(self) -> None:
+        citations: list[dict[str, Any]] = []
+        if self.ask_my_docs and self.rag_query:
+            citations, rag_notice = self._query_rag()
+            self.ragSourcesReady.emit(self.msg_id, citations, rag_notice)
+            if citations and not self.preview_mode:
+                excerpts = "\n\n".join(
+                    f"[{idx}] {c['filename']} · p.{c['page']} ({c['path']}):\n{c['snippet']}"
+                    for idx, c in enumerate(citations, start=1)
+                )
+                if self.messages and self.messages[0].get("role") == "system":
+                    self.messages[0]["content"] = _build_system_prompt(
+                        self.is_hindi, self.actions_registry, has_rag_sources=True
+                    )
+                if self.messages and self.messages[-1].get("role") == "user":
+                    orig_q = self.messages[-1]["content"]
+                    self.messages[-1]["content"] = (
+                        f"Local Document Excerpts (~/Documents & ~/Notes):\n{excerpts}\n\n"
+                        f"User Question: {orig_q}"
+                    )
+
         if self.preview_mode:
             demo = (
                 "Preview mode active (local k-ai-engine not queried). "
-                "Try `/health`, `/dns quad9`, `/layout modern-floating`, or click Read Screen (OCR)."
+                + (
+                    "Grounded with preview local document citation [kushagra-notes.pdf · p.2]. "
+                    if citations
+                    else ""
+                )
+                + "Try `/health`, `/rag_reindex incremental`, `/voice_model_pull recommended`, or Push-to-Talk Mic."
             )
             self.chunkReceived.emit(self.msg_id, demo)
             self.finishedReply.emit(self.msg_id, demo, True, "")
@@ -687,7 +1243,7 @@ class ChatWorker(QThread):
             except (urllib.error.URLError, ConnectionRefusedError, OSError) as exc:
                 last_err = f"K-AI engine offline on 127.0.0.1:11435 ({exc})"
                 if attempt == 0:
-                    self._try_start_engine()
+                    _try_start_user_unit("k-ai-engine.service")
                     self.msleep(600)
                     continue
             except Exception as exc:
@@ -925,10 +1481,12 @@ class KeySaveWorker(QThread):
 
 
 class KaiBackend(QObject):
-    """Main QML backend orchestrating tier detection, chat, OCR, and broker actions."""
+    """Main QML backend orchestrating tier detection, chat, voice, RAG, OCR, and broker actions."""
 
     tierChanged = pyqtSignal()
     statusChanged = pyqtSignal()
+    voiceChanged = pyqtSignal()
+    ragChanged = pyqtSignal()
     busyChanged = pyqtSignal()
     contextChanged = pyqtSignal()
     keyFeedbackChanged = pyqtSignal()
@@ -936,8 +1494,10 @@ class KaiBackend(QObject):
 
     messageAdded = pyqtSignal(dict)
     messageUpdated = pyqtSignal(str, str, bool)
+    messageCitationsUpdated = pyqtSignal(str, str)
     actionCardUpdated = pyqtSignal(str, str, str, bool)
     messagesCleared = pyqtSignal()
+    voiceTranscriptReady = pyqtSignal(str)
 
     def __init__(self, preview_mode: bool = False, initial_hindi: bool = False, parent=None):
         super().__init__(parent)
@@ -947,9 +1507,20 @@ class KaiBackend(QObject):
 
         self._tier = normalize_tier_info(None)
         self._status = normalize_status_info(None, False)
+        self._voice = normalize_voice_info(None, None, online=False, socket_active=False)
+        self._rag = normalize_rag_info(None, False)
+
         self._chat_busy = False
         self._ocr_busy = False
         self._key_busy = False
+        self._voice_recording = False
+        self._voice_busy = False
+        self._voice_transcript_preview = ""
+        self._voice_lang = "hi" if initial_hindi else "auto"
+        self._tts_auto_read = False
+        self._tts_speaking = False
+        self._ask_my_docs = False
+
         self._attached_context = ""
         self._key_feedback = ""
         self._key_feedback_ok = True
@@ -959,10 +1530,13 @@ class KaiBackend(QObject):
         self._active_workers: list[QThread] = []
         self._chat_worker: ChatWorker | None = None
         self._status_worker: StatusWorker | None = None
+        self._voice_capture_worker: VoiceCaptureWorker | None = None
+        self._voice_tts_worker: VoiceTtsWorker | None = None
+        self._initial_status_done = False
 
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(10000)
-        self._poll_timer.timeout.connect(self.refreshStatus)
+        self._poll_timer.timeout.connect(self._poll_tick)
         self._poll_timer.start()
 
     @pyqtProperty(bool, notify=languageChanged)
@@ -976,6 +1550,8 @@ class KaiBackend(QObject):
             self.languageChanged.emit()
             self.tierChanged.emit()
             self.statusChanged.emit()
+            self.voiceChanged.emit()
+            self.ragChanged.emit()
 
     @pyqtProperty(int, notify=tierChanged)
     def tierNum(self) -> int:
@@ -1000,6 +1576,78 @@ class KaiBackend(QObject):
     @pyqtProperty(bool, notify=statusChanged)
     def cloudConfigured(self) -> bool:
         return bool(self._status["cloudConfigured"])
+
+    @pyqtProperty(bool, notify=voiceChanged)
+    def voiceOnline(self) -> bool:
+        return bool(self._voice["online"])
+
+    @pyqtProperty(bool, notify=voiceChanged)
+    def voiceAsrReady(self) -> bool:
+        return bool(self._voice["asrReady"])
+
+    @pyqtProperty(bool, notify=voiceChanged)
+    def voiceTtsReady(self) -> bool:
+        return bool(self._voice["ttsReady"])
+
+    @pyqtProperty(str, notify=voiceChanged)
+    def voiceStatusText(self) -> str:
+        return self._voice["textHi"] if self._is_hindi else self._voice["textEn"]
+
+    @pyqtProperty(bool, notify=voiceChanged)
+    def voiceRecording(self) -> bool:
+        return self._voice_recording
+
+    @pyqtProperty(bool, notify=voiceChanged)
+    def voiceBusy(self) -> bool:
+        return self._voice_busy
+
+    @pyqtProperty(str, notify=voiceChanged)
+    def voiceTranscriptPreview(self) -> str:
+        return self._voice_transcript_preview
+
+    @pyqtProperty(str, notify=voiceChanged)
+    def voiceLang(self) -> str:
+        return self._voice_lang
+
+    @pyqtProperty(bool, notify=voiceChanged)
+    def ttsAutoRead(self) -> bool:
+        return self._tts_auto_read
+
+    @pyqtSlot(bool)
+    def setTtsAutoRead(self, val: bool) -> None:
+        if self._tts_auto_read != bool(val):
+            self._tts_auto_read = bool(val)
+            self.voiceChanged.emit()
+
+    @pyqtProperty(bool, notify=voiceChanged)
+    def ttsSpeaking(self) -> bool:
+        return self._tts_speaking
+
+    @pyqtProperty(bool, notify=ragChanged)
+    def ragOnline(self) -> bool:
+        return bool(self._rag["online"])
+
+    @pyqtProperty(int, notify=ragChanged)
+    def ragDocsCount(self) -> int:
+        return int(self._rag["docsCount"])
+
+    @pyqtProperty(bool, notify=ragChanged)
+    def ragVectorReady(self) -> bool:
+        return bool(self._rag["vectorReady"])
+
+    @pyqtProperty(str, notify=ragChanged)
+    def ragStatusText(self) -> str:
+        return self._rag["textHi"] if self._is_hindi else self._rag["textEn"]
+
+    @pyqtProperty(bool, notify=ragChanged)
+    def askMyDocs(self) -> bool:
+        return self._ask_my_docs
+
+    @pyqtSlot(bool)
+    def setAskMyDocs(self, val: bool) -> None:
+        if self._ask_my_docs != bool(val):
+            self._ask_my_docs = bool(val)
+            self.ragChanged.emit()
 
     @pyqtProperty(bool, notify=busyChanged)
     def chatBusy(self) -> bool:
@@ -1040,6 +1688,8 @@ class KaiBackend(QObject):
         self._poll_timer.stop()
         if self._chat_worker is not None and self._chat_worker.isRunning():
             self._chat_worker.cancel()
+        if self._voice_capture_worker is not None and self._voice_capture_worker.isRunning():
+            self._voice_capture_worker.stop_capture()
         for worker in list(self._active_workers):
             if worker.isRunning():
                 worker.wait(1200)
@@ -1060,6 +1710,7 @@ class KaiBackend(QObject):
         card_status: str = "",
         card_output: str = "",
         card_ok: bool = True,
+        citations_json: str = "[]",
     ) -> str:
         mid = msg_id or uuid.uuid4().hex[:12]
         self.messageAdded.emit(
@@ -1077,25 +1728,43 @@ class KaiBackend(QObject):
                 "cardStatus": card_status,
                 "cardOutput": card_output,
                 "cardOk": card_ok,
+                "citationsJson": citations_json,
             }
         )
         return mid
 
-    @pyqtSlot()
-    def refreshStatus(self) -> None:
+    def _start_status_poll(self, *, include_voice_http: bool, allow_autostart: bool) -> None:
         if self._status_worker is not None and self._status_worker.isRunning():
             return
-        worker = StatusWorker(preview_mode=self._preview_mode, parent=self)
+        worker = StatusWorker(
+            preview_mode=self._preview_mode,
+            include_voice_http=include_voice_http,
+            allow_autostart=allow_autostart,
+            parent=self,
+        )
         self._status_worker = worker
         worker.statusReady.connect(self._on_status_ready)
         self._track_worker(worker)
         worker.start()
 
-    def _on_status_ready(self, tier_data: dict, status_data: dict) -> None:
+    def _poll_tick(self) -> None:
+        self._start_status_poll(include_voice_http=False, allow_autostart=False)
+
+    @pyqtSlot()
+    def refreshStatus(self) -> None:
+        first_run = not self._initial_status_done
+        self._initial_status_done = True
+        self._start_status_poll(include_voice_http=True, allow_autostart=first_run)
+
+    def _on_status_ready(self, tier_data: dict, status_data: dict, voice_data: dict, rag_data: dict) -> None:
         self._tier = tier_data
         self._status = status_data
+        self._voice = voice_data
+        self._rag = rag_data
         self.tierChanged.emit()
         self.statusChanged.emit()
+        self.voiceChanged.emit()
+        self.ragChanged.emit()
 
     @pyqtSlot()
     def startEngineService(self) -> None:
@@ -1123,6 +1792,192 @@ class KaiBackend(QObject):
                 text=f"Unable to start engine service: {exc}",
                 card_ok=False,
             )
+
+    @pyqtSlot()
+    def cycleVoiceLang(self) -> None:
+        order = ["auto", "hi", "hinglish", "en"]
+        try:
+            idx = order.index(self._voice_lang)
+        except ValueError:
+            idx = 0
+        self._voice_lang = order[(idx + 1) % len(order)]
+        self.voiceChanged.emit()
+
+    @pyqtSlot()
+    def clearVoicePreview(self) -> None:
+        if self._voice_transcript_preview:
+            self._voice_transcript_preview = ""
+            self.voiceChanged.emit()
+
+    @pyqtSlot()
+    def toggleVoiceRecording(self) -> None:
+        if self._voice_recording and self._voice_capture_worker is not None:
+            self._voice_recording = False
+            self._voice_busy = True
+            self._voice_transcript_preview = (
+                "हिन्दी / Hinglish अनुलेखन जारी..."
+                if self._is_hindi
+                else "Transcribing Hindi / Hinglish..."
+            )
+            self.voiceChanged.emit()
+            self._voice_capture_worker.stop_capture()
+            return
+
+        if self._voice_busy:
+            return
+
+        self._voice_recording = True
+        self._voice_busy = False
+        self._voice_transcript_preview = (
+            f"🎙 सुन रहा हूँ ({self._voice_lang}) — रोकने के लिए फिर दबाएं..."
+            if self._is_hindi
+            else f"🎙 Listening ({self._voice_lang}) — click Mic to stop..."
+        )
+        self.voiceChanged.emit()
+
+        worker = VoiceCaptureWorker(
+            lang=self._voice_lang,
+            preview_mode=self._preview_mode,
+            parent=self,
+        )
+        self._voice_capture_worker = worker
+        worker.liveStatus.connect(self._on_voice_live_status)
+        worker.transcriptReady.connect(self._on_voice_transcript_ready)
+        self._track_worker(worker)
+        worker.start()
+
+    def _on_voice_live_status(self, status_txt: str) -> None:
+        self._voice_transcript_preview = status_txt
+        self.voiceChanged.emit()
+
+    def _on_voice_transcript_ready(self, ok: bool, text: str, err_code: str, err_msg: str) -> None:
+        self._voice_recording = False
+        self._voice_busy = False
+        self._voice_capture_worker = None
+        if ok:
+            if text:
+                self._voice_transcript_preview = text
+                self.voiceTranscriptReady.emit(text)
+            else:
+                self._voice_transcript_preview = (
+                    "कोई स्पष्ट आवाज़ नहीं मिली।" if self._is_hindi else "No speech detected in capture."
+                )
+        else:
+            self._voice_transcript_preview = ""
+            if err_code == "model_not_installed":
+                notice = (
+                    "ऑफ़लाइन वॉइस मॉडल इंस्टॉल नहीं है। नीचे `/voice_model_pull recommended` चिप से डाउनलोड करें।"
+                    if self._is_hindi
+                    else "No offline voice model installed yet. Use the `/voice_model_pull recommended` quick chip or run `kushagra-voice-models pull`."
+                )
+            else:
+                notice = f"Voice STT error: {err_msg}"
+            self._emit_message(
+                role="system",
+                msg_type="notice",
+                text=notice,
+                card_ok=False,
+            )
+        self.voiceChanged.emit()
+        QTimer.singleShot(400, self.refreshStatus)
+
+    @pyqtSlot(str)
+    def speakText(self, text: str) -> None:
+        speakable = _clean_text_for_tts(text)
+        if not speakable or self._tts_speaking:
+            return
+        self._tts_speaking = True
+        self.voiceChanged.emit()
+        tts_lang = _detect_tts_lang(speakable, self._is_hindi)
+        worker = VoiceTtsWorker(
+            text=speakable,
+            lang=tts_lang,
+            preview_mode=self._preview_mode,
+            parent=self,
+        )
+        self._voice_tts_worker = worker
+        worker.finishedTts.connect(self._on_tts_finished)
+        self._track_worker(worker)
+        worker.start()
+
+    def _on_tts_finished(self, ok: bool, err_code: str, err_msg: str) -> None:
+        self._tts_speaking = False
+        self._voice_tts_worker = None
+        if not ok:
+            if err_code == "model_not_installed":
+                if self._tts_auto_read:
+                    self._tts_auto_read = False
+                notice = (
+                    "TTS मॉडल इंस्टॉल नहीं है — `/voice_model_pull recommended` चलाएं।"
+                    if self._is_hindi
+                    else "Offline TTS model not installed — run `/voice_model_pull recommended`."
+                )
+            else:
+                notice = f"TTS error: {err_msg}"
+            self._emit_message(
+                role="system",
+                msg_type="notice",
+                text=notice,
+                card_ok=False,
+            )
+        self.voiceChanged.emit()
+
+    @pyqtSlot(str)
+    def openRagSource(self, file_path: str) -> None:
+        """Open a cited local RAG document safely inside $HOME via xdg-open."""
+        raw = (file_path or "").strip()
+        if not raw or "\x00" in raw:
+            return
+        if self._preview_mode:
+            self._emit_message(
+                role="system",
+                msg_type="notice",
+                text=f"[Preview] Would open cited document: {raw}",
+                card_ok=True,
+            )
+            return
+
+        home_real = os.path.realpath(os.path.expanduser("~"))
+        expanded = os.path.expanduser(raw)
+        target_real = os.path.realpath(expanded)
+        try:
+            if os.path.commonpath([home_real, target_real]) != home_real:
+                self._emit_message(
+                    role="system",
+                    msg_type="notice",
+                    text=f"Blocked opening path outside $HOME: {raw}",
+                    card_ok=False,
+                )
+                return
+        except ValueError:
+            return
+
+        if not os.path.isfile(target_real):
+            self._emit_message(
+                role="system",
+                msg_type="notice",
+                text=f"Cited document no longer exists: {raw}",
+                card_ok=False,
+            )
+            return
+
+        opener = shutil.which("xdg-open")
+        if opener:
+            try:
+                subprocess.Popen(
+                    [opener, target_real],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                self._emit_message(
+                    role="system",
+                    msg_type="notice",
+                    text=f"Failed to open {Path(target_real).name}: {exc}",
+                    card_ok=False,
+                )
 
     @pyqtSlot()
     def clearContext(self) -> None:
@@ -1205,6 +2060,10 @@ class KaiBackend(QObject):
         if self._chat_busy:
             return
 
+        if self._voice_transcript_preview:
+            self._voice_transcript_preview = ""
+            self.voiceChanged.emit()
+
         # 1. Intercept slash commands deterministically before LLM chat
         if text.startswith("/"):
             self._emit_message(role="user", msg_type="chat", text=text)
@@ -1252,6 +2111,10 @@ class KaiBackend(QObject):
             msg_id=assistant_id,
             messages=messages,
             model_hint=model_hint,
+            ask_my_docs=self._ask_my_docs,
+            rag_query=display_text,
+            is_hindi=self._is_hindi,
+            actions_registry=self._actions_registry,
             preview_mode=self._preview_mode,
             parent=self,
         )
@@ -1259,10 +2122,22 @@ class KaiBackend(QObject):
         self._stream_buffers = getattr(self, "_stream_buffers", {})
         self._stream_buffers[assistant_id] = []
 
+        worker.ragSourcesReady.connect(self._on_rag_sources_ready)
         worker.chunkReceived.connect(self._on_chat_chunk)
         worker.finishedReply.connect(self._on_chat_finished)
         self._track_worker(worker)
         worker.start()
+
+    def _on_rag_sources_ready(self, msg_id: str, citations: list, notice: str) -> None:
+        if citations:
+            self.messageCitationsUpdated.emit(msg_id, json.dumps(citations, ensure_ascii=False))
+        elif notice:
+            self._emit_message(
+                role="system",
+                msg_type="notice",
+                text=notice,
+                card_ok=True,
+            )
 
     def _on_chat_chunk(self, msg_id: str, delta: str) -> None:
         buf = self._stream_buffers.setdefault(msg_id, [])
@@ -1285,6 +2160,8 @@ class KaiBackend(QObject):
                         act.get("args") if isinstance(act.get("args"), dict) else {},
                         None,
                     )
+                if self._tts_auto_read:
+                    self.speakText(final_text)
         else:
             fallback_msg = final_text.strip()
             notice = f"{fallback_msg}\n\n[{err}]" if fallback_msg else err
@@ -1311,11 +2188,14 @@ class KaiBackend(QObject):
 
     def _on_broker_finished(self, card_id: str, ok: bool, output: str) -> None:
         card = self._pending_cards.get(card_id)
+        action_id = str((card or {}).get("action_id") or "")
         if card:
             card["status"] = "completed" if ok else "failed"
         self.actionCardUpdated.emit(
             card_id, "completed" if ok else "failed", output, ok
         )
+        if ok and action_id in ("rag_reindex", "voice_model_pull"):
+            QTimer.singleShot(300, self.refreshStatus)
 
     @pyqtSlot(str)
     def cancelAction(self, card_id: str) -> None:

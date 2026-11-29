@@ -91,6 +91,40 @@
           "required": false
         }
       }
+    },
+    "rag_reindex": {
+      "description": "Re-index opt-in local documents (~/Documents, ~/Notes) into the K-AI semantic RAG store.",
+      "cmd": "/usr/libexec/k-ai-ragd",
+      "privileged": false,
+      "args": {
+        "mode": {
+          "type": "enum",
+          "values": [
+            "incremental",
+            "force",
+            "status"
+          ],
+          "required": true
+        }
+      }
+    },
+    "voice_model_pull": {
+      "description": "Download or inspect license-clean offline K-AI voice STT/TTS models.",
+      "cmd": "/usr/bin/kushagra-voice-models",
+      "privileged": false,
+      "args": {
+        "profile": {
+          "type": "enum",
+          "values": [
+            "recommended",
+            "hindi",
+            "bilingual",
+            "tts",
+            "status"
+          ],
+          "required": true
+        }
+      }
     }
   }
 }

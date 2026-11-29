@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
 ---
 name: kushagra-os-dx
-description: Kushagra OS DX (v0.5.0) - Developer Edition built on Kushagra OS Fedora Atomic Kinoite 44 with native VS Code, Podman/Distrobox/Docker opt-in, Homebrew, and Verified Flathub DX tooling.
+description: Kushagra OS DX (v0.6.0) - Developer Edition built on Kushagra OS Fedora Atomic Kinoite 45 with native VS Code, Podman/Distrobox/Docker opt-in, Homebrew, and Verified Flathub DX tooling.
 base-image: ghcr.io/sgunjan2302-hash/kushagra-os
-image-version: 44
+image-version: 45
 
 modules:
   - type: script
@@ -13,6 +13,7 @@ modules:
         # Stage Microsoft VS Code RPM repository cleanly for native `code` installation
         mkdir -p /etc/yum.repos.d
         rpm --import https://packages.microsoft.com/keys/microsoft.asc
+        rpm --import https://packages.microsoft.com/keys/microsoft-2025.asc || true
         cat <<'EOF' > /etc/yum.repos.d/vscode.repo
         [code]
         name=Visual Studio Code
@@ -25,14 +26,14 @@ modules:
         EOF
         chmod 0644 /etc/yum.repos.d/vscode.repo
 
-        # Optionally stage Fedora Docker CE repository if Fedora 44 metadata is live/reachable
+        # Optionally stage Fedora Docker CE repository if Fedora 45 metadata is live/reachable
         ARCH="$(uname -m)"
         if curl -fsSL --retry 3 --connect-timeout 15 --max-time 20 -o /tmp/docker-ce.repo https://download.docker.com/linux/fedora/docker-ce.repo; then
-          if curl -fsSL --connect-timeout 10 --max-time 15 "https://download.docker.com/linux/fedora/44/${ARCH}/stable/repodata/repomd.xml" >/dev/null 2>&1; then
+          if curl -fsSL --connect-timeout 10 --max-time 15 "https://download.docker.com/linux/fedora/45/${ARCH}/stable/repodata/repomd.xml" >/dev/null 2>&1; then
             install -m 0644 /tmp/docker-ce.repo /etc/yum.repos.d/docker-ce.repo
             rpm --import https://download.docker.com/linux/fedora/gpg || true
           else
-            echo "Notice: Docker CE Fedora 44 repo metadata not reachable yet; skipping docker-ce.repo cleanly."
+            echo "Notice: Docker CE Fedora 45 repo metadata not reachable yet; skipping docker-ce.repo cleanly."
           fi
           rm -f /tmp/docker-ce.repo
         else
@@ -69,6 +70,6 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 44 DX (v0.5.0)"
+      PRETTY_NAME: "Kushagra OS 45 DX (v0.6.0)"
 
   - type: signing

@@ -1,0 +1,35 @@
+#%PAM-1.0
+# Kushagra OS (Fedora 45 Kinoite) - plasmalogin PAM stack
+# Derived from upstream Fedora 45 /usr/lib/pam.d/plasmalogin.
+# Ordering invariant:
+#   - pam_kwallet5.so and pam_kwallet.so MUST sit strictly ABOVE pam_gnome_keyring.so
+#     in both auth and session stacks so KDE's ksecretd cleanly unlocks and retains
+#     ownership of org.freedesktop.secrets on Plasma 6 login.
+#   - gnome-keyring-daemon.socket is masked globally in 02-system-tuning.sh so
+#     ksecretd remains the sole org.freedesktop.secrets provider.
+
+auth     [success=done ignore=ignore default=bad] pam_selinux_permit.so
+auth     substack       password-auth
+-auth    optional       pam_kwallet5.so
+-auth    optional       pam_kwallet.so
+-auth    optional       pam_gnome_keyring.so
+-auth    optional       pam_oo7.so
+auth     include        postlogin
+
+account  required       pam_nologin.so
+account  include        password-auth
+
+password include        password-auth
+
+session  required       pam_selinux.so close
+session  required       pam_loginuid.so
+-session optional       pam_ck_connector.so
+session  required       pam_selinux.so open
+session  optional       pam_keyinit.so force revoke
+session  required       pam_namespace.so
+session  include        password-auth
+-session optional       pam_kwallet5.so auto_start
+-session optional       pam_kwallet.so auto_start
+-session optional       pam_gnome_keyring.so auto_start
+-session optional       pam_oo7.so auto_start
+session  include        postlogin

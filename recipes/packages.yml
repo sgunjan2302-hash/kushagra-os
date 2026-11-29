@@ -1,13 +1,24 @@
 type: dnf
+repos:
+  copr:
+    - ublue-os/packages
+  files:
+    - https://negativo17.org/repos/fedora-multimedia.repo
 install:
   skip-unavailable: true
   packages:
     # --- Low-RAM System Survival ---
     - earlyoom
 
-    # --- Indic Typography & Input Method Engine (Fcitx5 + m17n) ---
-    # Note: Additional Noto Indic font packages should be verified on Fedora 44 before adding
+    # --- Universal Blue CLI Helper (ujust on stock Kinoite 45 base) ---
+    - ublue-os-just
+
+    # --- Indic Typography, kmscon Unicode Console & Input Method Engine (Fcitx5 + m17n) ---
     - lohit-devanagari-fonts
+    - google-noto-sans-devanagari-fonts
+    - cascadia-fonts-all
+    - kmscon
+    - kmscon-pango
     - fcitx5
     - fcitx5-m17n
     - m17n-db
@@ -55,23 +66,36 @@ install:
     - python3-pyqt6
     - python3-gobject
 
-    # --- K-AI Hybrid Inference Engine & Multimodal Utilities ---
-    # Note: llama-server (Vulkan+CPU) is built cleanly in Hook 05 without Fedora's ROCm/HIP bloat
+    # --- K-AI Hybrid Inference Engine, Offline Voice & Multimodal Utilities ---
+    # Note: llama-server (Hook 05) and whisper-cli (Hook 07) are built cleanly without ROCm/HIP bloat;
+    # espeak-ng is called strictly out-of-process via CLI subprocess for Kokoro-82M GPLv3 isolation.
     - vulkan-loader
     - vulkan-tools
     - libgomp
+    - onnxruntime
+    - python3-onnxruntime
+    - pipewire-utils
+    - espeak-ng
+    - sqlite
     - tesseract
     - tesseract-langpack-hin
     - spectacle
     - wl-clipboard
 
-    # --- Creator & Dual-Boot Bridges (DaVinci Resolve / WinApps / Windows Reboot) ---
+    # --- Creator, Multimedia Codecs (Negativo17) & Dual-Boot Bridges ---
     - distrobox
     - freerdp
     - qemu-kvm
     - edk2-ovmf
     - efibootmgr
     - ffmpeg
+    - libavcodec
+    - libheif
+    - gstreamer1-plugin-libav
+    - gstreamer1-plugins-bad
+    - gstreamer1-plugins-ugly
+    - libva-intel-media-driver
+    - intel-vaapi-driver
 
     # --- Desktop Utilities & Phone Connectivity ---
     - plasma-firewall

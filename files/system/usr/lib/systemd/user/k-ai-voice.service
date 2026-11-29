@@ -1,0 +1,11 @@
+[Unit]
+Description=Kushagra OS K-AI Offline Hindi/Hinglish Voice Engine
+Requires=k-ai-voice.socket
+After=k-ai-voice.socket pipewire.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/k-ai-voice serve
+Restart=on-failure
+RestartSec=2s
+Slice=app.slice

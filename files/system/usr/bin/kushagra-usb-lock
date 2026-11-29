@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Zero-Dependency Kernel authorized_default BadUSB Port Lock
+# Uses Linux kernel USB root-hub authorized_default (no usbguard dependency) while
+# explicitly keeping already-authorized active HID class 03 keyboards/mice authorized=1.
+
+USB_SYSFS_DIR="${KUSHAGRA_USB_SYSFS_DIR:-/sys/bus/usb/devices}"
+RUN_STATE_DIR="${KUSHAGRA_USB_RUN_DIR:-/run/kushagra-usb-lock}"
+RUN_LOCK_FILE="${RUN_STATE_DIR}/locked"
+PERSIST_LOCK_FILE="${KUSHAGRA_USB_PERSIST_FILE:-/etc/kushagra-usb-lock.locked}"
+UDEV_RULE_PATH="/etc/udev/rules.d/85-kushagra-usb-lock.rules"
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-usb-lock <command> [options]
+
+Commands:
+  lock [--persist]   Block newly plugged USB devices (authorized_default=0) while keeping
+                     already-authorized active HID (03:) keyboards and mice authorized=1.
+  unlock             Allow newly plugged USB devices (authorized_default=1) and remove lock state.
+  status             Show current BadUSB port lock state, root-hub status, and protected HID devices.
+  rule-sync          Synchronize kernel authorized_default and udev rules with current lock state.
+EOF
+}
+
+require_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        echo "ERROR: 'kushagra-usb-lock ${1:-}' requires root privileges (run with sudo)." >&2
+        exit 1
+    fi
+}
+
+is_locked() {
+    [ -e "$RUN_LOCK_FILE" ] || [ -e "$PERSIST_LOCK_FILE" ]
+}
+
+reload_udev() {
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm control --reload 2>/dev/null || true
+    fi
+}
+
+collect_authorized_hid_devices() {
+    # Print sysfs device directory paths of USB devices currently authorized=1 with HID class 03
+    local -A seen_devs=()
+    local iface_dir iface_name dev_name dev_dir cls auth_val
+
+    for iface_dir in "${USB_SYSFS_DIR}"/*:*; do
+        [ -e "$iface_dir" ] || continue
+        [ -r "${iface_dir}/bInterfaceClass" ] || continue
+        cls="$(tr -d '[:space:]' < "${iface_dir}/bInterfaceClass" 2>/dev/null || true)"
+        [ "$cls" = "03" ] || continue
+
+        iface_name="$(basename "$iface_dir")"
+        dev_name="${iface_name%%:*}"
+        dev_dir="${USB_SYSFS_DIR}/${dev_name}"
+        [ -e "$dev_dir" ] || continue
+        [ -r "${dev_dir}/authorized" ] || continue
+
+        auth_val="$(tr -d '[:space:]' < "${dev_dir}/authorized" 2>/dev/null || true)"
+        if [ "$auth_val" = "1" ] && [ -z "${seen_devs[$dev_dir]+x}" ]; then
+            seen_devs["$dev_dir"]=1
+            printf '%s\n' "$dev_dir"
+        fi
+    done
+
+    for dev_dir in "${USB_SYSFS_DIR}"/*; do
+        [ -e "$dev_dir" ] || continue
+        dev_name="$(basename "$dev_dir")"
+        case "$dev_name" in
+            usb*|*:*) continue ;;
+        esac
+        [ -r "${dev_dir}/bDeviceClass" ] || continue
+        [ -r "${dev_dir}/authorized" ] || continue
+        cls="$(tr -d '[:space:]' < "${dev_dir}/bDeviceClass" 2>/dev/null || true)"
+        auth_val="$(tr -d '[:space:]' < "${dev_dir}/authorized" 2>/dev/null || true)"
+        if [ "$cls" = "03" ] && [ "$auth_val" = "1" ] && [ -z "${seen_devs[$dev_dir]+x}" ]; then
+            seen_devs["$dev_dir"]=1
+            printf '%s\n' "$dev_dir"
+        fi
+    done
+}
+
+ensure_hid_devices_authorized() {
+    local dev_dir cur_val parent_dir parent_name
+    local protected_count=0
+
+    for dev_dir in "$@"; do
+        [ -n "$dev_dir" ] || continue
+        [ -e "$dev_dir" ] || continue
+
+        # Ensure ancestor hub/device chain above HID device remains authorized=1
+        local name_part
+        name_part="$(basename "$dev_dir")"
+        while [[ "$name_part" == *.* ]]; do
+            name_part="${name_part%.*}"
+            parent_dir="${USB_SYSFS_DIR}/${name_part}"
+            if [ -w "${parent_dir}/authorized" ]; then
+                cur_val="$(tr -d '[:space:]' < "${parent_dir}/authorized" 2>/dev/null || true)"
+                if [ "$cur_val" != "1" ]; then
+                    printf '1\n' > "${parent_dir}/authorized" 2>/dev/null || true
+                fi
+            fi
+        done
+
+        if [ -r "${dev_dir}/authorized" ]; then
+            cur_val="$(tr -d '[:space:]' < "${dev_dir}/authorized" 2>/dev/null || true)"
+            if [ "$cur_val" != "1" ] && [ -w "${dev_dir}/authorized" ]; then
+                printf '1\n' > "${dev_dir}/authorized"
+            fi
+            cur_val="$(tr -d '[:space:]' < "${dev_dir}/authorized" 2>/dev/null || true)"
+            if [ "$cur_val" = "1" ]; then
+                protected_count=$((protected_count + 1))
+            fi
+        fi
+    done
+
+    echo "$protected_count"
+}
+
+set_root_hubs_authorized_default() {
+    local target_val="$1"
+    local hub updated=0
+
+    for hub in "${USB_SYSFS_DIR}"/usb*; do
+        [ -e "$hub" ] || continue
+        [ -w "${hub}/authorized_default" ] || continue
+        printf '%s\n' "$target_val" > "${hub}/authorized_default"
+        updated=$((updated + 1))
+    done
+
+    echo "$updated"
+}
+
+cmd_lock() {
+    require_root "lock"
+    local persist=0
+    if [ "${1:-}" = "--persist" ]; then
+        persist=1
+    elif [ -n "${1:-}" ]; then
+        echo "ERROR: Unknown option for lock: $1" >&2
+        usage >&2
+        exit 1
+    fi
+
+    mapfile -t active_hids < <(collect_authorized_hid_devices)
+
+    mkdir -p "$RUN_STATE_DIR"
+    chmod 0755 "$RUN_STATE_DIR"
+    printf 'locked=1\n' > "$RUN_LOCK_FILE"
+    chmod 0644 "$RUN_LOCK_FILE"
+
+    if [ "$persist" -eq 1 ]; then
+        mkdir -p "$(dirname "$PERSIST_LOCK_FILE")"
+        printf 'locked=1\n' > "$PERSIST_LOCK_FILE"
+        chmod 0644 "$PERSIST_LOCK_FILE"
+    fi
+
+    local hubs_updated hid_kept
+    hubs_updated="$(set_root_hubs_authorized_default 0)"
+    hid_kept="$(ensure_hid_devices_authorized "${active_hids[@]}")"
+    reload_udev
+
+    echo "[LOCKED] Set authorized_default=0 on ${hubs_updated} USB root hub(s); kept ${hid_kept} active HID (03:) device(s) authorized=1."
+    if [ "$persist" -eq 1 ]; then
+        echo "[INFO] Persistent lock enabled (${PERSIST_LOCK_FILE})."
+    else
+        echo "[INFO] Runtime lock active (${RUN_LOCK_FILE}); clears cleanly on reboot to prevent lockout."
+    fi
+}
+
+cmd_unlock() {
+    require_root "unlock"
+
+    rm -f "$RUN_LOCK_FILE" "$PERSIST_LOCK_FILE"
+    local hubs_updated
+    hubs_updated="$(set_root_hubs_authorized_default 1)"
+    reload_udev
+
+    echo "[UNLOCKED] Set authorized_default=1 on ${hubs_updated} USB root hub(s) and cleared lock markers."
+    if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet usbguard.service 2>/dev/null; then
+        echo "[INFO] usbguard.service is currently active and continues managing its own USBGuard policy."
+    fi
+}
+
+cmd_rule_sync() {
+    require_root "rule-sync"
+
+    mapfile -t active_hids < <(collect_authorized_hid_devices)
+
+    local target_val=1
+    local state_label="UNLOCKED"
+    if is_locked; then
+        target_val=0
+        state_label="LOCKED"
+    fi
+
+    local hubs_updated hid_kept
+    hubs_updated="$(set_root_hubs_authorized_default "$target_val")"
+    if [ "$target_val" -eq 0 ]; then
+        hid_kept="$(ensure_hid_devices_authorized "${active_hids[@]}")"
+    else
+        hid_kept="${#active_hids[@]}"
+    fi
+    reload_udev
+
+    echo "[SYNC] State=${state_label}: synced authorized_default=${target_val} across ${hubs_updated} USB root hub(s); verified ${hid_kept} active HID (03:) device(s) authorized=1."
+}
+
+cmd_status() {
+    echo "=== Kushagra OS BadUSB Port Lock Status ==="
+    if [ -e "$PERSIST_LOCK_FILE" ]; then
+        echo "Lock State: LOCKED (persistent: ${PERSIST_LOCK_FILE})"
+    elif [ -e "$RUN_LOCK_FILE" ]; then
+        echo "Lock State: LOCKED (runtime: ${RUN_LOCK_FILE})"
+    else
+        echo "Lock State: UNLOCKED"
+    fi
+
+    if [ -f "$UDEV_RULE_PATH" ]; then
+        echo "Udev Rule: present (${UDEV_RULE_PATH})"
+    else
+        echo "Udev Rule: missing (${UDEV_RULE_PATH})"
+    fi
+
+    local hub_count=0 locked_hubs=0 val hub_name
+    for hub in "${USB_SYSFS_DIR}"/usb*; do
+        [ -e "$hub" ] || continue
+        [ -r "${hub}/authorized_default" ] || continue
+        hub_count=$((hub_count + 1))
+        hub_name="$(basename "$hub")"
+        val="$(tr -d '[:space:]' < "${hub}/authorized_default" 2>/dev/null || echo "?")"
+        if [ "$val" = "0" ]; then
+            locked_hubs=$((locked_hubs + 1))
+        fi
+        echo "  Hub ${hub_name}: authorized_default=${val}"
+    done
+    if [ "$hub_count" -eq 0 ]; then
+        echo "  USB Root Hubs: none detected under ${USB_SYSFS_DIR}"
+    else
+        echo "Summary: ${locked_hubs}/${hub_count} root hub(s) locked (authorized_default=0)"
+    fi
+
+    mapfile -t active_hids < <(collect_authorized_hid_devices)
+    echo "Active Authorized HID (03:) Devices: ${#active_hids[@]}"
+    local dev_dir prod
+    for dev_dir in "${active_hids[@]}"; do
+        [ -n "$dev_dir" ] || continue
+        prod="$(tr -d '\r\n' < "${dev_dir}/product" 2>/dev/null || echo "USB HID Device")"
+        echo "  - $(basename "$dev_dir"): ${prod} (authorized=1)"
+    done
+}
+
+ACTION="${1:-status}"
+case "$ACTION" in
+    lock)
+        shift || true
+        cmd_lock "$@"
+        ;;
+    unlock)
+        cmd_unlock
+        ;;
+    status)
+        cmd_status
+        ;;
+    rule-sync)
+        cmd_rule_sync
+        ;;
+    -h|--help|help)
+        usage
+        ;;
+    *)
+        echo "ERROR: Unknown command: ${ACTION}" >&2
+        usage >&2
+        exit 1
+        ;;
+esac

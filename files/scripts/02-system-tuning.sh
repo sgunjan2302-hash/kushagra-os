@@ -62,7 +62,11 @@ for cfg in \
     /usr/lib/systemd/user/kushagra-glass-guard.service \
     /usr/lib/systemd/user/k-ai-engine.socket \
     /usr/lib/systemd/user/k-ai-engine.service \
+    /usr/lib/systemd/user/k-ai-voice.socket \
+    /usr/lib/systemd/user/k-ai-voice.service \
+    /usr/lib/systemd/user/k-ai-ragd.service \
     /usr/lib/systemd/system/kushagra-dualboot-detect.service \
+    /usr/lib/systemd/system/kushagra-podman6-migrate.service \
     /usr/lib/tmpfiles.d/kushagra-kavach.conf \
     /usr/share/plymouth/themes/kushagra/kushagra.plymouth \
     /usr/share/plymouth/themes/kushagra/watermark.png \
@@ -72,6 +76,13 @@ for cfg in \
     /usr/share/kushagra-os/kai/actions.json \
     /usr/share/kushagra-os/kai/main.py \
     /usr/share/kushagra-os/kai/Main.qml \
+    /usr/share/kushagra-os/kai/voice_manifest.json \
+    /usr/share/kushagra-os/kai/rag_schema.sql \
+    /usr/share/kushagra-os/kai/rag_parsers.py \
+    /etc/pam.d/plasmalogin \
+    /etc/kmscon/kmscon.conf \
+    /etc/udev/rules.d/85-kushagra-usb-lock.rules \
+    /etc/xdg/baloofilerc \
     /usr/share/kio/servicemenus/kushagra-kavach-scan.desktop \
     /usr/share/kio/servicemenus/kushagra-resolve-convert.desktop \
     /usr/share/applications/kushagra-apkrun.desktop \
@@ -141,6 +152,11 @@ for bin in \
     /usr/bin/kushagra-mok-enroll \
     /usr/bin/kushagra-eac-status \
     /usr/bin/kushagra-eac-mode \
+    /usr/bin/kushagra-usb-lock \
+    /usr/bin/kushagra-voice-models \
+    /usr/libexec/kushagra-podman6-migrate \
+    /usr/libexec/k-ai-voice \
+    /usr/libexec/k-ai-ragd \
     /usr/lib/greenboot/check/required.d/10_kushagra_core.sh \
     /usr/lib/greenboot/check/required.d/20_kushagra_graphics.sh \
     /usr/lib/greenboot/check/wanted.d/10_kushagra_desktop_sanity.sh \
@@ -191,16 +207,25 @@ if [ -z "$(find /usr/lib/modules -maxdepth 4 \( -name 'nvidia.ko*' -o -name 'nvi
     rm -f /usr/lib/bootc/kargs.d/10-kushagra-nvidia.toml
 fi
 
-# Enable K-AI lazy inference socket globally (0 MB idle model RAM; never enable k-ai-engine.service directly)
-# and wire v0.5.0 Verified Flathub + LVFS firmware timer
+# Enable K-AI lazy inference & voice sockets globally (0 MB idle RSS; never enable services directly),
+# keep gnome-keyring-daemon.socket masked so ksecretd owns org.freedesktop.secrets,
+# enable Podman 6 BoltDB->SQLite migration & kmscon with tty5 fbcon rescue.
 if command -v systemctl >/dev/null 2>&1; then
-    systemctl --global enable k-ai-engine.socket 2>/dev/null || true
-    systemctl --global disable k-ai-engine.service 2>/dev/null || true
+    systemctl --global enable k-ai-engine.socket k-ai-voice.socket k-ai-ragd.service 2>/dev/null || true
+    systemctl --global disable k-ai-engine.service k-ai-voice.service 2>/dev/null || true
+    systemctl --global mask gnome-keyring-daemon.socket 2>/dev/null || true
     systemctl enable kushagra-dualboot-detect.service 2>/dev/null || true
     systemctl enable kushagra-flatpak-verified-init.service 2>/dev/null || true
+    systemctl enable kushagra-podman6-migrate.service 2>/dev/null || true
     systemctl unmask fwupd.service 2>/dev/null || true
     systemctl enable fwupd.service fwupd-refresh.timer 2>/dev/null || true
     systemctl --global enable kushagra-fwupd-notify.timer 2>/dev/null || true
+    if [ -f /usr/lib/systemd/system/kmsconvt@.service ]; then
+        mkdir -p /etc/systemd/system
+        ln -sf /usr/lib/systemd/system/kmsconvt@.service /etc/systemd/system/autovt@.service
+        ln -sf /dev/null /etc/systemd/system/kmsconvt@tty5.service
+        systemctl enable getty@tty5.service 2>/dev/null || true
+    fi
 fi
 
 # Refresh desktop & MIME association caches for .exe/.msi WinRun and K-Installer handlers

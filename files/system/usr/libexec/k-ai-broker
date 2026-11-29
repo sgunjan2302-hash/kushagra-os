@@ -183,6 +183,14 @@ def validate_action_request(
     elif action_name == "reboot_windows":
         if validated_args.get("dry_run") is True:
             cmd_argv.append("--dry-run")
+    elif action_name == "rag_reindex":
+        cmd_argv.extend(["--mode", validated_args["mode"], "--json"])
+    elif action_name == "voice_model_pull":
+        profile = validated_args["profile"]
+        if profile == "status":
+            cmd_argv.extend(["status", "--json"])
+        else:
+            cmd_argv.extend(["pull", "--profile", profile, "--json"])
     else:
         raise BrokerValidationError(f"Unhandled action builder for '{action_name}'.")
 

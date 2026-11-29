@@ -1,0 +1,454 @@
+{
+  "version": "1.0",
+  "description": "Kushagra OS v0.6.0 License-Clean Offline Hindi/Hinglish Voice Model Manifest",
+  "policy": {
+    "untuned_whisper_small_forbidden": true,
+    "espeak_ng_isolation": "out-of-process-subprocess-only",
+    "excluded_licenses": [
+      "Non-Commercial",
+      "CC-BY-NC-4.0",
+      "In-Process-GPL-Linking"
+    ],
+    "max_peak_rss_pct_8gb": 71,
+    "sequential_lazy_loading": true
+  },
+  "tiers": {
+    "8gb_standard": {
+      "label": "8 GB Standard Tier",
+      "min_ram_gb": 8,
+      "recommended_models": [
+        "silero-vad-v6.2.3",
+        "ai4bharat-indicconformer-120m-int8",
+        "whisper-hindi-small-ft",
+        "kokoro-82m-q8-onnx"
+      ]
+    },
+    "16gb_pro": {
+      "label": "16 GB Pro Tier",
+      "min_ram_gb": 16,
+      "recommended_models": [
+        "silero-vad-v6.2.3",
+        "ai4bharat-indicconformer-600m-multi-int8",
+        "whisper-hindi-turbo-ft",
+        "kokoro-82m-q8-onnx"
+      ],
+      "optional_models": [
+        "indic-parler-tts-q8-gguf"
+      ]
+    }
+  },
+  "profiles": {
+    "recommended": {
+      "8gb_standard": [
+        "silero-vad-v6.2.3",
+        "ai4bharat-indicconformer-120m-int8",
+        "whisper-hindi-small-ft",
+        "kokoro-82m-q8-onnx"
+      ],
+      "16gb_pro": [
+        "silero-vad-v6.2.3",
+        "ai4bharat-indicconformer-600m-multi-int8",
+        "whisper-hindi-turbo-ft",
+        "kokoro-82m-q8-onnx"
+      ]
+    },
+    "hindi": {
+      "8gb_standard": [
+        "silero-vad-v6.2.3",
+        "ai4bharat-indicconformer-120m-int8",
+        "kokoro-82m-q8-onnx"
+      ],
+      "16gb_pro": [
+        "silero-vad-v6.2.3",
+        "ai4bharat-indicconformer-600m-multi-int8",
+        "kokoro-82m-q8-onnx"
+      ]
+    },
+    "bilingual": {
+      "8gb_standard": [
+        "silero-vad-v6.2.3",
+        "whisper-hindi-small-ft",
+        "kokoro-82m-q8-onnx"
+      ],
+      "16gb_pro": [
+        "silero-vad-v6.2.3",
+        "whisper-hindi-turbo-ft",
+        "kokoro-82m-q8-onnx"
+      ]
+    },
+    "tts": {
+      "8gb_standard": [
+        "kokoro-82m-q8-onnx"
+      ],
+      "16gb_pro": [
+        "kokoro-82m-q8-onnx"
+      ]
+    },
+    "indic-parler": {
+      "8gb_standard": [],
+      "16gb_pro": [
+        "indic-parler-tts-q8-gguf"
+      ]
+    }
+  },
+  "models": {
+    "silero-vad-v6.2.3": {
+      "id": "silero-vad-v6.2.3",
+      "name": "Silero VAD v6.2.3 ONNX",
+      "role": "vad",
+      "backend": "silero-onnx",
+      "license": "MIT",
+      "format": "onnx",
+      "ram_tier": "all",
+      "min_ram_gb": 4,
+      "approx_size_mb": 2.2,
+      "est_peak_rss_mb": 35,
+      "languages": [
+        "multilingual",
+        "hi",
+        "en",
+        "hinglish"
+      ],
+      "opt_in": false,
+      "requires_runtime": [
+        "python3-onnxruntime"
+      ],
+      "upstream_repo": "snakers4/silero-vad",
+      "upstream_tag": "v6.2.3",
+      "notes": "Streaming 16 kHz speech endpointing via Fedora native onnxruntime; unloaded immediately after VAD pass.",
+      "files": [
+        {
+          "filename": "silero_vad.onnx",
+          "url": "https://github.com/snakers4/silero-vad/raw/v6.2.3/src/silero_vad/data/silero_vad.onnx",
+          "sha256": "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+          "required": true,
+          "format": "onnx",
+          "role": "vad"
+        }
+      ]
+    },
+    "ai4bharat-indicconformer-120m-int8": {
+      "id": "ai4bharat-indicconformer-120m-int8",
+      "name": "AI4Bharat IndicConformer-120M INT8 ONNX (Hindi)",
+      "role": "asr",
+      "backend": "indicconformer-onnx",
+      "license": "MIT/CC-BY-4.0",
+      "format": "onnx-int8",
+      "ram_tier": "8gb_standard",
+      "min_ram_gb": 8,
+      "approx_size_mb": 135,
+      "est_peak_rss_mb": 380,
+      "languages": [
+        "hi"
+      ],
+      "opt_in": false,
+      "requires_runtime": [
+        "python3-onnxruntime"
+      ],
+      "upstream_repo": "ai4bharat/indicconformer_stt_hi_hybrid_ctc_rnnt_large",
+      "hf_repo": "trysem/indicconformer-120m-onnx",
+      "hf_subdir": "hi",
+      "hf_tree_discover": true,
+      "notes": "8 GB Standard Tier Hindi Devanagari ASR in INT8 ONNX format via onnxruntime; unloaded immediately after transcription.",
+      "files": [
+        {
+          "filename": "model.onnx",
+          "url": "https://huggingface.co/trysem/indicconformer-120m-onnx/resolve/main/hi/model.onnx",
+          "sha256": null,
+          "required": true,
+          "format": "onnx",
+          "role": "asr_encoder"
+        },
+        {
+          "filename": "vocab.json",
+          "url": "https://huggingface.co/trysem/indicconformer-120m-onnx/resolve/main/hi/vocab.json",
+          "sha256": null,
+          "required": false,
+          "format": "json",
+          "role": "vocab"
+        }
+      ]
+    },
+    "ai4bharat-indicconformer-600m-multi-int8": {
+      "id": "ai4bharat-indicconformer-600m-multi-int8",
+      "name": "AI4Bharat IndicConformer-600M-Multi INT8 ONNX (22 Languages)",
+      "role": "asr",
+      "backend": "indicconformer-onnx",
+      "license": "MIT",
+      "format": "onnx-int8",
+      "ram_tier": "16gb_pro",
+      "min_ram_gb": 16,
+      "approx_size_mb": 640,
+      "est_peak_rss_mb": 980,
+      "languages": [
+        "hi",
+        "bn",
+        "ta",
+        "te",
+        "mr",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or",
+        "as",
+        "ur",
+        "sa",
+        "ne",
+        "mai",
+        "kok",
+        "doi",
+        "brx",
+        "mni",
+        "sat",
+        "ks",
+        "sd"
+      ],
+      "opt_in": false,
+      "requires_runtime": [
+        "python3-onnxruntime"
+      ],
+      "upstream_repo": "ai4bharat/indic-conformer-600m-multilingual",
+      "hf_repo": "yashwork-byte/indic-conformer-600m-int8-onnx",
+      "hf_subdir": "",
+      "hf_tree_discover": true,
+      "notes": "16 GB Pro Tier 22-language Indian ASR in INT8 ONNX format via onnxruntime; unloaded immediately after transcription.",
+      "files": [
+        {
+          "filename": "encoder_int8.onnx",
+          "url": "https://huggingface.co/yashwork-byte/indic-conformer-600m-int8-onnx/resolve/main/encoder_int8.onnx",
+          "sha256": null,
+          "required": true,
+          "format": "onnx",
+          "role": "asr_encoder"
+        }
+      ]
+    },
+    "whisper-hindi-small-ft": {
+      "id": "whisper-hindi-small-ft",
+      "name": "Collabora Hindi/Bilingual Whisper Small FT (whisper.cpp)",
+      "role": "asr",
+      "backend": "whisper.cpp-vulkan",
+      "license": "MIT",
+      "format": "ggml-q5_0",
+      "ram_tier": "8gb_standard",
+      "min_ram_gb": 8,
+      "approx_size_mb": 190,
+      "est_peak_rss_mb": 480,
+      "languages": [
+        "hi",
+        "en",
+        "hinglish"
+      ],
+      "opt_in": false,
+      "fine_tuned": true,
+      "untuned_base_forbidden": true,
+      "never_raw_untuned_small": true,
+      "requires_runtime": [
+        "/usr/bin/whisper-cli"
+      ],
+      "upstream_repo": "collabora/whisper-small-hindi",
+      "hf_repo": "collabora/whisper-small-hindi",
+      "hf_tree_discover": true,
+      "notes": "8 GB Standard Tier bilingual EN+HI/Hinglish ASR via /usr/bin/whisper-cli Vulkan+CPU using Collabora fine-tuned Hindi small weights (NEVER raw untuned Whisper small).",
+      "files": [
+        {
+          "filename": "ggml-whisper-small-hindi-q5_0.bin",
+          "url": "https://huggingface.co/collabora/whisper-small-hindi/resolve/main/ggml-whisper-small-hindi-q5_0.bin",
+          "sha256": null,
+          "required": true,
+          "format": "ggml",
+          "role": "asr_ggml"
+        }
+      ]
+    },
+    "whisper-hindi-turbo-ft": {
+      "id": "whisper-hindi-turbo-ft",
+      "name": "Project Vaani Hindi/Bilingual Whisper Turbo FT (whisper.cpp)",
+      "role": "asr",
+      "backend": "whisper.cpp-vulkan",
+      "license": "MIT",
+      "format": "ggml-q5_0",
+      "ram_tier": "16gb_pro",
+      "min_ram_gb": 16,
+      "approx_size_mb": 1081,
+      "est_peak_rss_mb": 1450,
+      "languages": [
+        "hi",
+        "en",
+        "hinglish"
+      ],
+      "opt_in": false,
+      "fine_tuned": true,
+      "untuned_base_forbidden": true,
+      "never_raw_untuned_small": true,
+      "requires_runtime": [
+        "/usr/bin/whisper-cli"
+      ],
+      "upstream_repo": "ARTPARK-IISc/whisper-large-v3-vaani-hindi",
+      "hf_repo": "JoaoZaokk/whisper-large-v3-vaani-hindi-ggml",
+      "hf_tree_discover": true,
+      "notes": "16 GB Pro Tier bilingual EN+HI/Hinglish ASR via /usr/bin/whisper-cli Vulkan+CPU using Vaani fine-tuned Hindi turbo/large weights (NEVER raw untuned Whisper small).",
+      "files": [
+        {
+          "filename": "ggml-whisper-large-v3-vaani-hindi-q5_0.bin",
+          "url": "https://huggingface.co/JoaoZaokk/whisper-large-v3-vaani-hindi-ggml/resolve/main/ggml-whisper-large-v3-vaani-hindi-q5_0.bin",
+          "sha256": null,
+          "required": true,
+          "format": "ggml",
+          "role": "asr_ggml"
+        }
+      ]
+    },
+    "kokoro-82m-q8-onnx": {
+      "id": "kokoro-82m-q8-onnx",
+      "name": "Kokoro-82M Q8 ONNX (Default Bilingual EN+HI TTS)",
+      "role": "tts",
+      "backend": "kokoro-onnx",
+      "license": "Apache-2.0",
+      "format": "onnx-q8",
+      "ram_tier": "all",
+      "min_ram_gb": 8,
+      "approx_size_mb": 115,
+      "est_peak_rss_mb": 280,
+      "languages": [
+        "en",
+        "hi"
+      ],
+      "default_tts": true,
+      "opt_in": false,
+      "espeak_subprocess_only": true,
+      "requires_runtime": [
+        "python3-onnxruntime",
+        "/usr/bin/espeak-ng"
+      ],
+      "upstream_repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+      "hf_repo": "onnx-community/Kokoro-82M-v1.0-ONNX",
+      "notes": "Default sentence-streaming TTS (Apache 2.0) invoking /usr/bin/espeak-ng strictly out-of-process via subprocess for GPLv3 boundary isolation.",
+      "default_voices": {
+        "hi": "hf_alpha",
+        "en": "af_heart"
+      },
+      "files": [
+        {
+          "filename": "onnx/model_quantized.onnx",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx",
+          "sha256": null,
+          "required": true,
+          "format": "onnx",
+          "role": "tts_model"
+        },
+        {
+          "filename": "tokenizer.json",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/tokenizer.json",
+          "sha256": null,
+          "required": true,
+          "format": "json",
+          "role": "tokenizer"
+        },
+        {
+          "filename": "config.json",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/config.json",
+          "sha256": null,
+          "required": true,
+          "format": "json",
+          "role": "config"
+        },
+        {
+          "filename": "voices/hf_alpha.bin",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/hf_alpha.bin",
+          "sha256": null,
+          "required": true,
+          "format": "bin",
+          "role": "voice"
+        },
+        {
+          "filename": "voices/hf_beta.bin",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/hf_beta.bin",
+          "sha256": null,
+          "required": false,
+          "format": "bin",
+          "role": "voice"
+        },
+        {
+          "filename": "voices/hm_omega.bin",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/hm_omega.bin",
+          "sha256": null,
+          "required": false,
+          "format": "bin",
+          "role": "voice"
+        },
+        {
+          "filename": "voices/af_heart.bin",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_heart.bin",
+          "sha256": null,
+          "required": true,
+          "format": "bin",
+          "role": "voice"
+        },
+        {
+          "filename": "voices/am_adam.bin",
+          "url": "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/am_adam.bin",
+          "sha256": null,
+          "required": false,
+          "format": "bin",
+          "role": "voice"
+        }
+      ]
+    },
+    "indic-parler-tts-q8-gguf": {
+      "id": "indic-parler-tts-q8-gguf",
+      "name": "AI4Bharat Indic Parler-TTS Q8 GGUF (Optional 16 GB Pro TTS)",
+      "role": "tts",
+      "backend": "indic-parler-gguf",
+      "license": "Apache-2.0",
+      "format": "gguf-q8",
+      "ram_tier": "16gb_pro",
+      "min_ram_gb": 16,
+      "approx_size_mb": 880,
+      "est_peak_rss_mb": 1550,
+      "languages": [
+        "hi",
+        "en",
+        "bn",
+        "ta",
+        "te",
+        "mr",
+        "gu",
+        "kn",
+        "ml",
+        "pa",
+        "or",
+        "as",
+        "ur",
+        "sa",
+        "ne",
+        "mai",
+        "kok",
+        "doi",
+        "brx",
+        "mni",
+        "sd"
+      ],
+      "default_tts": false,
+      "opt_in": true,
+      "requires_runtime": [
+        "python3-onnxruntime"
+      ],
+      "upstream_repo": "ai4bharat/indic-parler-tts",
+      "hf_repo": "ai4bharat/indic-parler-tts",
+      "hf_tree_discover": true,
+      "notes": "Optional 16 GB Pro Tier expressive 21-language Indic TTS (Apache 2.0, opt-in download only).",
+      "files": [
+        {
+          "filename": "indic-parler-tts-q8_0.gguf",
+          "url": "https://huggingface.co/ai4bharat/indic-parler-tts/resolve/main/indic-parler-tts-q8_0.gguf",
+          "sha256": null,
+          "required": true,
+          "format": "gguf",
+          "role": "tts_model"
+        }
+      ]
+    }
+  }
+}

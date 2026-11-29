@@ -32,6 +32,11 @@ from PyQt6.QtQml import QQmlApplicationEngine
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 RESERVED_USERS = {"root", "liveuser", "kushagra-oobe", "plasma-setup", "nobody"}
 
+OOBE_DIR = Path(__file__).resolve().parent
+if str(OOBE_DIR) not in sys.path:
+    sys.path.insert(0, str(OOBE_DIR))
+from apply import validate_password_policy
+
 
 def scan_wifi_networks():
     """Query NetworkManager via nmcli for available Wi-Fi networks and connection state."""
@@ -185,6 +190,7 @@ class OobeBackend(QObject):
         self._apply_busy = False
         self._setup_error = ""
         self._workers = []
+        self._pw_cache = None
 
     @pyqtProperty(list, notify=wifiListChanged)
     def wifiList(self):
@@ -224,6 +230,24 @@ class OobeBackend(QObject):
         if u in RESERVED_USERS:
             return f"'{u}' is reserved by the system."
         return ""
+
+    @pyqtSlot(str, result="QVariantMap")
+    @pyqtSlot(str, str, result="QVariantMap")
+    def validatePassword(self, password: str, username: str = "") -> dict:
+        """Validate password against Fedora 45 PAM/pwquality policy (incl. pwscore if present)."""
+        cache_key = (password, username)
+        if self._pw_cache is not None and self._pw_cache[0] == cache_key:
+            return dict(self._pw_cache[1])
+        result = validate_password_policy(password, username, use_pwscore=True)
+        self._pw_cache = (cache_key, result)
+        return dict(result)
+
+    @pyqtSlot()
+    def clearSetupError(self):
+        """Clear displayed setup/PAM error banner when the user edits account fields."""
+        if self._setup_error:
+            self._setup_error = ""
+            self.setupErrorChanged.emit()
 
     @pyqtSlot()
     def scanWifi(self):
@@ -276,8 +300,10 @@ class OobeBackend(QObject):
             self._setup_error = err
             self.setupErrorChanged.emit()
             return
-        if len(password) < 4:
-            self._setup_error = "Password must be at least 4 characters."
+        pw_check = self.validatePassword(password, username)
+        if not pw_check.get("valid", False):
+            err_msg = pw_check.get("errorHi") if language == "hi_IN" else pw_check.get("error")
+            self._setup_error = err_msg or pw_check.get("error") or "Password does not meet security requirements."
             self.setupErrorChanged.emit()
             return
 

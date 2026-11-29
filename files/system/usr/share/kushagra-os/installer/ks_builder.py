@@ -15,7 +15,7 @@ def _check_kname(name: str, role: str) -> str:
 
 
 def build_kickstart(target: dict) -> str:
-    """Build a non-interactive Fedora 44 Kickstart preserving neighbors & enabling Stage 2 OOBE."""
+    """Build a non-interactive Fedora 45 Kickstart preserving neighbors & enabling Stage 2 OOBE."""
     kind = target.get("kind")
     disk_kname = _check_kname(target.get("diskKname", ""), "disk")
     esp_kname = (target.get("espKname") or "").strip()
@@ -190,11 +190,11 @@ mkdir -p /boot/grub2
 rm -f /boot/grub2/grubenv
 grub2-editenv /boot/grub2/grubenv create
 # Case-insensitive search under mounted /boot/efi/EFI for Windows Boot Manager.
-# Verified Fedora 44 UEFI grubx64.efi facts:
+# Verified Fedora 45 UEFI grubx64.efi facts:
 # - keystatus.mod is NOT available in UEFI grubx64.efi (do NOT use keystatus --shift).
 # - In GNU GRUB 2.12, timeout=0 skips keyboard wait so Esc cannot interrupt it;
 #   single-OS uses timeout=1 + timeout_style=hidden so Esc can still open troubleshooting.
-# - chain and part_gpt are built into Fedora 44 grubx64.efi (do NOT force insmod fat).
+# - chain and part_gpt are built into Fedora 45 grubx64.efi (do NOT force insmod fat).
 WIN_EFI_ABS="$(find /boot/efi/EFI -maxdepth 4 -iname 'bootmgfw.efi' -print -quit 2>/dev/null || true)"
 WIN_EFI_REL=""
 if [ -n "$WIN_EFI_ABS" ] && [ -n "$EFI_UUID" ]; then
@@ -221,13 +221,13 @@ function load_video {
 load_video
 set gfxpayload=keep
 
-menuentry "Kushagra OS 44 (${KVER})" --class fedora --class gnu-linux --class gnu --class os {
+menuentry "Kushagra OS 45 (${KVER})" --class fedora --class gnu-linux --class gnu --class os {
     search --no-floppy --fs-uuid --set=root ${GRUB_BOOT_UUID}
     linux ${BOOT_PREFIX}/vmlinuz-${KVER} root=UUID=${ROOT_UUID} rootfstype=btrfs rootflags=subvol=root rw quiet splash rhgb loglevel=3 systemd.show_status=false rd.systemd.show_status=auto rd.udev.log_level=3 udev.log_priority=3 vt.global_cursor_default=0
     initrd ${BOOT_PREFIX}/initramfs-${KVER}.img
 }
 
-menuentry "Kushagra OS 44 (${KVER} · Verbose / Debug Logs)" --class fedora --class gnu-linux --class gnu --class os {
+menuentry "Kushagra OS 45 (${KVER} · Verbose / Debug Logs)" --class fedora --class gnu-linux --class gnu --class os {
     search --no-floppy --fs-uuid --set=root ${GRUB_BOOT_UUID}
     linux ${BOOT_PREFIX}/vmlinuz-${KVER} root=UUID=${ROOT_UUID} rootfstype=btrfs rootflags=subvol=root rw console=tty0 console=ttyS0 systemd.show_status=true
     initrd ${BOOT_PREFIX}/initramfs-${KVER}.img

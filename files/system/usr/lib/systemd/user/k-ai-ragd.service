@@ -1,0 +1,23 @@
+[Unit]
+Description=Kushagra OS K-AI Privacy-First Local Document RAG Daemon
+Documentation=https://github.com/kushagra-os
+ConditionUser=!liveuser
+ConditionUser=!kushagra-oobe
+ConditionKernelCommandLine=!rd.live.image
+After=graphical-session.target k-ai-engine.socket
+Wants=k-ai-engine.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/k-ai-ragd --serve
+Restart=on-failure
+RestartSec=5s
+Nice=15
+IOSchedulingClass=idle
+MemoryMax=768M
+CPUWeight=20
+Slice=background.slice
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

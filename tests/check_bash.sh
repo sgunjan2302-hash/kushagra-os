@@ -17,12 +17,16 @@ for s in \
     files/system/usr/libexec/kushagra-lan-mirror \
     files/system/usr/libexec/kushagra-resolve-setup \
     files/system/usr/libexec/kushagra-winapps-setup \
+    files/system/usr/libexec/kushagra-podman6-migrate \
     files/system/usr/lib/greenboot/check/required.d/*.sh \
     files/system/usr/lib/greenboot/check/wanted.d/*.sh \
     files/system/usr/lib/greenboot/red.d/*.sh \
     files/system/usr/lib/greenboot/green.d/*.sh \
     files/system/usr/lib/systemd/system-generators/kushagra-live-plymouth-generator \
     files/system/usr/share/kushagra-os/livesys/livesys-session-extra; do
+    if head -n1 "$s" | grep -qi "python"; then
+        continue
+    fi
     bash -n "$s"
     echo "PASS bash -n: $s"
 done
@@ -45,14 +49,19 @@ for py in \
     files/system/usr/bin/k-ai-engine \
     files/system/usr/bin/k-ai-followalong \
     files/system/usr/bin/k-ai-ocr \
+    files/system/usr/bin/kushagra-voice-models \
     files/system/usr/libexec/k-ai-broker \
     files/system/usr/libexec/k-ai-krunner \
+    files/system/usr/libexec/k-ai-ragd \
+    files/system/usr/libexec/k-ai-voice \
     files/system/usr/share/kushagra-os/oobe/*.py \
     files/system/usr/share/kushagra-os/installer/*.py \
     files/system/usr/share/kushagra-os/winrun/*.py \
     files/system/usr/share/kushagra-os/apkrun/*.py \
     files/system/usr/share/kushagra-os/kai/*.py \
-    files/system/usr/libexec/kushagra-installer-backend; do
+    files/system/usr/libexec/kushagra-installer-backend \
+    tests/audit_repo.py \
+    tests/e2e_v060_f45.py; do
     "$PY_BIN" -m py_compile "$py"
     echo "PASS py_compile: $py"
 done

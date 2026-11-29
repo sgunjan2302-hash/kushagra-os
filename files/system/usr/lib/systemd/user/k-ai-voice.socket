@@ -1,0 +1,11 @@
+[Unit]
+Description=Kushagra OS K-AI Lazy Voice Engine Socket (127.0.0.1:11436)
+Documentation=https://github.com/kushagra-os
+
+[Socket]
+ListenStream=127.0.0.1:11436
+Accept=no
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

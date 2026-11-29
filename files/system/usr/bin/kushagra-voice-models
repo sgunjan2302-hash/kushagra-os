@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""Kushagra OS Offline Voice Model Manager (kushagra-voice-models).
+
+Manages license-clean offline voice models defined in
+/usr/share/kushagra-os/kai/voice_manifest.json inside
+~/.local/share/k-ai/voice-models (0700), validating SHA256 checksums when
+present and strictly protecting against path traversal and untuned/non-free
+substitutions.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+DEFAULT_MANIFEST_PATH = Path("/usr/share/kushagra-os/kai/voice_manifest.json")
+LOCAL_MANIFEST_FALLBACK = (
+    Path(__file__).resolve().parent.parent / "share" / "kushagra-os" / "kai" / "voice_manifest.json"
+)
+PRO_MIN_RAM_GIB = 14.5
+DOWNLOAD_CHUNK_BYTES = 65536
+NO_MODEL_ERROR = "no model installed — run kushagra-voice-models pull"
+
+
+def get_home_dir() -> str:
+    """Return user home directory while respecting HOME overrides in tests."""
+    env_home = os.environ.get("HOME")
+    if env_home:
+        return env_home
+    return os.path.expanduser("~")
+
+
+def get_voice_models_dir() -> Path:
+    """Return ~/.local/share/k-ai/voice-models (respecting K_AI_VOICE_MODELS_DIR)."""
+    override = os.environ.get("K_AI_VOICE_MODELS_DIR")
+    if override:
+        return Path(override)
+    return Path(get_home_dir()) / ".local" / "share" / "k-ai" / "voice-models"
+
+
+def ensure_models_dir(models_dir: Path | None = None) -> Path:
+    """Create voice models directory with strict 0700 permissions."""
+    base = models_dir if models_dir is not None else get_voice_models_dir()
+    base.mkdir(parents=True, exist_ok=True)
+    for parent_candidate in (base.parent, base):
+        try:
+            os.chmod(parent_candidate, 0o700)
+        except OSError:
+            pass
+    return base
+
+
+def resolve_manifest_path(explicit: str | Path | None = None) -> Path:
+    """Resolve path to voice_manifest.json."""
+    if explicit is not None:
+        return Path(explicit)
+    env_path = os.environ.get("K_AI_VOICE_MANIFEST")
+    if env_path:
+        return Path(env_path)
+    if DEFAULT_MANIFEST_PATH.is_file():
+        return DEFAULT_MANIFEST_PATH
+    if LOCAL_MANIFEST_FALLBACK.is_file():
+        return LOCAL_MANIFEST_FALLBACK
+    return DEFAULT_MANIFEST_PATH
+
+
+def load_manifest(manifest_path: str | Path | None = None) -> dict[str, Any]:
+    """Load and structurally validate voice_manifest.json."""
+    path = resolve_manifest_path(manifest_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Voice manifest not found at {path}")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("models"), dict):
+        raise ValueError(f"Invalid voice manifest schema in {path}")
+    return data
+
+
+def _load_detect_module() -> Any | None:
+    """Locate sibling or installed k-ai-detect module cleanly."""
+    candidates = [
+        Path(__file__).resolve().with_name("k-ai-detect"),
+        Path("/usr/bin/k-ai-detect"),
+    ]
+    which_path = shutil.which("k-ai-detect")
+    if which_path:
+        candidates.insert(0, Path(which_path))
+    for cand in candidates:
+        if cand.is_file():
+            try:
+                loader = importlib.machinery.SourceFileLoader("k_ai_detect", str(cand))
+                spec = importlib.util.spec_from_loader("k_ai_detect", loader)
+                if spec and spec.loader:
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    return mod
+            except Exception:
+                continue
+    return None
+
+
+def detect_hardware_tier(tier_override: str = "auto") -> dict[str, Any]:
+    """Classify host hardware into 8gb_standard vs 16gb_pro."""
+    if tier_override == "standard":
+        return {"voice_tier": "8gb_standard", "ram_gib": 8.0, "tier": 2}
+    if tier_override == "pro":
+        return {"voice_tier": "16gb_pro", "ram_gib": 16.0, "tier": 3}
+
+    profile: dict[str, Any] = {}
+    mod = _load_detect_module()
+    if mod is not None and hasattr(mod, "detect_hardware"):
+        try:
+            profile = mod.detect_hardware()
+        except Exception:
+            profile = {}
+
+    if not profile:
+        detect_bin = shutil.which("k-ai-detect") or "/usr/bin/k-ai-detect"
+        if os.path.isfile(detect_bin):
+            try:
+                proc = subprocess.run(
+                    [sys.executable, detect_bin, "--json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    parsed = json.loads(proc.stdout)
+                    if isinstance(parsed, dict):
+                        profile = parsed
+            except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+                profile = {}
+
+    ram_gib = float(profile.get("ram_gib") or 0.0)
+    k_tier = int(profile.get("tier") or 2)
+    voice_tier = "16gb_pro" if (ram_gib >= PRO_MIN_RAM_GIB or k_tier >= 3) else "8gb_standard"
+    return {
+        "voice_tier": voice_tier,
+        "ram_gib": round(ram_gib, 2),
+        "tier": k_tier,
+    }
+
+
+def _safe_child_path(base_dir: Path, rel_path: str) -> Path:
+    """Resolve a relative path strictly inside base_dir without traversal or symlinks."""
+    if not rel_path or "\x00" in rel_path:
+        raise ValueError(f"Illegal path: {rel_path!r}")
+    norm = rel_path.replace("\\", "/").lstrip("/")
+    parts = [p for p in norm.split("/") if p]
+    if not parts or any(p in (".", "..") for p in parts):
+        raise ValueError(f"Path traversal rejected: {rel_path!r}")
+    base_real = os.path.realpath(base_dir)
+    target = Path(base_real, *parts)
+    if os.path.commonpath([base_real, os.path.realpath(target)]) != base_real:
+        raise ValueError(f"Path escaped base directory: {rel_path!r}")
+    return target
+
+
+def validate_model_id(model_id: str, manifest: dict[str, Any]) -> dict[str, Any]:
+    """Validate that model_id exists in the license-clean manifest."""
+    if not model_id or "/" in model_id or "\\" in model_id or ".." in model_id or "\x00" in model_id:
+        raise ValueError(f"Invalid model id: {model_id!r}")
+    models = manifest.get("models", {})
+    if model_id not in models:
+        raise ValueError(
+            f"Model '{model_id}' is not in approved manifest {resolve_manifest_path()}."
+        )
+    return models[model_id]
+
+
+def sha256_file(path: Path) -> str:
+    """Compute hex SHA256 digest of a file."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fp:
+        while True:
+            chunk = fp.read(DOWNLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_file_magic(path: Path, fmt: str) -> tuple[bool, str]:
+    """Verify basic binary magic/format sanity for downloaded artifacts."""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        return False, f"Cannot stat file: {exc}"
+    if size <= 0:
+        return False, "File is empty (0 bytes)"
+
+    fmt_low = (fmt or "").lower()
+    if fmt_low == "json":
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+            return True, "valid JSON"
+        except Exception as exc:
+            return False, f"Invalid JSON: {exc}"
+
+    try:
+        with open(path, "rb") as fp:
+            head = fp.read(16)
+    except OSError as exc:
+        return False, f"Cannot read header: {exc}"
+
+    if fmt_low == "gguf":
+        if not head.startswith(b"GGUF"):
+            return False, f"Invalid GGUF magic header: {head[:4]!r}"
+    elif fmt_low == "ggml":
+        if not any(head.startswith(m) for m in (b"ggml", b"ggjt", b"ggmf", b"lmgg")):
+            return False, f"Invalid GGML magic header: {head[:4]!r}"
+    elif fmt_low == "onnx":
+        if head.lstrip().startswith(b"<!DOCTYPE") or head.lstrip().startswith(b"<html"):
+            return False, "File appears to be HTML error page instead of ONNX binary"
+        if size < 1024:
+            return False, f"ONNX file suspiciously small ({size} bytes)"
+
+    return True, "ok"
+
+
+def inspect_installed_model(
+    model_id: str,
+    spec: dict[str, Any],
+    models_dir: Path,
+) -> dict[str, Any]:
+    """Inspect installation state and disk usage of a single manifest model."""
+    model_dir = _safe_child_path(models_dir, model_id)
+    receipt_path = model_dir / ".installed.json"
+    installed_files: list[str] = []
+    missing_required: list[str] = []
+    total_bytes = 0
+
+    for fspec in spec.get("files", []):
+        rel = str(fspec.get("filename", ""))
+        req = bool(fspec.get("required", True))
+        if not rel:
+            continue
+        fpath = _safe_child_path(model_dir, rel)
+        if fpath.is_file() and not fpath.is_symlink():
+            installed_files.append(rel)
+            try:
+                total_bytes += fpath.stat().st_size
+            except OSError:
+                pass
+        elif req:
+            missing_required.append(rel)
+
+    # Also discover extra files if pulled via dynamic HF tree discovery
+    if model_dir.is_dir():
+        for item in sorted(model_dir.rglob("*")):
+            if item.is_file() and not item.is_symlink() and item.name != ".installed.json":
+                rel_s = item.relative_to(model_dir).as_posix()
+                if rel_s not in installed_files:
+                    installed_files.append(rel_s)
+                    try:
+                        total_bytes += item.stat().st_size
+                    except OSError:
+                        pass
+
+    receipt: dict[str, Any] = {}
+    if receipt_path.is_file():
+        try:
+            loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                receipt = loaded
+        except (OSError, json.JSONDecodeError):
+            receipt = {}
+
+    has_primary = bool(installed_files) and (not missing_required or bool(receipt.get("files")))
+    return {
+        "id": model_id,
+        "name": spec.get("name", model_id),
+        "role": spec.get("role", "unknown"),
+        "backend": spec.get("backend", "unknown"),
+        "license": spec.get("license", "unknown"),
+        "ram_tier": spec.get("ram_tier", "all"),
+        "opt_in": bool(spec.get("opt_in", False)),
+        "installed": has_primary,
+        "size_mb": round(total_bytes / (1024 * 1024), 2),
+        "files": installed_files,
+        "missing_required": missing_required if not receipt else [],
+        "path": str(model_dir),
+    }
+
+
+def _discover_hf_files(spec: dict[str, Any], timeout: float = 15.0) -> list[dict[str, Any]]:
+    """Query public HuggingFace repo tree to resolve exact artifact URLs if needed."""
+    hf_repo = str(spec.get("hf_repo") or "").strip()
+    if not hf_repo:
+        return []
+    subdir = str(spec.get("hf_subdir") or "").strip("/")
+    api_url = f"https://huggingface.co/api/models/{hf_repo}/tree/main"
+    if subdir:
+        api_url = f"{api_url}/{subdir}"
+    req = urllib.request.Request(
+        api_url,
+        headers={"User-Agent": "kushagra-voice-models/1.0"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status != 200:
+                return []
+            entries = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return []
+
+    if not isinstance(entries, list):
+        return []
+
+    discovered: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("type") != "file":
+            continue
+        rpath = str(entry.get("path") or "")
+        if not rpath or ".." in rpath or rpath.startswith("/"):
+            continue
+        fname = rpath[len(subdir) + 1 :] if subdir and rpath.startswith(subdir + "/") else rpath
+        low = fname.lower()
+        # Enforce fine-tuned / quantized safety: reject raw untuned small or non-GGML/ONNX blobs
+        if "untuned" in low or low in ("ggml-small.bin", "ggml-small.en.bin"):
+            continue
+        if not low.endswith((".onnx", ".onnx.data", ".json", ".txt", ".bin", ".gguf", ".model")):
+            continue
+        fmt = (
+            "gguf"
+            if low.endswith(".gguf")
+            else ("ggml" if low.endswith(".bin") and "whisper" in low else ("onnx" if low.endswith(".onnx") else ("json" if low.endswith(".json") else "bin")))
+        )
+        lfs = entry.get("lfs") if isinstance(entry.get("lfs"), dict) else {}
+        oid_sha = lfs.get("oid") if isinstance(lfs.get("oid"), str) else None
+        discovered.append(
+            {
+                "filename": fname,
+                "url": f"https://huggingface.co/{hf_repo}/resolve/main/{rpath}",
+                "sha256": oid_sha,
+                "required": True,
+                "format": fmt,
+                "role": "discovered",
+            }
+        )
+    return discovered
+
+
+def _download_file(url: str, dest: Path, expected_sha256: str | None, fmt: str) -> tuple[str, int]:
+    """Download URL atomically into dest, verify magic & checksum if present."""
+    if not url.startswith("https://"):
+        raise ValueError(f"Refusing insecure non-HTTPS model URL: {url}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(dest.parent, 0o700)
+    except OSError:
+        pass
+
+    part = dest.with_name(dest.name + ".part")
+    digest = hashlib.sha256()
+    total = 0
+
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "kushagra-voice-models/1.0"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            if resp.status < 200 or resp.status >= 300:
+                raise RuntimeError(f"HTTP {resp.status} downloading {url}")
+            fd = os.open(str(part), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            try:
+                while True:
+                    chunk = resp.read(DOWNLOAD_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    os.write(fd, chunk)
+                    digest.update(chunk)
+                    total += len(chunk)
+            finally:
+                os.close(fd)
+
+        actual_sha = digest.hexdigest()
+        if expected_sha256 and actual_sha.lower() != expected_sha256.lower():
+            raise ValueError(
+                f"SHA256 mismatch for {dest.name}: expected {expected_sha256}, got {actual_sha}"
+            )
+
+        ok_magic, detail = check_file_magic(part, fmt)
+        if not ok_magic:
+            raise ValueError(f"Integrity check failed for {dest.name}: {detail}")
+
+        os.replace(part, dest)
+        try:
+            os.chmod(dest, 0o600)
+        except OSError:
+            pass
+        return actual_sha, total
+    except Exception:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def pull_model(
+    model_id: str,
+    manifest: dict[str, Any],
+    models_dir: Path,
+    from_local: Path | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Pull a single approved model into models_dir/<model_id>."""
+    spec = validate_model_id(model_id, manifest)
+    model_dir = _safe_child_path(models_dir, model_id)
+    file_specs = list(spec.get("files", []))
+
+    if dry_run:
+        return {
+            "id": model_id,
+            "status": "dry_run",
+            "license": spec.get("license"),
+            "ram_tier": spec.get("ram_tier"),
+            "target_dir": str(model_dir),
+            "files": [f.get("filename") for f in file_specs],
+        }
+
+    model_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(model_dir, 0o700)
+    except OSError:
+        pass
+
+    receipt_files: dict[str, dict[str, Any]] = {}
+
+    if from_local is not None:
+        src_root = from_local / model_id if (from_local / model_id).is_dir() else from_local
+        if not src_root.is_dir():
+            raise FileNotFoundError(f"Local model source directory not found: {src_root}")
+        copied = 0
+        for item in sorted(src_root.rglob("*")):
+            if not item.is_file() or item.is_symlink() or item.name == ".installed.json":
+                continue
+            rel = item.relative_to(src_root).as_posix()
+            dest = _safe_child_path(model_dir, rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, dest)
+            os.chmod(dest, 0o600)
+            matched_spec = next((f for f in file_specs if f.get("filename") == rel), {})
+            expected_sha = matched_spec.get("sha256")
+            actual_sha = sha256_file(dest)
+            if expected_sha and actual_sha.lower() != str(expected_sha).lower():
+                dest.unlink(missing_ok=True)
+                raise ValueError(f"SHA256 mismatch importing {rel}")
+            receipt_files[rel] = {
+                "sha256": actual_sha,
+                "size_bytes": dest.stat().st_size,
+                "source": "local",
+            }
+            copied += 1
+        if copied == 0:
+            raise FileNotFoundError(f"No model files found under {src_root}")
+    else:
+        mirror_base = os.environ.get("K_AI_VOICE_MIRROR_URL", "").strip().rstrip("/")
+        downloaded_any = False
+        used_discovery = False
+
+        def _fetch_list(items: list[dict[str, Any]]) -> list[str]:
+            errors: list[str] = []
+            for fspec in items:
+                rel = str(fspec.get("filename", ""))
+                url = str(fspec.get("url", ""))
+                if mirror_base and rel:
+                    url = f"{mirror_base}/{model_id}/{rel}"
+                expected_sha = fspec.get("sha256")
+                fmt = str(fspec.get("format") or "")
+                req_flag = bool(fspec.get("required", True))
+                dest = _safe_child_path(model_dir, rel)
+                try:
+                    actual_sha, size_bytes = _download_file(url, dest, expected_sha, fmt)
+                    receipt_files[rel] = {
+                        "sha256": actual_sha,
+                        "size_bytes": size_bytes,
+                        "url": url,
+                    }
+                except Exception as exc:
+                    if req_flag:
+                        errors.append(f"{rel}: {exc}")
+            return errors
+
+        errs = _fetch_list(file_specs)
+        if errs and spec.get("hf_tree_discover") and not mirror_base:
+            discovered = _discover_hf_files(spec)
+            if discovered:
+                used_discovery = True
+                receipt_files.clear()
+                errs = _fetch_list(discovered)
+
+        if errs:
+            raise RuntimeError(
+                f"Failed to download {model_id} ({'; '.join(errs)}). "
+                f"Check internet connectivity or seed manually with --from-local."
+            )
+        downloaded_any = bool(receipt_files)
+        if not downloaded_any and not used_discovery:
+            raise RuntimeError(f"No downloadable artifacts configured for {model_id}")
+
+    receipt = {
+        "id": model_id,
+        "license": spec.get("license"),
+        "backend": spec.get("backend"),
+        "role": spec.get("role"),
+        "installed_at": datetime.now(timezone.utc).isoformat(),
+        "files": receipt_files,
+    }
+    receipt_path = model_dir / ".installed.json"
+    fd = os.open(str(receipt_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (json.dumps(receipt, indent=2) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+
+    return {
+        "id": model_id,
+        "status": "installed",
+        "license": spec.get("license"),
+        "files": sorted(receipt_files.keys()),
+        "path": str(model_dir),
+    }
+
+
+def verify_models(
+    manifest: dict[str, Any],
+    models_dir: Path,
+    target_id: str | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Verify installed models against manifest SHA256 (when present) and receipts."""
+    models = manifest.get("models", {})
+    if target_id:
+        validate_model_id(target_id, manifest)
+        check_ids = [target_id]
+    else:
+        check_ids = list(models.keys())
+
+    checked: list[dict[str, Any]] = []
+    any_installed = False
+    all_ok = True
+
+    for mid in check_ids:
+        spec = models[mid]
+        info = inspect_installed_model(mid, spec, models_dir)
+        if not info["installed"] and not target_id:
+            continue
+        if not info["installed"] and target_id:
+            all_ok = False
+            checked.append({"id": mid, "ok": False, "error": NO_MODEL_ERROR})
+            continue
+
+        any_installed = True
+        model_dir = _safe_child_path(models_dir, mid)
+        receipt_path = model_dir / ".installed.json"
+        receipt_files: dict[str, Any] = {}
+        if receipt_path.is_file():
+            try:
+                loaded = json.loads(receipt_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("files"), dict):
+                    receipt_files = loaded["files"]
+            except Exception:
+                receipt_files = {}
+
+        file_errors: list[str] = []
+        verified_files: list[str] = []
+        manifest_file_map = {str(f.get("filename")): f for f in spec.get("files", [])}
+
+        for rel in info["files"]:
+            fpath = _safe_child_path(model_dir, rel)
+            fmeta = manifest_file_map.get(rel, {})
+            fmt = str(fmeta.get("format") or (
+                "gguf" if rel.endswith(".gguf") else ("ggml" if rel.endswith(".bin") and "whisper" in rel else ("onnx" if rel.endswith(".onnx") else ("json" if rel.endswith(".json") else "bin")))
+            ))
+            ok_magic, magic_detail = check_file_magic(fpath, fmt)
+            if not ok_magic:
+                file_errors.append(f"{rel}: {magic_detail}")
+                continue
+
+            pinned_sha = fmeta.get("sha256")
+            recorded_sha = (
+                receipt_files.get(rel, {}).get("sha256")
+                if isinstance(receipt_files.get(rel), dict)
+                else None
+            )
+            if pinned_sha or recorded_sha:
+                actual_sha = sha256_file(fpath)
+                if pinned_sha and actual_sha.lower() != str(pinned_sha).lower():
+                    file_errors.append(f"{rel}: manifest SHA256 mismatch")
+                    continue
+                if recorded_sha and actual_sha.lower() != str(recorded_sha).lower():
+                    file_errors.append(f"{rel}: receipt SHA256 mismatch")
+                    continue
+            verified_files.append(rel)
+
+        model_ok = len(file_errors) == 0 and len(verified_files) > 0
+        if not model_ok:
+            all_ok = False
+        checked.append(
+            {
+                "id": mid,
+                "ok": model_ok,
+                "verified_files": verified_files,
+                "errors": file_errors,
+            }
+        )
+
+    if not any_installed and not target_id:
+        return False, {
+            "ok": False,
+            "error": NO_MODEL_ERROR,
+            "models_dir": str(models_dir),
+            "checked": [],
+        }
+
+    return all_ok, {
+        "ok": all_ok,
+        "models_dir": str(models_dir),
+        "checked": checked,
+    }
+
+
+def build_status_report(manifest: dict[str, Any], models_dir: Path) -> dict[str, Any]:
+    """Build hardware-aware status report for installed voice models."""
+    hw = detect_hardware_tier("auto")
+    v_tier = hw["voice_tier"]
+    models = manifest.get("models", {})
+    installed: list[dict[str, Any]] = []
+    all_entries: list[dict[str, Any]] = []
+    for mid, spec in models.items():
+        info = inspect_installed_model(mid, spec, models_dir)
+        all_entries.append(info)
+        if info["installed"]:
+            installed.append(info)
+
+    rec_ids = (
+        manifest.get("profiles", {})
+        .get("recommended", {})
+        .get(v_tier, [])
+    )
+    installed_ids = {m["id"] for m in installed}
+    missing_rec = [mid for mid in rec_ids if mid not in installed_ids]
+
+    return {
+        "ok": True,
+        "active_tier": v_tier,
+        "ram_gib": hw["ram_gib"],
+        "models_dir": str(models_dir),
+        "installed_count": len(installed),
+        "installed_models": installed,
+        "recommended_for_tier": rec_ids,
+        "missing_recommended": missing_rec,
+        "ready": len(installed) > 0,
+        "message": (
+            "Voice models ready."
+            if installed
+            else NO_MODEL_ERROR
+        ),
+    }
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    models_dir = get_voice_models_dir()
+    hw = detect_hardware_tier("auto")
+    entries = [
+        inspect_installed_model(mid, spec, models_dir)
+        for mid, spec in manifest.get("models", {}).items()
+    ]
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "active_tier": hw["voice_tier"],
+                    "models_dir": str(models_dir),
+                    "models": entries,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    print(f"=== Kushagra OS Approved Voice Models (Tier: {hw['voice_tier']}) ===")
+    print(f"Storage: {models_dir}")
+    for e in entries:
+        state = f"installed ({e['size_mb']} MB)" if e["installed"] else "not installed"
+        opt = " [opt-in]" if e["opt_in"] else ""
+        print(f"- {e['id']:40s} | {e['role']:3s} | {e['ram_tier']:12s} | {e['license']:13s} | {state}{opt}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    models_dir = get_voice_models_dir()
+    report = build_status_report(manifest, models_dir)
+    if args.json:
+        print(json.dumps(report, indent=2))
+        return 0
+
+    print("=== Kushagra OS Offline Voice Model Status ===")
+    print(f"Hardware Tier   : {report['active_tier']} ({report['ram_gib']} GiB RAM)")
+    print(f"Models Dir      : {report['models_dir']}")
+    print(f"Installed Count : {report['installed_count']}")
+    if report["installed_models"]:
+        for m in report["installed_models"]:
+            print(f"  * {m['id']} ({m['role']}, {m['license']}, {m['size_mb']} MB)")
+    else:
+        print(f"Status          : {NO_MODEL_ERROR}")
+    if report["missing_recommended"]:
+        print(f"Missing (Tier)  : {', '.join(report['missing_recommended'])}")
+    return 0
+
+
+def cmd_pull(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    models_dir = ensure_models_dir()
+    hw = detect_hardware_tier(args.tier)
+    v_tier = hw["voice_tier"]
+
+    targets: list[str] = []
+    if args.models:
+        for mid in args.models:
+            validate_model_id(mid, manifest)
+            if mid not in targets:
+                targets.append(mid)
+    else:
+        profiles = manifest.get("profiles", {})
+        if args.profile not in profiles:
+            print(f"ERROR: Unknown profile '{args.profile}'.", file=sys.stderr)
+            return 1
+        targets = list(profiles[args.profile].get(v_tier, []))
+
+    if not targets:
+        print(f"No models selected for profile '{args.profile}' on tier '{v_tier}'.", file=sys.stderr)
+        return 1
+
+    from_local = Path(args.from_local).expanduser().resolve() if args.from_local else None
+    results: list[dict[str, Any]] = []
+    failed = False
+
+    for mid in targets:
+        try:
+            res = pull_model(mid, manifest, models_dir, from_local=from_local, dry_run=args.dry_run)
+            results.append(res)
+            if not args.json:
+                print(f"[OK] {mid}: {res['status']} ({res.get('target_dir') or res.get('path')})")
+        except Exception as exc:
+            failed = True
+            results.append({"id": mid, "status": "error", "error": str(exc)})
+            if not args.json:
+                print(f"[FAIL] {mid}: {exc}", file=sys.stderr)
+
+    if args.json:
+        print(
+            json.dumps(
+                {"ok": not failed, "tier": v_tier, "models_dir": str(models_dir), "results": results},
+                indent=2,
+            )
+        )
+    return 1 if failed else 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    models_dir = get_voice_models_dir()
+    ok, report = verify_models(manifest, models_dir, target_id=args.model)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        if not ok and report.get("error"):
+            print(f"ERROR: {report['error']}", file=sys.stderr)
+        for item in report.get("checked", []):
+            if item.get("ok"):
+                print(f"[PASS] {item['id']}: {len(item['verified_files'])} file(s) verified")
+            else:
+                print(f"[FAIL] {item['id']}: {item.get('error') or '; '.join(item.get('errors', []))}", file=sys.stderr)
+    return 0 if ok else 1
+
+
+def cmd_rm(args: argparse.Namespace) -> int:
+    manifest = load_manifest(args.manifest)
+    validate_model_id(args.model_id, manifest)
+    models_dir = get_voice_models_dir()
+    target = _safe_child_path(models_dir, args.model_id)
+    if not target.exists():
+        msg = f"Model '{args.model_id}' is not installed."
+        if args.json:
+            print(json.dumps({"ok": False, "id": args.model_id, "error": msg}, indent=2))
+        else:
+            print(msg, file=sys.stderr)
+        return 1
+    shutil.rmtree(target)
+    if args.json:
+        print(json.dumps({"ok": True, "removed": args.model_id, "models_dir": str(models_dir)}, indent=2))
+    else:
+        print(f"Removed {args.model_id} from {models_dir}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kushagra-voice-models",
+        description="Kushagra OS License-Clean Offline Voice Model Manager.",
+    )
+    parser.add_argument("--manifest", default=None, help="Override path to voice_manifest.json.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_list = sub.add_parser("list", help="List approved license-clean voice models.")
+    p_list.add_argument("--json", action="store_true")
+    p_list.set_defaults(func=cmd_list)
+
+    p_status = sub.add_parser("status", help="Show installed voice models and active hardware tier.")
+    p_status.add_argument("--json", action="store_true")
+    p_status.set_defaults(func=cmd_status)
+
+    p_pull = sub.add_parser("pull", help="Download and verify approved offline voice models.")
+    p_pull.add_argument("models", nargs="*", help="Optional explicit model IDs to pull.")
+    p_pull.add_argument(
+        "--profile",
+        choices=["recommended", "hindi", "bilingual", "tts", "indic-parler"],
+        default="recommended",
+        help="Model profile to install when no explicit IDs are passed.",
+    )
+    p_pull.add_argument(
+        "--tier",
+        choices=["auto", "standard", "pro"],
+        default="auto",
+        help="Target hardware tier (auto detects 8gb_standard vs 16gb_pro).",
+    )
+    p_pull.add_argument(
+        "--from-local",
+        default=None,
+        help="Import pre-downloaded artifacts from a local directory offline.",
+    )
+    p_pull.add_argument("--dry-run", action="store_true")
+    p_pull.add_argument("--json", action="store_true")
+    p_pull.set_defaults(func=cmd_pull)
+
+    p_verify = sub.add_parser("verify", help="Verify installed voice model integrity and checksums.")
+    p_verify.add_argument("model", nargs="?", default=None, help="Optional model ID to verify.")
+    p_verify.add_argument("--json", action="store_true")
+    p_verify.set_defaults(func=cmd_verify)
+
+    p_rm = sub.add_parser("rm", help="Remove an installed voice model to reclaim disk space.")
+    p_rm.add_argument("model_id", help="Manifest model ID to remove.")
+    p_rm.add_argument("--json", action="store_true")
+    p_rm.set_defaults(func=cmd_rm)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

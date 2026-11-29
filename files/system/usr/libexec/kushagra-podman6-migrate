@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS (Fedora 45 / Podman 6.x - FESCo #3530)
+# Migrates legacy Fedora 44 BoltDB container storage (bolt_state.db) to SQLite (db.sql)
+# ONLY when legacy BoltDB markers actually exist. Safe no-op on fresh installs and LiveCD.
+
+CMDLINE_FILE="${KUSHAGRA_PROC_CMDLINE:-/proc/cmdline}"
+ROOTFUL_STORAGE="${KUSHAGRA_PODMAN_ROOT_STORAGE:-/var/lib/containers/storage}"
+VAR_HOME_GLOB_BASE="${KUSHAGRA_VAR_HOME_BASE:-/var/home}"
+ALT_HOME_GLOB_BASE="${KUSHAGRA_ALT_HOME_BASE:-/home}"
+STAMP_DIR="${KUSHAGRA_PODMAN_MIGRATE_STAMP_DIR:-/var/lib/kushagra-podman6-migrated}"
+
+if [ -r "$CMDLINE_FILE" ] && grep -qw "rd.live.image" "$CMDLINE_FILE" 2>/dev/null; then
+    exit 0
+fi
+
+if ! command -v podman >/dev/null 2>&1; then
+    exit 0
+fi
+
+has_legacy_boltdb() {
+    local storage_dir="$1"
+    [ -d "$storage_dir" ] || return 1
+    if [ -f "${storage_dir}/libpod/bolt_state.db" ] || [ -f "${storage_dir}/bolt_state.db" ]; then
+        return 0
+    fi
+    return 1
+}
+
+needs_migration() {
+    local storage_dir="$1"
+    local stamp_file="$2"
+
+    has_legacy_boltdb "$storage_dir" || return 1
+
+    # If SQLite db.sql exists AND our migration stamp is already recorded, skip.
+    # If db.sql does not exist yet (even if stamp was somehow touched), migrate.
+    if { [ -f "${storage_dir}/db.sql" ] || [ -f "${storage_dir}/libpod/db.sql" ]; } && [ -f "$stamp_file" ]; then
+        return 1
+    fi
+    return 0
+}
+
+record_stamp() {
+    local stamp_file="$1"
+    mkdir -p "$STAMP_DIR"
+    chmod 0755 "$STAMP_DIR"
+    printf 'migrated=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo done)" > "$stamp_file"
+    chmod 0644 "$stamp_file"
+}
+
+migrate_rootful() {
+    local stamp_file="${STAMP_DIR}/rootful.done"
+    if ! needs_migration "$ROOTFUL_STORAGE" "$stamp_file"; then
+        return 0
+    fi
+
+    echo "Migrating rootful Podman storage in ${ROOTFUL_STORAGE} from BoltDB to SQLite..."
+    local output=""
+    if output="$(podman system migrate --migrate-db 2>&1)"; then
+        echo "Rootful Podman storage migration completed."
+        record_stamp "$stamp_file"
+    else
+        local rc=$?
+        echo "[WARN] Rootful 'podman system migrate --migrate-db' exited ${rc}: ${output}" >&2
+    fi
+}
+
+migrate_user_home() {
+    local user_home="$1"
+    local storage_dir="${user_home}/.local/share/containers/storage"
+    [ -d "$storage_dir" ] || return 0
+
+    local owner_uid owner_gid owner_name
+    owner_uid="$(stat -c '%u' "$user_home" 2>/dev/null || true)"
+    owner_gid="$(stat -c '%g' "$user_home" 2>/dev/null || true)"
+    if [ -z "$owner_uid" ] || ! [[ "$owner_uid" =~ ^[0-9]+$ ]]; then
+        return 0
+    fi
+    if [ "$owner_uid" -lt 1000 ] || [ "$owner_uid" -ge 65534 ]; then
+        return 0
+    fi
+
+    owner_name="$(getent passwd "$owner_uid" 2>/dev/null | cut -d: -f1 || true)"
+    if [ -z "$owner_name" ] || [ "$owner_name" = "nobody" ] || [ "$owner_name" = "liveuser" ]; then
+        return 0
+    fi
+
+    local stamp_file="${STAMP_DIR}/user-${owner_uid}-${owner_name}.done"
+    if ! needs_migration "$storage_dir" "$stamp_file"; then
+        return 0
+    fi
+
+    echo "Migrating rootless Podman storage for user '${owner_name}' (${storage_dir})..."
+    local tmp_rt
+    tmp_rt="$(mktemp -d "/tmp/kushagra-podman6-mig-${owner_uid}.XXXXXX")"
+    chown "${owner_uid}:${owner_gid}" "$tmp_rt"
+    chmod 0700 "$tmp_rt"
+
+    local output=""
+    if output="$(runuser -u "$owner_name" -- env \
+        HOME="$user_home" \
+        XDG_DATA_HOME="${user_home}/.local/share" \
+        XDG_CONFIG_HOME="${user_home}/.config" \
+        XDG_RUNTIME_DIR="$tmp_rt" \
+        DBUS_SESSION_BUS_ADDRESS="" \
+        podman system migrate --migrate-db 2>&1)"; then
+        echo "Rootless Podman storage migration completed for '${owner_name}'."
+        record_stamp "$stamp_file"
+    else
+        local rc=$?
+        echo "[WARN] Rootless 'podman system migrate --migrate-db' for '${owner_name}' exited ${rc}: ${output}" >&2
+    fi
+
+    rm -rf "$tmp_rt" 2>/dev/null || true
+}
+
+migrate_rootful
+
+SEEN_HOMES=""
+process_home_base() {
+    local base_dir="$1"
+    [ -d "$base_dir" ] || return 0
+    local candidate real_home
+    for candidate in "${base_dir}"/*; do
+        [ -d "$candidate" ] || continue
+        [ -L "$candidate" ] && continue
+        real_home="$(readlink -f "$candidate" 2>/dev/null || echo "$candidate")"
+        case "
+${SEEN_HOMES}
+" in
+            *"
+${real_home}
+"*) continue ;;
+        esac
+        SEEN_HOMES="${SEEN_HOMES}${real_home}"$'\n'
+        migrate_user_home "$real_home"
+    done
+}
+
+process_home_base "$VAR_HOME_GLOB_BASE"
+if [ -d "$ALT_HOME_GLOB_BASE" ] && [ ! -L "$ALT_HOME_GLOB_BASE" ]; then
+    process_home_base "$ALT_HOME_GLOB_BASE"
+fi
+
+exit 0

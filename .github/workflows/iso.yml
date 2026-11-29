@@ -6,7 +6,7 @@ on:
       image_tag:
         description: 'GHCR image tag to package into LiveCD ISO'
         required: true
-        default: '44'
+        default: '45'
         type: string
       image_digest:
         description: 'Exact cryptographic container digest (e.g. sha256:...)'
@@ -57,7 +57,7 @@ jobs:
 
       - name: Pull Target Container Image into Podman Storage
         run: |
-          IMAGE_TAG="${{ github.event.inputs.image_tag || '44' }}"
+          IMAGE_TAG="${{ github.event.inputs.image_tag || '45' }}"
           IMAGE_DIGEST="${{ github.event.inputs.image_digest || '' }}"
           if [ -n "$IMAGE_DIGEST" ]; then
             IMAGE_PULL_REF="ghcr.io/${{ github.repository_owner }}/kushagra-os@${IMAGE_DIGEST}"
@@ -73,7 +73,7 @@ jobs:
       - name: Stage Seekable OCI Directory (/tmp/kushagra-oci)
         run: |
           set -euo pipefail
-          IMAGE_TAG="${{ github.event.inputs.image_tag || '44' }}"
+          IMAGE_TAG="${{ github.event.inputs.image_tag || '45' }}"
           IMAGE_REF="ghcr.io/${{ github.repository_owner }}/kushagra-os:${IMAGE_TAG}"
           sudo rm -rf /tmp/kushagra-oci
           echo "Copying seekable OCI directory from containers-storage:${IMAGE_REF} -> /tmp/kushagra-oci..."
@@ -91,14 +91,14 @@ jobs:
       - name: Ensure Titanoboa Contract Compliance
         run: |
           set -euo pipefail
-          IMAGE_TAG="${{ github.event.inputs.image_tag || '44' }}"
+          IMAGE_TAG="${{ github.event.inputs.image_tag || '45' }}"
           IMAGE_REF="ghcr.io/${{ github.repository_owner }}/kushagra-os:${IMAGE_TAG}"
           echo "Injecting verified Titanoboa contract files into ${IMAGE_REF}..."
 
           # 1. Stage official Fedora signed UEFI binaries (shim + grub2-efi)
           mkdir -p /tmp/efi-staging/boot/efi/EFI/fedora /tmp/efi-staging/boot/efi/EFI/BOOT
           echo "Extracting signed UEFI bootloader binaries via Fedora container..."
-          sudo podman run --rm -v /tmp/efi-staging/boot/efi:/out quay.io/fedora/fedora:44 bash -c '
+          sudo podman run --rm -v /tmp/efi-staging/boot/efi:/out quay.io/fedora/fedora:45 bash -c '
             set -euo pipefail
             dnf install -y shim-x64 grub2-efi-x64
             mkdir -p /out/EFI
@@ -202,11 +202,11 @@ jobs:
                   raise SystemExit("ERROR: Could not find 'function load_video' in Titanoboa build_iso.sh")
 
           # 2. Replace hardcoded set menu_auto_hide=false with Esc-interruptible silent hidden timeout (UEFI grubx64.efi)
-          # Verified Fedora 44 runtime facts:
-          # - keystatus.mod is NOT shipped in Fedora 44 UEFI grubx64.efi, so NEVER use keystatus --shift.
+          # Verified Fedora 45 runtime contract:
+          # - keystatus.mod is NOT shipped in Fedora UEFI grubx64.efi, so NEVER use keystatus --shift.
           # - In GNU GRUB 2.12, timeout=0 skips keyboard polling so Esc cannot interrupt boot.
           # - Keeping iso.yaml timeout: 1 + set timeout_style=hidden + set gfxpayload=keep hides the menu cleanly
-          #   while still letting Esc open the troubleshooting menu (proven on Fedora 44 QEMU).
+          #   while still letting Esc open the troubleshooting menu.
           hidden_grub_block = (
               "set timeout_style=hidden\n"
               "set gfxpayload=keep"
@@ -271,14 +271,14 @@ jobs:
         uses: ublue-os/titanoboa@main
         id: titanoboa
         with:
-          image-ref: ghcr.io/${{ github.repository_owner }}/kushagra-os:${{ github.event.inputs.image_tag || '44' }}
-          iso-dest: ${{ github.workspace }}/KushagraOS-44.iso
+          image-ref: ghcr.io/${{ github.repository_owner }}/kushagra-os:${{ github.event.inputs.image_tag || '45' }}
+          iso-dest: ${{ github.workspace }}/KushagraOS-45.iso
 
       - name: Stage Final ISO to Workspace
         run: |
           set -euo pipefail
           ISO_FILE="${{ steps.titanoboa.outputs.iso-dest }}"
-          DEST_ISO="${{ github.workspace }}/KushagraOS-44.iso"
+          DEST_ISO="${{ github.workspace }}/KushagraOS-45.iso"
           echo "Titanoboa generated ISO at: $ISO_FILE"
           if [ -n "$ISO_FILE" ] && [ -f "$ISO_FILE" ]; then
             if [ "$(realpath "$ISO_FILE")" != "$(realpath -m "$DEST_ISO")" ]; then
@@ -301,17 +301,17 @@ jobs:
       - name: Generate SHA256 Checksum
         run: |
           cd "${{ github.workspace }}"
-          sha256sum KushagraOS-44.iso > KushagraOS-44.iso-CHECKSUM
-          cat KushagraOS-44.iso-CHECKSUM
+          sha256sum KushagraOS-45.iso > KushagraOS-45.iso-CHECKSUM
+          cat KushagraOS-45.iso-CHECKSUM
 
       - name: Upload ISO Artifact to GitHub Actions
         # Stores the generated ISO directly in GitHub Actions artifacts (supported up to 10 GB per artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: KushagraOS-44-iso
+          name: KushagraOS-45-iso
           path: |
-            ${{ github.workspace }}/KushagraOS-44.iso
-            ${{ github.workspace }}/KushagraOS-44.iso-CHECKSUM
+            ${{ github.workspace }}/KushagraOS-45.iso
+            ${{ github.workspace }}/KushagraOS-45.iso-CHECKSUM
           retention-days: 3
           if-no-files-found: error
 
@@ -329,5 +329,5 @@ jobs:
             echo "[SKIP] Cloudflare R2 secrets not configured; skipping ISO upload."
             exit 0
           fi
-          aws s3 cp KushagraOS-44.iso "s3://${R2_BUCKET}/KushagraOS-44.iso" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          aws s3 cp KushagraOS-44.iso-CHECKSUM "s3://${R2_BUCKET}/KushagraOS-44.iso-CHECKSUM" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp KushagraOS-45.iso "s3://${R2_BUCKET}/KushagraOS-45.iso" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          aws s3 cp KushagraOS-45.iso-CHECKSUM "s3://${R2_BUCKET}/KushagraOS-45.iso-CHECKSUM" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"

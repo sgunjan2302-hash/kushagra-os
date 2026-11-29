@@ -356,9 +356,9 @@ devmode:
         echo "Run 'ujust dx-group' to opt into docker/libvirt developer groups and docker.socket."
     else
         echo "To rebase onto Kushagra-DX (native VS Code RPM, Podman/Distrobox/Docker opt-in, Homebrew):"
-        echo "  sudo bootc switch ghcr.io/sgunjan2302-hash/kushagra-os-dx:44"
+        echo "  sudo bootc switch ghcr.io/sgunjan2302-hash/kushagra-os-dx:45"
         echo "For NVIDIA + DX:"
-        echo "  sudo bootc switch ghcr.io/sgunjan2302-hash/kushagra-os-dx-nvidia:44"
+        echo "  sudo bootc switch ghcr.io/sgunjan2302-hash/kushagra-os-dx-nvidia:45"
     fi
 
 # Opt-in developer hardware/container groups (docker, libvirt, incus-admin) & docker.socket
@@ -407,3 +407,19 @@ eac-status *ARGS:
 # Enable, disable, or inspect Linux Anti-Cheat (EAC v2) kernel hardening posture (status|enable|disable)
 eac-mode *ARGS:
     @/usr/bin/kushagra-eac-mode {{ARGS}}
+
+# Manage license-clean offline Hindi/Hinglish Voice models (list|status|pull|verify|rm)
+voice-models *ARGS:
+    @/usr/bin/kushagra-voice-models {{ARGS}}
+
+# Re-index opt-in local documents (~/Documents, ~/Notes) for K-AI semantic RAG search
+rag-reindex *ARGS:
+    @/usr/libexec/k-ai-ragd --reindex {{ARGS}}
+
+# Inspect local K-AI RAG index status, chunk counts, and vector readiness
+rag-status *ARGS:
+    @/usr/libexec/k-ai-ragd --status --json {{ARGS}}
+
+# Toggle or inspect zero-dependency udev BadUSB lock (lock|unlock|status) preserving active HID
+usb-lock *ARGS:
+    @/usr/bin/kushagra-usb-lock {{ARGS}}

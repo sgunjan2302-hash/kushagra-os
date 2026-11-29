@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline native bootc deployment engine for Kushagra OS K-Installer (v0.5.0)."""
+"""Offline native bootc deployment engine for Kushagra OS K-Installer (v0.6.0)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import time
 from typing import Callable
 
 OCI_SOURCE_DIR = "/run/initramfs/live/kushagra-oci"
-DEFAULT_TARGET_IMGREF = "ghcr.io/sgunjan2302-hash/kushagra-os:44"
+DEFAULT_TARGET_IMGREF = "ghcr.io/sgunjan2302-hash/kushagra-os:45"
 SYSROOT_MNT = "/mnt/sysroot"
 INSTALLED_MNT = "/mnt/installed"
 RUN_DIR = "/run/kushagra-installer"
@@ -121,11 +121,11 @@ def _detect_target_imgref() -> str:
             if match:
                 pretty = (match.group(1) or match.group(2) or "").strip()
                 if "DX NVIDIA" in pretty:
-                    return "ghcr.io/sgunjan2302-hash/kushagra-os-dx-nvidia:44"
+                    return "ghcr.io/sgunjan2302-hash/kushagra-os-dx-nvidia:45"
                 if "NVIDIA" in pretty:
-                    return "ghcr.io/sgunjan2302-hash/kushagra-os-nvidia:44"
+                    return "ghcr.io/sgunjan2302-hash/kushagra-os-nvidia:45"
                 if re.search(r"\bDX\b", pretty):
-                    return "ghcr.io/sgunjan2302-hash/kushagra-os-dx:44"
+                    return "ghcr.io/sgunjan2302-hash/kushagra-os-dx:45"
         except OSError:
             pass
     return DEFAULT_TARGET_IMGREF

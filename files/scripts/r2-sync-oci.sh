@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Kushagra OS Zero-Egress OCI Mirror Sync (Cloudflare R2)
 # Usage: r2-sync-oci.sh <image-ref>
-# Example: r2-sync-oci.sh ghcr.io/sgunjan2302-hash/kushagra-os:44
+# Example: r2-sync-oci.sh ghcr.io/sgunjan2302-hash/kushagra-os:45
 # Cleanly skips (exit 0) if R2 credentials are unset/empty.
 
 if [ "$#" -lt 1 ] || [ -z "${1:-}" ]; then

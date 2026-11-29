@@ -89,6 +89,16 @@ Window {
         return -1
     }
 
+    function parseCitations(rawJson) {
+        if (!rawJson || rawJson.length === 0) return []
+        try {
+            var parsed = JSON.parse(rawJson)
+            return Array.isArray(parsed) ? parsed : []
+        } catch (e) {
+            return []
+        }
+    }
+
     function scrollToBottom() {
         Qt.callLater(function() {
             if (chatView.count > 0) {
@@ -114,7 +124,8 @@ Window {
                 "requiresPolkit": Boolean(msg.requiresPolkit),
                 "cardStatus": msg.cardStatus || "",
                 "cardOutput": msg.cardOutput || "",
-                "cardOk": msg.cardOk === undefined ? true : Boolean(msg.cardOk)
+                "cardOk": msg.cardOk === undefined ? true : Boolean(msg.cardOk),
+                "citationsJson": msg.citationsJson || "[]"
             })
             root.scrollToBottom()
         }
@@ -124,6 +135,14 @@ Window {
             if (idx >= 0) {
                 chatModel.setProperty(idx, "text", newText)
                 chatModel.setProperty(idx, "streaming", streaming)
+                root.scrollToBottom()
+            }
+        }
+
+        function onMessageCitationsUpdated(msgId, citationsJson) {
+            var idx = root.findMessageIndex(msgId)
+            if (idx >= 0) {
+                chatModel.setProperty(idx, "citationsJson", citationsJson)
                 root.scrollToBottom()
             }
         }
@@ -140,6 +159,17 @@ Window {
 
         function onMessagesCleared() {
             chatModel.clear()
+        }
+
+        function onVoiceTranscriptReady(text) {
+            if (text && text.length > 0) {
+                if (promptInput.text.trim().length > 0) {
+                    promptInput.text = promptInput.text.trim() + " " + text
+                } else {
+                    promptInput.text = text
+                }
+                promptInput.forceActiveFocus()
+            }
         }
     }
 
@@ -255,7 +285,7 @@ Window {
                 }
             }
 
-            // Live Model Tier Badge + Engine / Idle RAM status strip
+            // Live Model Tier Badge + Engine / Voice / RAG status strip
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: statusCol.implicitHeight + 16
@@ -347,6 +377,52 @@ Window {
                         }
                     }
 
+                    // Voice & Local RAG Compact Status Pills
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            radius: 7
+                            implicitHeight: 22
+                            color: "#12FFFFFF"
+                            border.color: kaiBackend.voiceOnline ? (kaiBackend.voiceAsrReady ? "#4422C55E" : "#44F59E0B") : "#28FFFFFF"
+                            border.width: 1
+
+                            Text {
+                                anchors.fill: parent
+                                anchors.leftMargin: 7
+                                anchors.rightMargin: 7
+                                verticalAlignment: Text.AlignVCenter
+                                text: kaiBackend.voiceStatusText
+                                color: kaiBackend.voiceOnline ? "#CBD5E1" : "#94A3B8"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            radius: 7
+                            implicitHeight: 22
+                            color: "#12FFFFFF"
+                            border.color: kaiBackend.ragOnline ? "#4438BDF8" : "#28FFFFFF"
+                            border.width: 1
+
+                            Text {
+                                anchors.fill: parent
+                                anchors.leftMargin: 7
+                                anchors.rightMargin: 7
+                                verticalAlignment: Text.AlignVCenter
+                                text: kaiBackend.ragStatusText
+                                color: kaiBackend.ragOnline ? "#CBD5E1" : "#94A3B8"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+
                     // Hardware summary / offline engine quick action
                     RowLayout {
                         Layout.fillWidth: true
@@ -410,8 +486,8 @@ Window {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
                         text: root.isHindi
-                              ? "हिन्दी, Hinglish या English में पूछें। सिस्टम एक्शन (/dns, /layout, /health, /scan) चलाने से पहले हमेशा आपकी स्पष्ट अनुमति ली जाएगी।"
-                              : "Ask in English, Hindi, or Hinglish. System commands (/dns, /layout, /health, /scan, /glass) always require your explicit Approve & Run click."
+                              ? "हिन्दी, Hinglish या English में लिखें या बोलें। 'Ask My Docs' चालू करके ~/Documents व ~/Notes से संदर्भ पाएं।"
+                              : "Ask or speak in English, Hindi, or Hinglish. Toggle 'Ask My Docs' for cited answers from ~/Documents & ~/Notes."
                         color: "#94A3B8"
                         font.pixelSize: 12
                     }
@@ -439,11 +515,12 @@ Window {
                             return bubbleRect.implicitHeight
                         }
 
-                        // 1. Standard User / Assistant Chat Bubble
+                        // 1. Standard User / Assistant Chat Bubble (+ Page-Cited RAG Chips & Speak Button)
                         Rectangle {
                             id: bubbleRect
                             visible: model.msgType === "chat"
-                            width: Math.min(rowDelegate.width - 14, Math.max(150, naturalWidthProbe.implicitWidth + 28))
+                            property var citedSources: root.parseCitations(model.citationsJson)
+                            width: Math.min(rowDelegate.width - 14, Math.max(165, Math.max(naturalWidthProbe.implicitWidth + 28, citedSources.length > 0 ? 290 : 0)))
                             anchors.right: model.role === "user" ? parent.right : undefined
                             anchors.left: model.role !== "user" ? parent.left : undefined
                             implicitHeight: msgCol.implicitHeight + 18
@@ -465,15 +542,34 @@ Window {
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 anchors.margins: 9
-                                spacing: 4
+                                spacing: 5
 
-                                Text {
-                                    text: model.role === "user"
-                                          ? (root.isHindi ? "आप" : "You")
-                                          : (model.streaming ? "K-AI • ..." : "K-AI")
-                                    color: model.role === "user" ? "#FFBD73" : "#34D399"
-                                    font.pixelSize: 10
-                                    font.weight: Font.Bold
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: model.role === "user"
+                                              ? (root.isHindi ? "आप" : "You")
+                                              : (model.streaming ? "K-AI • ..." : "K-AI")
+                                        color: model.role === "user" ? "#FFBD73" : "#34D399"
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                    }
+
+                                    GlassButton {
+                                        visible: model.role === "assistant" && !model.streaming && model.text.length > 0
+                                        enabled: !kaiBackend.ttsSpeaking
+                                        text: kaiBackend.ttsSpeaking ? "🔊..." : "🔊"
+                                        implicitHeight: 20
+                                        implicitWidth: 28
+                                        leftPadding: 2
+                                        rightPadding: 2
+                                        topPadding: 0
+                                        bottomPadding: 0
+                                        onClicked: kaiBackend.speakText(model.text)
+                                    }
                                 }
 
                                 TextEdit {
@@ -486,6 +582,42 @@ Window {
                                     color: "#F8FAFC"
                                     selectionColor: "#66FF9933"
                                     font.pixelSize: 13
+                                }
+
+                                // Page-Cited RAG Chips (`filename.pdf · p.N`)
+                                Flow {
+                                    visible: bubbleRect.citedSources.length > 0
+                                    Layout.fillWidth: true
+                                    spacing: 5
+
+                                    Repeater {
+                                        model: bubbleRect.citedSources
+
+                                        delegate: Button {
+                                            required property var modelData
+                                            implicitHeight: 22
+                                            leftPadding: 8
+                                            rightPadding: 8
+                                            topPadding: 2
+                                            bottomPadding: 2
+                                            hoverEnabled: true
+                                            text: "📄 " + (modelData.label || (modelData.filename + " · p." + modelData.page))
+                                            onClicked: kaiBackend.openRagSource(modelData.path || "")
+                                            background: Rectangle {
+                                                radius: 11
+                                                color: parent.hovered ? "#3338BDF8" : "#1C38BDF8"
+                                                border.color: parent.hovered ? "#38BDF8" : "#5538BDF8"
+                                                border.width: 1
+                                            }
+                                            contentItem: Text {
+                                                text: parent.text
+                                                color: "#BAE6FD"
+                                                font.pixelSize: 10
+                                                font.weight: Font.Medium
+                                                verticalAlignment: Text.AlignVCenter
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -690,7 +822,84 @@ Window {
                 }
             }
 
-            // Quick Slash Command Chips
+            // Voice & RAG Mode Toggles ("Ask My Docs", Voice Lang, TTS Read-Aloud)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Button {
+                    id: askDocsBtn
+                    implicitHeight: 26
+                    leftPadding: 10
+                    rightPadding: 10
+                    hoverEnabled: true
+                    text: (kaiBackend.askMyDocs ? "✓ " : "") + (root.isHindi ? "मेरे दस्तावेज़ (RAG)" : "Ask My Docs")
+                    onClicked: kaiBackend.setAskMyDocs(!kaiBackend.askMyDocs)
+                    background: Rectangle {
+                        radius: 13
+                        color: kaiBackend.askMyDocs ? "#3338BDF8" : (askDocsBtn.hovered ? "#22FFFFFF" : "#14FFFFFF")
+                        border.color: kaiBackend.askMyDocs ? "#38BDF8" : "#2DFFFFFF"
+                        border.width: 1
+                    }
+                    contentItem: Text {
+                        text: askDocsBtn.text
+                        color: kaiBackend.askMyDocs ? "#BAE6FD" : "#E2E8F0"
+                        font.pixelSize: 11
+                        font.weight: kaiBackend.askMyDocs ? Font.Bold : Font.Medium
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                Button {
+                    id: ttsToggleBtn
+                    implicitHeight: 26
+                    leftPadding: 10
+                    rightPadding: 10
+                    hoverEnabled: true
+                    text: (kaiBackend.ttsAutoRead ? "🔊 " : "🔇 ") + (root.isHindi ? "बोलकर सुनें" : "Read Aloud")
+                    onClicked: kaiBackend.setTtsAutoRead(!kaiBackend.ttsAutoRead)
+                    background: Rectangle {
+                        radius: 13
+                        color: kaiBackend.ttsAutoRead ? "#2E22C55E" : (ttsToggleBtn.hovered ? "#22FFFFFF" : "#14FFFFFF")
+                        border.color: kaiBackend.ttsAutoRead ? "#22C55E" : "#2DFFFFFF"
+                        border.width: 1
+                    }
+                    contentItem: Text {
+                        text: ttsToggleBtn.text
+                        color: kaiBackend.ttsAutoRead ? "#BBF7D0" : "#CBD5E1"
+                        font.pixelSize: 11
+                        font.weight: kaiBackend.ttsAutoRead ? Font.Bold : Font.Medium
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    id: voiceLangBtn
+                    implicitHeight: 26
+                    leftPadding: 9
+                    rightPadding: 9
+                    hoverEnabled: true
+                    text: "🌐 " + kaiBackend.voiceLang.toUpperCase()
+                    onClicked: kaiBackend.cycleVoiceLang()
+                    background: Rectangle {
+                        radius: 13
+                        color: voiceLangBtn.hovered ? "#22FFFFFF" : "#12FFFFFF"
+                        border.color: "#2DFFFFFF"
+                        border.width: 1
+                    }
+                    contentItem: Text {
+                        text: voiceLangBtn.text
+                        color: "#CBD5E1"
+                        font.pixelSize: 10
+                        font.weight: Font.Medium
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+
+            // Quick Slash Command Chips (including rag_reindex and voice_model_pull)
             Flickable {
                 Layout.fillWidth: true
                 implicitHeight: 28
@@ -702,7 +911,21 @@ Window {
                     spacing: 6
 
                     Repeater {
-                        model: ["/health", "/dns status", "/dns on", "/layout classic", "/layout floating", "/glass status", "/scan", "/convert", "/windows --dry-run"]
+                        model: [
+                            "/health",
+                            "/rag_reindex incremental",
+                            "/rag_reindex status",
+                            "/voice_model_pull recommended",
+                            "/voice_model_pull status",
+                            "/dns status",
+                            "/dns on",
+                            "/layout classic",
+                            "/layout floating",
+                            "/glass status",
+                            "/scan",
+                            "/convert",
+                            "/windows --dry-run"
+                        ]
 
                         delegate: Button {
                             required property string modelData
@@ -731,6 +954,48 @@ Window {
                                 verticalAlignment: Text.AlignVCenter
                             }
                         }
+                    }
+                }
+            }
+
+            // Live Hindi/Hinglish Voice Recording / Transcript Preview Banner
+            Rectangle {
+                visible: kaiBackend.voiceRecording || kaiBackend.voiceBusy || kaiBackend.voiceTranscriptPreview.length > 0
+                Layout.fillWidth: true
+                implicitHeight: 32
+                radius: 9
+                color: kaiBackend.voiceRecording ? "#2AEF4444" : "#22FF9933"
+                border.color: kaiBackend.voiceRecording ? "#EF4444" : "#66FF9933"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 6
+                    spacing: 8
+
+                    Rectangle {
+                        width: 8
+                        height: 8
+                        radius: 4
+                        color: kaiBackend.voiceRecording ? "#EF4444" : "#FF9933"
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: kaiBackend.voiceTranscriptPreview
+                        color: "#F8FAFC"
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                    }
+
+                    GlassButton {
+                        visible: !kaiBackend.voiceRecording && !kaiBackend.voiceBusy
+                        text: "✕"
+                        implicitWidth: 24
+                        implicitHeight: 22
+                        leftPadding: 0
+                        rightPadding: 0
+                        onClicked: kaiBackend.clearVoicePreview()
                     }
                 }
             }
@@ -787,8 +1052,8 @@ Window {
                     TextArea {
                         id: promptInput
                         placeholderText: root.isHindi
-                            ? "संदेश लिखें या /health, /dns, /layout कमांड दें..."
-                            : "Ask in English / Hindi / Hinglish, or type /health, /dns, /layout..."
+                            ? "संदेश लिखें, माइक दबाएं या /health, /rag_reindex दें..."
+                            : "Ask in English / Hindi / Hinglish, use Mic, or /health..."
                         placeholderTextColor: "#64748B"
                         color: "#FFFFFF"
                         font.pixelSize: 13
@@ -808,16 +1073,47 @@ Window {
                 }
             }
 
-            // Bottom Action Toolbar: User-Triggered Read Screen (OCR) + Clear + Send
+            // Bottom Action Toolbar: Push-to-Talk Mic + Read Screen (OCR) + Clear + Send
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 6
+
+                Button {
+                    id: pttBtn
+                    implicitHeight: 34
+                    leftPadding: 10
+                    rightPadding: 10
+                    hoverEnabled: true
+                    enabled: !kaiBackend.voiceBusy && !kaiBackend.chatBusy
+                    text: kaiBackend.voiceRecording
+                          ? (root.isHindi ? "⏹ रोकें" : "⏹ Stop")
+                          : (kaiBackend.voiceBusy
+                             ? (root.isHindi ? "लिख रहा..." : "STT...")
+                             : (root.isHindi ? "🎙 बोलें" : "🎙 Mic"))
+                    onClicked: kaiBackend.toggleVoiceRecording()
+                    background: Rectangle {
+                        radius: 9
+                        color: kaiBackend.voiceRecording
+                               ? (pttBtn.hovered ? "#DC2626" : "#EF4444")
+                               : (pttBtn.hovered ? "#24FFFFFF" : "#15FFFFFF")
+                        border.color: kaiBackend.voiceRecording ? "#FCA5A5" : "#30FFFFFF"
+                        border.width: 1
+                    }
+                    contentItem: Text {
+                        text: pttBtn.text
+                        font.pixelSize: 12
+                        font.weight: kaiBackend.voiceRecording ? Font.Bold : Font.Medium
+                        color: !pttBtn.enabled ? "#64748B" : "#FFFFFF"
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
 
                 GlassButton {
                     enabled: !kaiBackend.ocrBusy
                     text: kaiBackend.ocrBusy
                           ? (root.isHindi ? "OCR जारी..." : "Reading...")
-                          : (root.isHindi ? "स्क्रीन पढ़ें (OCR)" : "Read Screen (OCR)")
+                          : (root.isHindi ? "स्क्रीन OCR" : "Read Screen")
                     onClicked: kaiBackend.triggerOcr()
                 }
 
