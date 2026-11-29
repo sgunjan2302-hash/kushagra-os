@@ -148,7 +148,11 @@ def build_guest_verification_script() -> str:
             OTP_JSON="$(su_run "$OTP_BIN" --self-test "$OTP_SMS" --json </dev/null 2>/dev/null)" && OTP_RC=0 || OTP_RC=$?
         fi
         echo "# OTP_JSON_START"
-        printf '%s\\n' "${{OTP_JSON:-{{}}}}"
+        if [ -n "$OTP_JSON" ]; then
+            printf '%s\\n' "$OTP_JSON"
+        else
+            echo "{{}}"
+        fi
         echo "# OTP_JSON_END"
         echo "OTP_RC=${{OTP_RC}}"
 
