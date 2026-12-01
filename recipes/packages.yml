@@ -16,6 +16,7 @@ install:
     # --- Indic Typography, kmscon Unicode Console & Input Method Engine (Fcitx5 + m17n) ---
     - lohit-devanagari-fonts
     - google-noto-sans-devanagari-fonts
+    - rsms-inter-fonts
     - cascadia-fonts-all
     - kmscon
     - kmscon-pango
@@ -71,8 +72,10 @@ install:
     - libblockdev-dm
     - partitionmanager
 
-    # --- Custom First-Boot OOBE & K-AI UI/D-Bus (Qt6/QML + Gio DBus) ---
+    # --- Custom First-Boot OOBE & K-AI UI/D-Bus (Qt6/QML + Kirigami + Gio DBus) ---
     - python3-pyqt6
+    - kf6-kirigami
+    - kf6-qqc2-desktop-style
     - python3-gobject
 
     # --- K-AI Hybrid Inference Engine, Offline Voice & Multimodal Utilities ---

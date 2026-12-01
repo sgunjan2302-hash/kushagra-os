@@ -28,6 +28,8 @@ modules:
       - 07-build-whisper-vulkan.sh
       - 09-install-rag-python-deps.sh
       - 09-configure-composefs-uki.sh
+      - 10-build-panel-colorizer.sh
+      - 11-fix-distrobox-podman6.sh
 
   - type: systemd
     system:
@@ -53,7 +55,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 45 (v0.8.0)"
+      PRETTY_NAME: "Kushagra OS 45 (v0.9.0)"
       DEFAULT_HOSTNAME: "kushagra-pc"
       HOME_URL: "https://github.com/kushagra-os"
       SUPPORT_URL: "https://github.com/kushagra-os/kushagra-os/issues"

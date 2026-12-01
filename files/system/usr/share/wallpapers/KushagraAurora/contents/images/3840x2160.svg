@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
+  <defs>
+    <linearGradient id="auroraBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#07122E"/>
+      <stop offset="45%" stop-color="#0C2356"/>
+      <stop offset="100%" stop-color="#091B42"/>
+    </linearGradient>
+    <radialGradient id="indigoGlow" cx="24%" cy="22%" r="62%">
+      <stop offset="0%" stop-color="#3754C8" stop-opacity="0.58"/>
+      <stop offset="55%" stop-color="#1E3A8A" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0A193D" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cyanGlow" cx="72%" cy="32%" r="58%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.46"/>
+      <stop offset="48%" stop-color="#0EA5E9" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#0C2356" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="azureSweep" cx="52%" cy="68%" r="64%">
+      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.44"/>
+      <stop offset="60%" stop-color="#1D4ED8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#07122E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbonOne" x1="0%" y1="65%" x2="100%" y2="25%">
+      <stop offset="0%" stop-color="#1E40AF" stop-opacity="0.06"/>
+      <stop offset="38%" stop-color="#38BDF8" stop-opacity="0.26"/>
+      <stop offset="72%" stop-color="#4F46E5" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.05"/>
+    </linearGradient>
+    <linearGradient id="ribbonTwo" x1="10%" y1="90%" x2="90%" y2="10%">
+      <stop offset="0%" stop-color="#0F2A6B" stop-opacity="0.04"/>
+      <stop offset="45%" stop-color="#06B6D4" stop-opacity="0.20"/>
+      <stop offset="80%" stop-color="#3B82F6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0.02"/>
+    </linearGradient>
+  </defs>
+  <rect width="3840" height="2160" fill="url(#auroraBase)"/>
+  <rect width="3840" height="2160" fill="url(#indigoGlow)"/>
+  <rect width="3840" height="2160" fill="url(#cyanGlow)"/>
+  <rect width="3840" height="2160" fill="url(#azureSweep)"/>
+  <path d="M-120,1480 C560,1040 1240,1260 1980,860 C2640,500 3220,760 3960,420 L3960,2160 L-120,2160 Z" fill="url(#ribbonOne)"/>
+  <path d="M-120,1740 C720,1360 1440,1520 2180,1140 C2860,790 3420,980 3960,680 L3960,2160 L-120,2160 Z" fill="url(#ribbonTwo)"/>
+</svg>

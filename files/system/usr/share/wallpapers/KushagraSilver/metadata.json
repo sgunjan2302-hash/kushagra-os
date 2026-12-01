@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS"
+            }
+        ],
+        "Description": "Calm neutral platinum, cool slate mist, and soft pearl Mica gradient",
+        "Id": "KushagraSilver",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Kushagra Silver"
+    }
+}

@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS v0.9.0: Podman 6.2 + Fedora 45 composefs Distrobox compatibility wrapper.
+# Normalizes trailing `:ro:rslave` / `:rw:rslave` volume mount options emitted by
+# distrobox into comma-separated Podman 6.2 syntax (`:ro,rslave` / `:rw,rslave`),
+# while preserving all other arguments verbatim.
+
+COMPAT_BIN_DIR="/usr/libexec/kushagra-podman-compat-bin"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+_NORM_SPEC=""
+normalize_volume_spec() {
+    local spec="$1"
+    case "$spec" in
+        *:ro:rslave)
+            _NORM_SPEC="${spec%:ro:rslave}:ro,rslave"
+            ;;
+        *:rw:rslave)
+            _NORM_SPEC="${spec%:rw:rslave}:rw,rslave"
+            ;;
+        *)
+            _NORM_SPEC="$spec"
+            ;;
+    esac
+}
+
+NORMALIZED_ARGS=()
+normalize_podman_args() {
+    NORMALIZED_ARGS=()
+    local passthrough=0
+    while [ "$#" -gt 0 ]; do
+        local arg="$1"
+        shift
+        if [ "$passthrough" -eq 1 ]; then
+            NORMALIZED_ARGS+=("$arg")
+            continue
+        fi
+        case "$arg" in
+            --)
+                NORMALIZED_ARGS+=("--")
+                passthrough=1
+                ;;
+            -v|--volume)
+                NORMALIZED_ARGS+=("$arg")
+                if [ "$#" -gt 0 ]; then
+                    normalize_volume_spec "$1"
+                    NORMALIZED_ARGS+=("$_NORM_SPEC")
+                    shift
+                fi
+                ;;
+            -v=*)
+                normalize_volume_spec "${arg#-v=}"
+                NORMALIZED_ARGS+=("-v=${_NORM_SPEC}")
+                ;;
+            --volume=*)
+                normalize_volume_spec "${arg#--volume=}"
+                NORMALIZED_ARGS+=("--volume=${_NORM_SPEC}")
+                ;;
+            *)
+                NORMALIZED_ARGS+=("$arg")
+                ;;
+        esac
+    done
+}
+
+strip_compat_bin_from_path() {
+    local repo_compat_dir="${SCRIPT_DIR}/kushagra-podman-compat-bin"
+    local new_path=""
+    local entry=""
+    local IFS=':'
+    for entry in ${PATH:-}; do
+        [ -z "$entry" ] && continue
+        if [ "$entry" = "$COMPAT_BIN_DIR" ] || [ "$entry" = "$repo_compat_dir" ]; then
+            continue
+        fi
+        new_path="${new_path:+${new_path}:}${entry}"
+    done
+    PATH="${new_path:-/usr/bin:/bin}"
+    export PATH
+}
+
+resolve_real_podman() {
+    local candidate="${KUSHAGRA_REAL_PODMAN:-/usr/bin/podman}"
+    strip_compat_bin_from_path
+
+    local self_real=""
+    local cand_real=""
+    local compat_real=""
+    self_real="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]}")"
+    if [ -e "${COMPAT_BIN_DIR}/podman" ]; then
+        compat_real="$(readlink -f "${COMPAT_BIN_DIR}/podman" 2>/dev/null || echo "${COMPAT_BIN_DIR}/podman")"
+    fi
+
+    if [ -e "$candidate" ]; then
+        cand_real="$(readlink -f "$candidate" 2>/dev/null || echo "$candidate")"
+    elif [[ "$candidate" != */* ]]; then
+        local found=""
+        found="$(command -v "$candidate" 2>/dev/null || true)"
+        if [ -n "$found" ]; then
+            candidate="$found"
+            cand_real="$(readlink -f "$found" 2>/dev/null || echo "$found")"
+        fi
+    fi
+
+    if [ -n "$cand_real" ] && { [ "$cand_real" = "$self_real" ] || { [ -n "$compat_real" ] && [ "$cand_real" = "$compat_real" ]; }; }; then
+        candidate="/usr/bin/podman"
+    fi
+    printf '%s\n' "$candidate"
+}
+
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
+run_self_test() {
+    local json_mode="$1"
+    local sysroot=""
+    local sysroot_mode="host"
+
+    if [ -n "${KUSHAGRA_SYSROOT:-}" ]; then
+        sysroot="${KUSHAGRA_SYSROOT%/}"
+        sysroot_mode="env"
+    elif [ "$SCRIPT_DIR" != "/usr/libexec" ] && [ -f "${SCRIPT_DIR%/usr/libexec}/etc/distrobox/distrobox.conf" ]; then
+        sysroot="${SCRIPT_DIR%/usr/libexec}"
+        sysroot_mode="repo-overlay"
+    fi
+
+    local checks_id=()
+    local checks_status=()
+    local checks_detail=()
+    local pass_count=0
+    local warn_count=0
+    local fail_count=0
+
+    record_check() {
+        local cid="$1"
+        local cstatus="$2"
+        local cdetail="$3"
+        checks_id+=("$cid")
+        checks_status+=("$cstatus")
+        checks_detail+=("$cdetail")
+        case "$cstatus" in
+            PASS) pass_count=$((pass_count + 1)) ;;
+            WARN) warn_count=$((warn_count + 1)) ;;
+            FAIL) fail_count=$((fail_count + 1)) ;;
+        esac
+    }
+
+    assert_rewrite() {
+        local test_id="$1"
+        local split_idx="$2"
+        shift 2
+        local input_args=("${@:1:$split_idx}")
+        local expected_args=("${@:$((split_idx + 1))}")
+
+        normalize_podman_args "${input_args[@]}"
+        if [ "${#NORMALIZED_ARGS[@]}" -ne "${#expected_args[@]}" ]; then
+            record_check "$test_id" "FAIL" "arg count mismatch: got ${#NORMALIZED_ARGS[@]}, expected ${#expected_args[@]}"
+            return
+        fi
+        local i
+        for ((i = 0; i < ${#expected_args[@]}; i++)); do
+            if [ "${NORMALIZED_ARGS[$i]}" != "${expected_args[$i]}" ]; then
+                record_check "$test_id" "FAIL" "arg[$i] mismatch: got '${NORMALIZED_ARGS[$i]}', expected '${expected_args[$i]}'"
+                return
+            fi
+        done
+        record_check "$test_id" "PASS" "rewrote cleanly (${NORMALIZED_ARGS[*]})"
+    }
+
+    assert_rewrite "rewrite_v_ro_rslave" 4 \
+        "run" "-v" "/sysroot:/run/host/sysroot:ro:rslave" "fedora" \
+        "run" "-v" "/sysroot:/run/host/sysroot:ro,rslave" "fedora"
+
+    assert_rewrite "rewrite_volume_eq_ro_rslave" 3 \
+        "create" "--volume=/sysroot:/run/host/sysroot:ro:rslave" "alpine" \
+        "create" "--volume=/sysroot:/run/host/sysroot:ro,rslave" "alpine"
+
+    assert_rewrite "rewrite_v_rw_rslave" 4 \
+        "run" "-v" "/foo:/bar:rw:rslave" "alpine" \
+        "run" "-v" "/foo:/bar:rw,rslave" "alpine"
+
+    assert_rewrite "rewrite_volume_space_rw_rslave" 4 \
+        "run" "--volume" "/foo:/bar:rw:rslave" "alpine" \
+        "run" "--volume" "/foo:/bar:rw,rslave" "alpine"
+
+    assert_rewrite "rewrite_v_eq_ro_rslave" 3 \
+        "run" "-v=/foo:/bar:ro:rslave" "alpine" \
+        "run" "-v=/foo:/bar:ro,rslave" "alpine"
+
+    assert_rewrite "preserve_normal_v_ro" 5 \
+        "run" "-v" "/a:/b:ro" "--volume=/c:/d:rw,Z" "alpine" \
+        "run" "-v" "/a:/b:ro" "--volume=/c:/d:rw,Z" "alpine"
+
+    assert_rewrite "preserve_non_volume_args" 8 \
+        "run" "--label" "tag=:ro:rslave" "-e" "VAL=/x:rw:rslave" "alpine" "echo" "/sysroot:/run/host/sysroot:ro:rslave" \
+        "run" "--label" "tag=:ro:rslave" "-e" "VAL=/x:rw:rslave" "alpine" "echo" "/sysroot:/run/host/sysroot:ro:rslave"
+
+    assert_rewrite "preserve_post_double_dash_and_spaces" 7 \
+        "run" "-v" "/my host:/dst dir:ro:rslave" "alpine" "--" "-v" "/inner:/dst:ro:rslave" \
+        "run" "-v" "/my host:/dst dir:ro,rslave" "alpine" "--" "-v" "/inner:/dst:ro:rslave"
+
+    local conf_path="${sysroot}/etc/distrobox/distrobox.conf"
+    local conf_valid="false"
+    if [ -f "$conf_path" ] && grep -Eq '^[[:space:]]*container_manager=["'\'']?podman["'\'']?([[:space:]]*(#.*)?)?$' "$conf_path"; then
+        conf_valid="true"
+        record_check "distrobox_conf" "PASS" "${conf_path} sets container_manager=\"podman\""
+    else
+        record_check "distrobox_conf" "FAIL" "${conf_path} missing or container_manager!=\"podman\""
+    fi
+
+    local compat_podman_path="${sysroot}/usr/libexec/kushagra-podman-compat-bin/podman"
+    local compat_podman_exec="false"
+    if [ -f "$compat_podman_path" ] && [ -x "$compat_podman_path" ] && grep -q '/usr/libexec/kushagra-podman-compat' "$compat_podman_path"; then
+        compat_podman_exec="true"
+        if [ "$sysroot_mode" = "host" ]; then
+            local echo_bin=""
+            local cand=""
+            for cand in /bin/echo /usr/bin/echo; do
+                if [ -x "$cand" ]; then
+                    echo_bin="$cand"
+                    break
+                fi
+            done
+            if [ -n "$echo_bin" ]; then
+                local wrapper_out=""
+                wrapper_out="$(PATH="${COMPAT_BIN_DIR}:${PATH:-}" KUSHAGRA_REAL_PODMAN="$echo_bin" "$compat_podman_path" -v /sysroot:/run/host/sysroot:ro:rslave)"
+                if [ "$wrapper_out" = "-v /sysroot:/run/host/sysroot:ro,rslave" ]; then
+                    record_check "compat_podman_wrapper" "PASS" "${compat_podman_path} executable and end-to-end recursion-safe"
+                else
+                    record_check "compat_podman_wrapper" "FAIL" "${compat_podman_path} unexpected wrapper output: '${wrapper_out}'"
+                fi
+            else
+                record_check "compat_podman_wrapper" "PASS" "${compat_podman_path} executable and delegates to /usr/libexec/kushagra-podman-compat"
+            fi
+        else
+            record_check "compat_podman_wrapper" "PASS" "${compat_podman_path} executable and delegates to /usr/libexec/kushagra-podman-compat"
+        fi
+    else
+        record_check "compat_podman_wrapper" "FAIL" "${compat_podman_path} missing, not executable, or invalid target"
+    fi
+
+    local real_podman_path=""
+    local real_podman_available="false"
+    real_podman_path="$(KUSHAGRA_REAL_PODMAN="${KUSHAGRA_REAL_PODMAN:-/usr/bin/podman}" resolve_real_podman)"
+    if [ -n "$real_podman_path" ] && [ -x "$real_podman_path" ]; then
+        real_podman_available="true"
+        record_check "real_podman_available" "PASS" "real podman executable at ${real_podman_path}"
+    else
+        record_check "real_podman_available" "WARN" "real podman not executable at ${real_podman_path}"
+    fi
+
+    local toolbox_path=""
+    local toolbox_available="false"
+    toolbox_path="$(command -v toolbox 2>/dev/null || true)"
+    if [ -n "$toolbox_path" ]; then
+        toolbox_available="true"
+        record_check "toolbox_availability" "PASS" "toolbox available at ${toolbox_path}"
+    else
+        record_check "toolbox_availability" "WARN" "toolbox command not found in PATH (optional outside Fedora Kinoite host)"
+    fi
+
+    local overall="PASS"
+    if [ "$fail_count" -gt 0 ]; then
+        overall="FAIL"
+    elif [ "$warn_count" -gt 0 ]; then
+        overall="WARN"
+    fi
+
+    if [ "$json_mode" -eq 1 ]; then
+        printf '{\n'
+        printf '  "schema_version": 1,\n'
+        printf '  "overall": "%s",\n' "$overall"
+        printf '  "sysroot": "%s",\n' "$(json_escape "${sysroot:-/}")"
+        printf '  "sysroot_mode": "%s",\n' "$(json_escape "$sysroot_mode")"
+        printf '  "distrobox_conf_path": "%s",\n' "$(json_escape "$conf_path")"
+        printf '  "distrobox_conf_valid": %s,\n' "$conf_valid"
+        printf '  "compat_podman_path": "%s",\n' "$(json_escape "$compat_podman_path")"
+        printf '  "compat_podman_executable": %s,\n' "$compat_podman_exec"
+        printf '  "real_podman": "%s",\n' "$(json_escape "$real_podman_path")"
+        printf '  "real_podman_available": %s,\n' "$real_podman_available"
+        printf '  "toolbox_available": %s,\n' "$toolbox_available"
+        if [ -n "$toolbox_path" ]; then
+            printf '  "toolbox_path": "%s",\n' "$(json_escape "$toolbox_path")"
+        else
+            printf '  "toolbox_path": null,\n'
+        fi
+        printf '  "passed": %d,\n' "$pass_count"
+        printf '  "warned": %d,\n' "$warn_count"
+        printf '  "failed": %d,\n' "$fail_count"
+        printf '  "checks": [\n'
+        local idx
+        for ((idx = 0; idx < ${#checks_id[@]}; idx++)); do
+            local comma=","
+            if [ "$idx" -eq $((${#checks_id[@]} - 1)) ]; then
+                comma=""
+            fi
+            printf '    {"id": "%s", "status": "%s", "detail": "%s"}%s\n' \
+                "$(json_escape "${checks_id[$idx]}")" \
+                "$(json_escape "${checks_status[$idx]}")" \
+                "$(json_escape "${checks_detail[$idx]}")" \
+                "$comma"
+        done
+        printf '  ]\n'
+        printf '}\n'
+    else
+        local idx
+        for ((idx = 0; idx < ${#checks_id[@]}; idx++)); do
+            printf '[%s] %s: %s\n' "${checks_status[$idx]}" "${checks_id[$idx]}" "${checks_detail[$idx]}"
+        done
+        printf 'Overall: %s (passed=%d, warned=%d, failed=%d)\n' "$overall" "$pass_count" "$warn_count" "$fail_count"
+    fi
+
+    [ "$fail_count" -eq 0 ]
+}
+
+if [ "$#" -eq 1 ] && [ "$1" = "--self-test" ]; then
+    run_self_test 0
+    exit $?
+elif [ "$#" -eq 2 ] && { { [ "$1" = "--self-test" ] && [ "$2" = "--json" ]; } || { [ "$1" = "--json" ] && [ "$2" = "--self-test" ]; }; }; then
+    run_self_test 1
+    exit $?
+fi
+
+REAL_PODMAN="$(resolve_real_podman)"
+normalize_podman_args "$@"
+exec "$REAL_PODMAN" ${NORMALIZED_ARGS[@]+"${NORMALIZED_ARGS[@]}"}

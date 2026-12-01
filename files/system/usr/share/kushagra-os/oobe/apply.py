@@ -422,7 +422,11 @@ def configure_fcitx5(home_dir: str, language: str) -> None:
 
 def stage_workspace_hook(home_dir: str, workspace_style: str) -> None:
     """Install one-shot autostart script to apply the chosen KDE Plasma 6 layout."""
-    style = "floating" if workspace_style == "floating" else "classic"
+    raw_style = (workspace_style or "mac-glass").strip().lower()
+    if raw_style in ("classic", "familiar", "windows", "windows-11"):
+        style = "windows-11"
+    else:
+        style = "mac-glass"
     autostart_dir = os.path.join(home_dir, ".config", "autostart")
     os.makedirs(autostart_dir, exist_ok=True)
     desktop_path = os.path.join(autostart_dir, "kushagra-firstboot-layout.desktop")
@@ -478,7 +482,7 @@ def main() -> int:
     username = str(payload.get("username", "")).strip()
     password = str(payload.get("password", ""))
     autologin = bool(payload.get("autologin", False))
-    workspace_style = str(payload.get("workspaceStyle", "classic")).strip()
+    workspace_style = str(payload.get("workspaceStyle", "mac-glass")).strip()
     language = str(payload.get("language", "en_IN")).strip()
 
     if not USERNAME_RE.match(username) or username in RESERVED_USERS:

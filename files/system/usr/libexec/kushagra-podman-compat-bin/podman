@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+TARGET="/usr/libexec/kushagra-podman-compat"
+if [ ! -x "${TARGET}" ]; then
+    TARGET="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/kushagra-podman-compat"
+fi
+exec "${TARGET}" "$@"

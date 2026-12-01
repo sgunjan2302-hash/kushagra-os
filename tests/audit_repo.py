@@ -103,7 +103,7 @@ for j in js_files:
         record(f'JS Layout API ({j})', 'FAIL', 'Missing string lengthMode')
         js_ok = False
 if js_ok:
-    record('JS Layout API Validation', 'PASS', 'Both windows-classic.js and modern-floating.js use string lengthMode')
+    record('JS Layout API Validation', 'PASS', 'All layout JS scripts use string lengthMode')
 
 # 6. Line Endings Check (scripts, OOBE/Installer/WinRun Python/QML, systemd unit, MIME/profile)
 lf_targets = (
@@ -120,6 +120,25 @@ lf_targets = (
     + glob.glob('files/system/usr/share/kushagra-os/apkrun/*.py')
     + glob.glob('files/system/usr/share/kushagra-os/kai/*.py')
     + glob.glob('files/system/usr/share/kushagra-os/kai/*.qml')
+    + glob.glob('files/system/usr/share/kushagra-os/control-center/*.py')
+    + glob.glob('files/system/usr/share/kushagra-os/control-center/*.qml')
+    + glob.glob('files/system/usr/share/kushagra-os/layouts/*.js')
+    + glob.glob('files/system/usr/share/color-schemes/*.colors')
+    + glob.glob('files/system/etc/skel/.config/panel-colorizer/presets/*/settings.json')
+    + glob.glob('files/system/usr/share/wallpapers/Kushagra*/metadata.json')
+    + glob.glob('files/system/usr/share/wallpapers/Kushagra*/contents/images/*.svg')
+    + [
+        'files/system/usr/libexec/kushagra-podman-compat-bin/podman',
+        'files/system/etc/distrobox/distrobox.conf',
+        'files/system/etc/fonts/conf.d/65-kushagra-typography.conf',
+        'files/system/usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml',
+        'files/system/usr/lib/systemd/user/k-ai.slice',
+        'files/system/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules',
+        'files/system/usr/share/applications/kushagra-control-center.desktop',
+        'tests/e2e_v090_rc.py',
+        'CHANGELOG.md',
+        'docs/RELEASE_NOTES_v090_rc.md',
+    ]
     + [
         'files/system/usr/share/kushagra-os/kai/actions.json',
         'files/system/usr/share/kushagra-os/kai/voice_manifest.json',
@@ -188,6 +207,8 @@ lf_targets = (
 )
 crlf_files = []
 for s in lf_targets:
+    if os.path.isdir(s):
+        continue
     raw = open(s, 'rb').read()
     if b'\r' in raw:
         crlf_files.append(s)
@@ -1867,5 +1888,171 @@ try:
         record('v0.8.0 Sealed Verified Boot, pcrlock, Recovery QR & IndicVoices-R Contract', 'FAIL', f'pkgs={has_w2_pkgs}, inst={has_w2_installer}, tpm={has_w2_tpm}, voice={has_w2_voice}, raw_7_11={raw_7_11_hits}, banned={banned_hits_w2}, shell_true={v8_shell_true}')
 except Exception as e:
     record('v0.8.0 Sealed Verified Boot, pcrlock, Recovery QR & IndicVoices-R Contract', 'FAIL', str(e))
+
+# 31. v0.9.0 (v1.0-RC): Desktop UX (Mica/Glass/Panel Colorizer/Control Center), Option 5 AI Tuning, Distrobox Compat & RC Gates
+try:
+    import json as _json_v9
+    try:
+        import tomllib as _tomllib_v9
+    except ImportError:
+        _tomllib_v9 = None
+
+    pkg_v9 = open('recipes/packages.yml', 'r', encoding='utf-8').read()
+    recipe_v9 = open('recipes/recipe.yml', 'r', encoding='utf-8').read()
+    dx_v9 = open('recipes/recipe-dx.yml', 'r', encoding='utf-8').read()
+    nv_v9 = open('recipes/recipe-nvidia.yml', 'r', encoding='utf-8').read()
+    dxnv_v9 = open('recipes/recipe-dx-nvidia.yml', 'r', encoding='utf-8').read()
+    tuning_v9 = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
+    hc_v9 = open('files/system/usr/bin/kushagra-health-check', 'r', encoding='utf-8').read()
+    just_v9 = open('files/system/usr/share/ublue-os/just/60-custom.just', 'r', encoding='utf-8').read()
+
+    has_v9_recipes = (
+        all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style'])
+        and '10-build-panel-colorizer.sh' in recipe_v9
+        and '11-fix-distrobox-podman6.sh' in recipe_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 (v0.9.0)"' in recipe_v9
+        and recipe_v9.index('10-build-panel-colorizer.sh') < recipe_v9.index('type: initramfs')
+        and recipe_v9.index('11-fix-distrobox-podman6.sh') < recipe_v9.index('type: initramfs')
+        and 'v0.9.0' in dx_v9 and 'v0.9.0' in nv_v9 and 'v0.9.0' in dxnv_v9
+    )
+
+    colorizer_hook = open('files/scripts/10-build-panel-colorizer.sh', 'r', encoding='utf-8').read()
+    mac_js = open('files/system/usr/share/kushagra-os/layouts/mac-glass.js', 'r', encoding='utf-8').read()
+    win11_js = open('files/system/usr/share/kushagra-os/layouts/windows-11.js', 'r', encoding='utf-8').read()
+    ui_mode_raw = open('files/system/usr/bin/kushagra-ui-mode', 'r', encoding='utf-8').read()
+    glass_raw_v9 = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
+    rules_v9 = open('files/system/etc/xdg/kwinrulesrc', 'r', encoding='utf-8').read()
+    font_conf = open('files/system/etc/fonts/conf.d/65-kushagra-typography.conf', 'r', encoding='utf-8').read()
+    kdeglobals_v9 = open('files/system/etc/xdg/kdeglobals', 'r', encoding='utf-8').read()
+
+    wp_names = ['KushagraAurora', 'KushagraSunrise', 'KushagraForest', 'KushagraSilver']
+    wp_ok = all(
+        os.path.exists(f'files/system/usr/share/wallpapers/{w}/metadata.json')
+        and os.path.exists(f'files/system/usr/share/wallpapers/{w}/contents/images/3840x2160.svg')
+        for w in wp_names
+    )
+    if wp_ok:
+        for w in wp_names:
+            _json_v9.loads(open(f'files/system/usr/share/wallpapers/{w}/metadata.json', 'r', encoding='utf-8').read())
+            ET.fromstring(open(f'files/system/usr/share/wallpapers/{w}/contents/images/3840x2160.svg', 'r', encoding='utf-8').read())
+
+    ET.fromstring(font_conf)
+    for preset in ['Kushagra-FloatingDock', 'Kushagra-DockedBar']:
+        pj = _json_v9.loads(open(f'files/system/etc/skel/.config/panel-colorizer/presets/{preset}/settings.json', 'r', encoding='utf-8').read())
+        gs = pj.get('globalSettings', {})
+        assert 'nativePanel' in gs and 'stockPanelSettings' in gs, f'{preset} missing nativePanel/stockPanelSettings in globalSettings'
+
+    mica_schemes_ok = all(
+        os.path.exists(f'files/system/usr/share/color-schemes/{s}.colors')
+        for s in ['KushagraMicaDark', 'KushagraMicaLight', 'KushagraMicaDarkHC', 'KushagraMicaLightHC']
+    )
+
+    mac_non_comment = "\n".join(
+        ln for ln in mac_js.splitlines() if not ln.lstrip().startswith("//")
+    )
+    cc_py = open('files/system/usr/share/kushagra-os/control-center/main.py', 'r', encoding='utf-8').read()
+    cc_qml = open('files/system/usr/share/kushagra-os/control-center/Main.qml', 'r', encoding='utf-8').read()
+    colorizer_non_comment = "\n".join(
+        ln for ln in colorizer_hook.splitlines() if ln.strip() and not ln.lstrip().startswith('#')
+    )
+    has_v9_ux = (
+        wp_ok and mica_schemes_ok
+        and 'v8.2.0' in colorizer_hook and 'luisbocanegra.panel.colorizer' in colorizer_hook
+        and 'copr' not in colorizer_non_comment.lower()
+        and 'Inter' in font_conf and 'Noto Sans Devanagari' in font_conf
+        and 'SingleClick=false' in kdeglobals_v9 and 'union' not in kdeglobals_v9.lower()
+        and '[kushagra-mica-apps]' in rules_v9 and 'opacityactive=100' in rules_v9
+        and 'org.kde.plasma.appmenu' not in mac_non_comment
+        and 'luisbocanegra.panel.colorizer' in mac_js
+        and 'kushagra-control-center.desktop' in mac_js
+        and 'kushagra-control-center.desktop' in win11_js
+        and 'mac-glass' in ui_mode_raw and 'windows-11' in ui_mode_raw
+        and 'BlurStrength' in glass_raw_v9 and '"6"' in glass_raw_v9
+        and '"1.15"' in glass_raw_v9 and 'BlurDecorations' in glass_raw_v9
+    )
+
+    union_assign_re = re.compile(r'(?:QT_QUICK_CONTROLS_STYLE|LookAndFeelPackage|widgetStyle|style)\s*[:=]\s*["\']?[^\n#]*\bunion\b', re.IGNORECASE)
+    has_v9_cc = (
+        os.path.exists('files/system/usr/bin/kushagra-control-center')
+        and os.path.exists('files/system/usr/share/applications/kushagra-control-center.desktop')
+        and 'org.kde.desktop' in cc_py
+        and not union_assign_re.search(cc_py) and not union_assign_re.search(cc_qml)
+        and 'org.kde.kirigami as Kirigami' in cc_qml
+        and 'Kirigami.Units' in cc_qml
+        and '"tnum"' in cc_qml
+    )
+
+    kargs_ai_raw = open('files/system/usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml', 'r', encoding='utf-8').read()
+    if _tomllib_v9 is not None:
+        parsed_kargs = _tomllib_v9.loads(kargs_ai_raw)
+        assert 'transparent_hugepage=madvise' in parsed_kargs.get('kargs', [])
+        assert 'amdgpu.lockup_timeout=600000' in parsed_kargs.get('kargs', [])
+    slice_raw = open('files/system/usr/lib/systemd/user/k-ai.slice', 'r', encoding='utf-8').read()
+    ai_svc_raw = open('files/system/usr/lib/systemd/user/k-ai-engine.service', 'r', encoding='utf-8').read()
+    gpu_prof_raw = open('files/system/usr/libexec/k-ai-gpu-profile', 'r', encoding='utf-8').read()
+    polkit_gpu = open('files/system/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules', 'r', encoding='utf-8').read()
+    llama_hook = open('files/scripts/05-build-llama-vulkan.sh', 'r', encoding='utf-8').read()
+    ai_eng_raw = open('files/system/usr/bin/k-ai-engine', 'r', encoding='utf-8').read()
+    ai_bench_raw = open('files/system/usr/bin/kushagra-ai-bench', 'r', encoding='utf-8').read()
+    has_v9_ai = (
+        'transparent_hugepage=madvise' in kargs_ai_raw
+        and 'amdgpu.lockup_timeout=600000' in kargs_ai_raw
+        and 'CPUWeight=500' in slice_raw and 'MemoryHigh=85%' in slice_raw
+        and 'Slice=k-ai.slice' in ai_svc_raw and 'LimitMEMLOCK=infinity' in ai_svc_raw
+        and 'k-ai-gpu-profile' in ai_svc_raw
+        and 'pp_power_profile_mode' in gpu_prof_raw and 'COMPUTE' in gpu_prof_raw
+        and '/usr/libexec/k-ai-gpu-profile' in polkit_gpu
+        and 'llama-bench' in llama_hook and 'LLAMA_BUILD_TOOLS=ON' in llama_hook
+        and 'GGML_VK_ALLOW_GRAPHICS_QUEUE' in ai_eng_raw and '--load-mode' in ai_eng_raw
+        and 'mem_info_vram_used' in ai_bench_raw
+    )
+
+    dbx_conf = open('files/system/etc/distrobox/distrobox.conf', 'r', encoding='utf-8').read()
+    compat_sh = open('files/system/usr/libexec/kushagra-podman-compat', 'r', encoding='utf-8').read()
+    compat_shim = open('files/system/usr/libexec/kushagra-podman-compat-bin/podman', 'r', encoding='utf-8').read()
+    compat_hook = open('files/scripts/11-fix-distrobox-podman6.sh', 'r', encoding='utf-8').read()
+    sealed_v9 = open('files/system/usr/share/kushagra-os/installer/sealed_deploy.py', 'r', encoding='utf-8').read()
+    has_v9_compat = (
+        'container_manager="podman"' in dbx_conf
+        and ':ro,rslave' in compat_sh and 'strip_compat_bin_from_path' in compat_sh
+        and '/usr/libexec/kushagra-podman-compat' in compat_shim
+        and 'KUSHAGRA_DISTROBOX_COMPAT_WRAPPER' in compat_hook
+        and 'efibootmgr' in sealed_v9 and '_resolve_esp_disk_and_part' in sealed_v9
+    )
+
+    has_v9_gates = (
+        'kushagra-ui-mode' in tuning_v9 and 'kushagra-control-center' in tuning_v9
+        and 'kushagra-ai-bench' in tuning_v9 and 'kushagra-podman-compat' in tuning_v9
+        and 'org.kde.dolphin.desktop' in tuning_v9 and 'Name=Files' in tuning_v9
+        and 'kushagra-ui-mode' in hc_v9 and 'kushagra-control-center' in hc_v9
+        and 'kushagra-ai-bench' in hc_v9 and 'kushagra-podman-compat' in hc_v9
+        and all(r in just_v9 for r in ['ui-mode *ARGS:', 'control-center *ARGS:', 'ai-bench *ARGS:', 'containers-compat-check *ARGS:'])
+        and os.path.exists('tests/e2e_v090_rc.py')
+        and os.path.exists('CHANGELOG.md')
+        and os.path.exists('docs/RELEASE_NOTES_v090_rc.md')
+    )
+
+    v9_shell_true = []
+    for vp in [
+        'files/system/usr/share/kushagra-os/control-center/main.py',
+        'files/system/usr/libexec/k-ai-gpu-profile',
+        'files/system/usr/bin/kushagra-ai-bench',
+        'files/system/usr/share/kushagra-os/installer/sealed_deploy.py',
+        'files/system/usr/bin/k-ai-engine',
+        'tests/e2e_v090_rc.py',
+    ]:
+        _t9 = ast.parse(open(vp, 'r', encoding='utf-8').read(), filename=vp)
+        for _n9 in ast.walk(_t9):
+            if isinstance(_n9, ast.Call):
+                for _kw9 in _n9.keywords:
+                    if _kw9.arg == 'shell' and isinstance(_kw9.value, ast.Constant) and _kw9.value.value is True:
+                        v9_shell_true.append(vp)
+
+    if has_v9_recipes and has_v9_ux and has_v9_cc and has_v9_ai and has_v9_compat and has_v9_gates and not v9_shell_true:
+        record('v0.9.0 (v1.0-RC) UX, Control Center, Option 5 AI Tuning & Distrobox Compat Contract', 'PASS', 'Mica/Glass UX, Control Center, Option 5 AI kargs/slice/bench, Podman 6.2 compat & RC gates verified')
+    else:
+        record('v0.9.0 (v1.0-RC) UX, Control Center, Option 5 AI Tuning & Distrobox Compat Contract', 'FAIL', f'recipes={has_v9_recipes}, ux={has_v9_ux}, cc={has_v9_cc}, ai={has_v9_ai}, compat={has_v9_compat}, gates={has_v9_gates}, shell_true={v9_shell_true}')
+except Exception as e:
+    record('v0.9.0 (v1.0-RC) UX, Control Center, Option 5 AI Tuning & Distrobox Compat Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

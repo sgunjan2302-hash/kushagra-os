@@ -35,6 +35,7 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 11435
 DEFAULT_IDLE_TIMEOUT = 300
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
+MLOCK_MIN_RAM_GIB = 15.5
 
 KWALLET_FOLDER = "Kushagra-K-AI"
 KWALLET_APP_ID = "k-ai-engine"
@@ -463,8 +464,47 @@ def discover_llama_server() -> str | None:
     return None
 
 
+def discover_gpu_profile_helper() -> str | None:
+    """Locate k-ai-gpu-profile helper script cleanly."""
+    candidates = [
+        Path(__file__).resolve().parent.parent / "libexec" / "k-ai-gpu-profile",
+        Path("/usr/libexec/k-ai-gpu-profile"),
+    ]
+    which_path = shutil.which("k-ai-gpu-profile")
+    if which_path:
+        candidates.insert(0, Path(which_path))
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def run_gpu_profile_helper(action: str) -> dict[str, Any] | None:
+    """Invoke k-ai-gpu-profile non-fatally to switch or query AMD GPU DPM profile."""
+    helper = discover_gpu_profile_helper()
+    if not helper:
+        return None
+    argv = [helper, action, "--json"] if os.access(helper, os.X_OK) else [sys.executable, helper, action, "--json"]
+    try:
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            parsed = json.loads(proc.stdout)
+            if isinstance(parsed, dict):
+                return parsed
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        pass
+    return None
+
+
 def probe_llama_caps(binary: str, profile: dict[str, Any]) -> dict[str, Any]:
     """Probe llama-server --help and --list-devices at runtime."""
+    vk_default = bool(profile.get("vulkan_available", False))
     caps: dict[str, Any] = {
         "model_flag": "-m",
         "ctx_flag": "-c",
@@ -472,7 +512,19 @@ def probe_llama_caps(binary: str, profile: dict[str, Any]) -> dict[str, Any]:
         "threads_flag": "-t",
         "supports_host": True,
         "supports_port": True,
-        "vulkan_runtime_detected": bool(profile.get("vulkan_available", False)),
+        "device_flag": None,
+        "split_mode_flag": None,
+        "flash_attn_flag": None,
+        "ctk_flag": None,
+        "ctv_flag": None,
+        "ubatch_flag": None,
+        "cache_reuse_flag": None,
+        "load_mode_flag": None,
+        "supports_no_mmap": False,
+        "supports_mlock": False,
+        "vulkan_runtime_detected": vk_default,
+        "vulkan_device": "Vulkan0" if vk_default else None,
+        "vulkan_device_name": None,
     }
     try:
         proc = subprocess.run(
@@ -497,6 +549,47 @@ def probe_llama_caps(binary: str, profile: dict[str, Any]) -> dict[str, Any]:
         caps["supports_host"] = "--host" in help_txt
         caps["supports_port"] = "--port" in help_txt
 
+        if "--device" in help_txt:
+            caps["device_flag"] = "--device"
+        elif re.search(r"(?:^|[\s,])-dev(?:[\s,=]|$)", help_txt):
+            caps["device_flag"] = "-dev"
+
+        if "--split-mode" in help_txt:
+            caps["split_mode_flag"] = "--split-mode"
+        elif re.search(r"(?:^|[\s,])-sm(?:[\s,=]|$)", help_txt):
+            caps["split_mode_flag"] = "-sm"
+
+        if re.search(r"(?:^|[\s,])-fa(?:[\s,=]|$)", help_txt):
+            caps["flash_attn_flag"] = "-fa"
+        elif "--flash-attn" in help_txt:
+            caps["flash_attn_flag"] = "--flash-attn"
+
+        if re.search(r"(?:^|[\s,])-ctk(?:[\s,=]|$)", help_txt):
+            caps["ctk_flag"] = "-ctk"
+        elif "--cache-type-k" in help_txt:
+            caps["ctk_flag"] = "--cache-type-k"
+
+        if re.search(r"(?:^|[\s,])-ctv(?:[\s,=]|$)", help_txt):
+            caps["ctv_flag"] = "-ctv"
+        elif "--cache-type-v" in help_txt:
+            caps["ctv_flag"] = "--cache-type-v"
+
+        if "--ubatch-size" in help_txt:
+            caps["ubatch_flag"] = "--ubatch-size"
+        elif re.search(r"(?:^|[\s,])-ub(?:[\s,=]|$)", help_txt):
+            caps["ubatch_flag"] = "-ub"
+
+        if "--cache-reuse" in help_txt:
+            caps["cache_reuse_flag"] = "--cache-reuse"
+
+        if "--load-mode" in help_txt:
+            caps["load_mode_flag"] = "--load-mode"
+        elif re.search(r"(?:^|[\s,])-lm(?:[\s,=]|$)", help_txt):
+            caps["load_mode_flag"] = "-lm"
+
+        caps["supports_no_mmap"] = "--no-mmap" in help_txt
+        caps["supports_mlock"] = "--mlock" in help_txt
+
         if "--list-devices" in help_txt:
             try:
                 dev_proc = subprocess.run(
@@ -506,20 +599,97 @@ def probe_llama_caps(binary: str, profile: dict[str, Any]) -> dict[str, Any]:
                     timeout=5,
                     check=False,
                 )
-                dev_txt = ((dev_proc.stdout or "") + "\n" + (dev_proc.stderr or "")).lower()
-                if dev_proc.returncode == 0 and dev_txt.strip():
+                dev_raw = (dev_proc.stdout or "") + "\n" + (dev_proc.stderr or "")
+                if dev_proc.returncode == 0 and dev_raw.strip():
                     hw_vk = False
-                    for line in dev_txt.splitlines():
-                        if "vulkan" in line and not any(
-                            sw in line for sw in ("llvmpipe", "lavapipe", "swiftshader", "softpipe")
+                    vk_dev = None
+                    vk_name = None
+                    for line in dev_raw.splitlines():
+                        low = line.lower()
+                        if "vulkan" in low and not any(
+                            sw in low for sw in ("llvmpipe", "lavapipe", "swiftshader", "softpipe")
                         ):
                             hw_vk = True
+                            m_dev = re.match(r"^\s*(Vulkan\d+)\s*:\s*(.+)$", line, re.IGNORECASE)
+                            if m_dev:
+                                vk_dev = m_dev.group(1)
+                                vk_name = m_dev.group(2).strip()
+                            else:
+                                vk_name = line.strip()
                             break
                     caps["vulkan_runtime_detected"] = hw_vk
+                    caps["vulkan_device"] = (vk_dev or "Vulkan0") if hw_vk else None
+                    caps["vulkan_device_name"] = vk_name if hw_vk else None
             except (OSError, subprocess.SubprocessError):
                 pass
 
     return caps
+
+
+def resolve_tuning_plan(
+    caps: dict[str, Any],
+    model_path: Path | None,
+    profile: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute Option 5 RX 570 / Tier 2-3 Vulkan & memory-locking tuning plan."""
+    ram_gib = float(profile.get("ram_gib") or 0.0)
+    vram_gib = float(profile.get("vram_gib") or 0.0)
+    tier = int(profile.get("tier") or 1)
+    ctx_size = int(profile.get("ctx_size") or 0)
+    gpu_layers = int(profile.get("gpu_layers") or 0)
+    use_vulkan = bool(gpu_layers > 0 and caps.get("vulkan_runtime_detected"))
+
+    gpu_names = " ".join(
+        [str(caps.get("vulkan_device_name") or "")] + [str(g) for g in profile.get("gpus", [])]
+    ).lower()
+    is_polaris_rx570 = any(
+        tok in gpu_names for tok in ("rx 570", "rx 580", "rx 590", "rx 470", "rx 480", "polaris", "ellesmere", "baffin")
+    )
+
+    model_size_bytes = 0
+    if model_path is not None:
+        try:
+            if model_path.is_file():
+                model_size_bytes = model_path.stat().st_size
+        except OSError:
+            model_size_bytes = 0
+    model_name = (model_path.name if model_path is not None else str(profile.get("recommended_model") or "")).lower()
+    looks_large_model = bool(re.search(r"(?:^|[-_.])(7b|8b|9b|12b|13b|14b|32b|70b)(?:$|[-_.])", model_name))
+    fits_4gb_vram = (not looks_large_model) and (model_size_bytes <= 3_500_000_000)
+
+    if use_vulkan:
+        if (is_polaris_rx570 or (0.0 < vram_gib <= 4.5 and tier == 2)) and fits_4gb_vram:
+            effective_ngl = 99
+            effective_ctx = min(ctx_size, 4096) if ctx_size > 0 else 4096
+            tuning_mode = "rx570-vulkan0-option5"
+        else:
+            effective_ngl = gpu_layers
+            effective_ctx = ctx_size
+            tuning_mode = f"vulkan-tier{tier}"
+    else:
+        effective_ngl = 0
+        effective_ctx = ctx_size
+        tuning_mode = "cloud-only" if not profile.get("local_enabled") else "cpu-only"
+
+    mlock_enabled = ram_gib >= MLOCK_MIN_RAM_GIB
+    load_mode = "mlock" if mlock_enabled else "none"
+    vulkan_device = str(caps.get("vulkan_device") or "Vulkan0") if use_vulkan else None
+
+    return {
+        "tuning_mode": tuning_mode,
+        "use_vulkan": use_vulkan,
+        "vulkan_device": vulkan_device,
+        "is_polaris_rx570": is_polaris_rx570,
+        "effective_ngl": effective_ngl,
+        "effective_ctx": effective_ctx,
+        "flash_attn": "on" if use_vulkan else "off",
+        "kv_cache_type": "q8_0" if use_vulkan else "f16",
+        "split_mode": "none" if use_vulkan else None,
+        "ubatch_size": 64 if use_vulkan else None,
+        "cache_reuse": 256,
+        "load_mode": load_mode,
+        "mlock_enabled": mlock_enabled,
+    }
 
 
 def build_llama_command(
@@ -529,24 +699,48 @@ def build_llama_command(
     port: int,
     profile: dict[str, Any],
 ) -> list[str]:
-    """Build llama-server argv from runtime-probed capabilities and hardware tier."""
+    """Build llama-server argv from runtime-probed capabilities and Option 5 tuning."""
+    plan = resolve_tuning_plan(caps, model_path, profile)
     cmd: list[str] = [binary, caps["model_flag"], str(model_path)]
     if caps.get("supports_host", True):
         cmd.extend(["--host", DEFAULT_HOST])
     if caps.get("supports_port", True):
         cmd.extend(["--port", str(port)])
 
-    ctx_size = int(profile.get("ctx_size") or 0)
-    if ctx_size > 0 and caps.get("ctx_flag"):
-        cmd.extend([str(caps["ctx_flag"]), str(ctx_size)])
+    if plan["use_vulkan"]:
+        if caps.get("device_flag") and plan["vulkan_device"]:
+            cmd.extend([str(caps["device_flag"]), str(plan["vulkan_device"])])
+        if caps.get("ngl_flag"):
+            cmd.extend([str(caps["ngl_flag"]), str(plan["effective_ngl"])])
+        if caps.get("split_mode_flag"):
+            cmd.extend([str(caps["split_mode_flag"]), "none"])
+        if caps.get("flash_attn_flag"):
+            cmd.extend([str(caps["flash_attn_flag"]), "on"])
+        if caps.get("ctk_flag"):
+            cmd.extend([str(caps["ctk_flag"]), "q8_0"])
+        if caps.get("ctv_flag"):
+            cmd.extend([str(caps["ctv_flag"]), "q8_0"])
+        if plan["effective_ctx"] > 0 and caps.get("ctx_flag"):
+            cmd.extend([str(caps["ctx_flag"]), str(plan["effective_ctx"])])
+        if caps.get("ubatch_flag"):
+            cmd.extend([str(caps["ubatch_flag"]), "64"])
+        if caps.get("cache_reuse_flag"):
+            cmd.extend([str(caps["cache_reuse_flag"]), "256"])
+    else:
+        if plan["effective_ctx"] > 0 and caps.get("ctx_flag"):
+            cmd.extend([str(caps["ctx_flag"]), str(plan["effective_ctx"])])
+        if caps.get("ngl_flag"):
+            cmd.extend([str(caps["ngl_flag"]), "0"])
+        if caps.get("cache_reuse_flag"):
+            cmd.extend([str(caps["cache_reuse_flag"]), "256"])
 
-    gpu_layers = int(profile.get("gpu_layers") or 0)
-    ngl_flag = caps.get("ngl_flag")
-    if ngl_flag:
-        if gpu_layers > 0 and caps.get("vulkan_runtime_detected"):
-            cmd.extend([str(ngl_flag), str(gpu_layers)])
-        else:
-            cmd.extend([str(ngl_flag), "0"])
+    if caps.get("load_mode_flag"):
+        cmd.extend([str(caps["load_mode_flag"]), str(plan["load_mode"])])
+    else:
+        if caps.get("supports_no_mmap"):
+            cmd.append("--no-mmap")
+        if plan["mlock_enabled"] and caps.get("supports_mlock"):
+            cmd.append("--mlock")
 
     threads_flag = caps.get("threads_flag")
     if threads_flag:
@@ -616,6 +810,15 @@ def select_local_model(requested_model: str | None, profile: dict[str, Any]) -> 
     return models[0]
 
 
+class _LlamaPrematureExit(RuntimeError):
+    """Raised when llama-server exits before reporting /health readiness."""
+
+    def __init__(self, returncode: int | None, stderr_tail: str) -> None:
+        self.returncode = returncode
+        self.stderr_tail = stderr_tail
+        super().__init__(f"llama-server exited prematurely (code {returncode}): {stderr_tail.strip()}")
+
+
 class EngineState:
     """Thread-safe lazy llama-server supervisor and cloud proxy state."""
 
@@ -631,6 +834,9 @@ class EngineState:
         self.loaded_backend: str = "idle"
         self.last_inference_activity: float | None = None
         self.last_http_activity: float = time.monotonic()
+        self.gpu_profile_engaged: bool = False
+        self.graphics_queue_fallback: bool = False
+        self.active_tuning_plan: dict[str, Any] | None = None
 
     def touch_http(self) -> None:
         with self.lock:
@@ -645,6 +851,8 @@ class EngineState:
             self.loaded_model = None
             self.loaded_backend = "idle"
             self.last_inference_activity = None
+            self.graphics_queue_fallback = False
+            self.active_tuning_plan = None
             return False
         return True
 
@@ -653,11 +861,15 @@ class EngineState:
         with self.lock:
             proc = self.llama_proc
             was_running = self._is_llama_alive_locked()
+            was_gpu_engaged = self.gpu_profile_engaged
             self.llama_proc = None
             self.llama_port = None
             self.loaded_model = None
             self.loaded_backend = "idle"
             self.last_inference_activity = None
+            self.gpu_profile_engaged = False
+            self.graphics_queue_fallback = False
+            self.active_tuning_plan = None
 
         if proc is not None and proc.poll() is None:
             try:
@@ -671,7 +883,55 @@ class EngineState:
                     pass
             except OSError:
                 pass
+
+        if was_gpu_engaged:
+            run_gpu_profile_helper("auto")
+
         return was_running
+
+    def _spawn_llama_and_wait(
+        self,
+        cmd: list[str],
+        port: int,
+        child_env: dict[str, str],
+        log_path: Path,
+    ) -> subprocess.Popen[bytes]:
+        """Launch llama-server and block until loopback /health responds 2xx."""
+        err_fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        err_file = os.fdopen(err_fd, "wb")
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=err_file,
+                env=child_env,
+                start_new_session=True,
+            )
+        finally:
+            err_file.close()
+
+        deadline = time.monotonic() + 60.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                try:
+                    err_out = log_path.read_text(encoding="utf-8", errors="replace")[-512:]
+                except OSError:
+                    err_out = ""
+                raise _LlamaPrematureExit(proc.returncode, err_out)
+            try:
+                req = urllib.request.Request(f"http://{DEFAULT_HOST}:{port}/health", method="GET")
+                with urllib.request.urlopen(req, timeout=1.0) as resp:
+                    if 200 <= resp.status < 300:
+                        return proc
+            except Exception:
+                time.sleep(0.25)
+
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            proc.kill()
+        raise RuntimeError("Timed out waiting for llama-server /health readiness.")
 
     def _ensure_llama_running(self, model_path: Path, profile: dict[str, Any]) -> int:
         with self.lock:
@@ -688,8 +948,8 @@ class EngineState:
             )
 
         caps = probe_llama_caps(binary, profile)
-        port = find_free_loopback_port()
-        cmd = build_llama_command(binary, caps, model_path, port, profile)
+        plan = resolve_tuning_plan(caps, model_path, profile)
+        use_vulkan = bool(plan["use_vulkan"])
 
         child_env = os.environ.copy()
         for var in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):
@@ -702,49 +962,33 @@ class EngineState:
         except OSError:
             pass
         log_path = cache_dir / "llama-server.log"
-        err_fd = os.open(str(log_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        err_file = os.fdopen(err_fd, "wb")
 
+        gpu_engaged = False
+        if use_vulkan:
+            run_gpu_profile_helper("compute")
+            gpu_engaged = True
+
+        used_gfx_queue_fallback = False
+        port = find_free_loopback_port()
+        cmd = build_llama_command(binary, caps, model_path, port, profile)
         try:
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=err_file,
-                env=child_env,
-                start_new_session=True,
-            )
-        finally:
-            err_file.close()
-
-        deadline = time.monotonic() + 60.0
-        ready = False
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                try:
-                    err_out = log_path.read_text(encoding="utf-8", errors="replace")[-512:]
-                except OSError:
-                    err_out = ""
-                raise RuntimeError(
-                    f"llama-server exited prematurely (code {proc.returncode}): {err_out.strip()}"
-                )
             try:
-                req = urllib.request.Request(f"http://{DEFAULT_HOST}:{port}/health", method="GET")
-                with urllib.request.urlopen(req, timeout=1.0) as resp:
-                    if 200 <= resp.status < 300:
-                        ready = True
-                        break
-            except Exception:
-                time.sleep(0.25)
+                proc = self._spawn_llama_and_wait(cmd, port, child_env, log_path)
+            except _LlamaPrematureExit:
+                if use_vulkan and "GGML_VK_ALLOW_GRAPHICS_QUEUE" not in child_env:
+                    retry_env = dict(child_env)
+                    retry_env["GGML_VK_ALLOW_GRAPHICS_QUEUE"] = "1"
+                    port = find_free_loopback_port()
+                    cmd = build_llama_command(binary, caps, model_path, port, profile)
+                    proc = self._spawn_llama_and_wait(cmd, port, retry_env, log_path)
+                    used_gfx_queue_fallback = True
+                else:
+                    raise
+        except Exception:
+            if gpu_engaged:
+                run_gpu_profile_helper("auto")
+            raise
 
-        if not ready:
-            try:
-                proc.terminate()
-                proc.wait(timeout=3)
-            except Exception:
-                proc.kill()
-            raise RuntimeError("Timed out waiting for llama-server /health readiness.")
-
-        use_vulkan = bool(profile.get("gpu_layers", 0) > 0 and caps.get("vulkan_runtime_detected"))
         backend_label = "llama.cpp-vulkan" if use_vulkan else "llama.cpp-cpu"
 
         with self.lock:
@@ -753,10 +997,13 @@ class EngineState:
             self.loaded_model = model_path.name
             self.loaded_backend = backend_label
             self.last_inference_activity = time.monotonic()
+            self.gpu_profile_engaged = gpu_engaged
+            self.graphics_queue_fallback = used_gfx_queue_fallback
+            self.active_tuning_plan = plan
         return port
 
     def get_status(self) -> dict[str, Any]:
-        """Return live hardware tier, model load state, RSS MB, and idle timer."""
+        """Return live hardware tier, model load state, RSS MB, tuning details, and idle timer."""
         profile = get_hardware_profile()
         models = [p.name for p in list_local_gguf_models()]
         cfg = load_nonsecret_config()
@@ -766,6 +1013,19 @@ class EngineState:
             cloud_key_present = bool(self.keyring.get_key(provider))
         except Exception:
             cloud_key_present = False
+
+        binary = discover_llama_server()
+        if binary:
+            caps = probe_llama_caps(binary, profile)
+        else:
+            vk_ok = bool(profile.get("vulkan_available", False))
+            caps = {
+                "vulkan_runtime_detected": vk_ok,
+                "vulkan_device": "Vulkan0" if vk_ok else None,
+                "vulkan_device_name": None,
+            }
+        planned_model = select_local_model(None, profile)
+        gpu_status = run_gpu_profile_helper("status")
 
         with self.lock:
             alive = self._is_llama_alive_locked()
@@ -778,6 +1038,29 @@ class EngineState:
             else:
                 remaining = 0
                 backend = f"cloud:{provider}" if (not profile.get("local_enabled") and cloud_key_present) else "idle"
+
+            plan = (
+                dict(self.active_tuning_plan)
+                if alive and isinstance(self.active_tuning_plan, dict)
+                else resolve_tuning_plan(caps, planned_model, profile)
+            )
+            tuning_info = {
+                "profile": plan.get("tuning_mode"),
+                "vulkan_device": plan.get("vulkan_device"),
+                "gpu_layers": plan.get("effective_ngl", 0),
+                "ctx_size": plan.get("effective_ctx", 0),
+                "flash_attn": plan.get("flash_attn", "off"),
+                "kv_cache_type": plan.get("kv_cache_type", "f16"),
+                "split_mode": plan.get("split_mode"),
+                "ubatch_size": plan.get("ubatch_size"),
+                "cache_reuse": plan.get("cache_reuse", 256),
+                "load_mode": plan.get("load_mode", "none"),
+                "mlock_enabled": bool(plan.get("mlock_enabled", False)),
+                "graphics_queue_fallback": bool(self.graphics_queue_fallback if alive else False),
+                "gpu_profile_engaged": bool(self.gpu_profile_engaged if alive else False),
+                "gpu_profile": gpu_status,
+                "slice": "k-ai.slice",
+            }
 
             return {
                 "status": "ok",
@@ -798,6 +1081,7 @@ class EngineState:
                 "cloud_configured": cloud_key_present,
                 "cloud_provider": provider if cloud_key_present else None,
                 "socket_activated": self.socket_activated,
+                "tuning": tuning_info,
             }
 
     def check_idle_expiration(self) -> tuple[bool, bool]:
@@ -1200,6 +1484,14 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"Model RSS RAM   : {info['rss_mb']} MB")
         print(f"Idle Remaining  : {info['idle_seconds_remaining']}s / {info['idle_timeout_seconds']}s")
         print(f"Active Backend  : {info['backend']}")
+        tuning = info.get("tuning") or {}
+        if tuning:
+            print(
+                f"Tuning Profile  : {tuning.get('profile')} "
+                f"(ngl={tuning.get('gpu_layers')}, ctx={tuning.get('ctx_size')}, "
+                f"fa={tuning.get('flash_attn')}, kv={tuning.get('kv_cache_type')}, "
+                f"load={tuning.get('load_mode')}, slice={tuning.get('slice')})"
+            )
         print(f"Cloud Key Ready : {info['cloud_configured']} ({info['cloud_provider'] or 'unset'})")
     return 0
 

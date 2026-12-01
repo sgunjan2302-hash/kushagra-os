@@ -482,6 +482,84 @@ def _relabel_sealed_sysroot(installed_root: str, emit) -> None:
             ])
 
 
+def _resolve_esp_disk_and_part(sysroot_efi: str) -> tuple[str, int]:
+    """Resolve parent block disk path and partition number for mounted ESP `sysroot_efi`."""
+    src = ""
+    for fm_cmd in (
+        ["findmnt", "-n", "-o", "SOURCE", sysroot_efi],
+        ["findmnt", "-n", "-o", "SOURCE", "-T", sysroot_efi],
+    ):
+        res = subprocess.run(fm_cmd, capture_output=True, text=True, check=False)
+        first = next((ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()), "")
+        cand = re.sub(r"\[.*\]$", "", first).strip()
+        if cand:
+            src = cand
+            break
+    if not src:
+        raise RuntimeError(f"Could not resolve block device source for ESP mount {sysroot_efi} via findmnt.")
+
+    ls_res = subprocess.run(
+        ["lsblk", "-no", "PKNAME,PARTN", src],
+        capture_output=True, text=True, check=False,
+    )
+    pkname = ""
+    part_num: int | None = None
+    first_line = next((ln.strip() for ln in (ls_res.stdout or "").splitlines() if ln.strip()), "")
+    tokens = first_line.split()
+    if len(tokens) >= 2:
+        pkname = tokens[0].strip()
+        if tokens[1].strip().isdigit():
+            part_num = int(tokens[1].strip())
+    elif len(tokens) == 1:
+        if tokens[0].isdigit():
+            part_num = int(tokens[0])
+        else:
+            pkname = tokens[0]
+
+    if part_num is None:
+        part_num = _resolve_part_number(src)
+
+    if not pkname:
+        kname = os.path.basename(os.path.realpath(src))
+        sys_block = f"/sys/class/block/{kname}"
+        if os.path.exists(sys_block):
+            parent_dir = os.path.basename(os.path.dirname(os.path.realpath(sys_block)))
+            if parent_dir and parent_dir != "block":
+                pkname = parent_dir
+
+    if not pkname:
+        base_name = os.path.basename(src)
+        match = re.match(r"^(?:(.+?)p(\d+)|([a-zA-Z]+)(\d+))$", base_name)
+        if match:
+            pkname = match.group(1) or match.group(3) or ""
+
+    if not pkname:
+        raise RuntimeError(f"Could not determine parent disk for ESP partition {src}")
+
+    disk_path = pkname if pkname.startswith("/dev/") else f"/dev/{os.path.basename(pkname)}"
+    return disk_path, part_num
+
+
+def _efibootmgr_query(efibootmgr_bin: str) -> tuple[bool, bool, str]:
+    """Return (ok, verbose_mode, stdout) from `efibootmgr -v` or plain `efibootmgr` fallback."""
+    res_v = subprocess.run([efibootmgr_bin, "-v"], capture_output=True, text=True, check=False)
+    if res_v.returncode == 0:
+        return True, True, (res_v.stdout or "")
+    res_plain = subprocess.run([efibootmgr_bin], capture_output=True, text=True, check=False)
+    if res_plain.returncode == 0:
+        return True, False, (res_plain.stdout or "")
+    return False, False, ""
+
+
+def _efibootmgr_has_systemd_boot(efiboot_output: str, verbose_mode: bool) -> bool:
+    """Detect whether UEFI NVRAM already contains an entry for systemd-bootx64.efi."""
+    if "systemd-bootx64.efi" in efiboot_output.lower():
+        return True
+    if not verbose_mode and re.search(r"^Boot[0-9a-fA-F]{4}\*?\s+Kushagra OS\b", efiboot_output, re.MULTILINE):
+        return True
+    return False
+
+
 def _install_systemd_boot(sysroot_efi: str, sysroot_boot: str, emit) -> None:
     base = _lazy_import_base()
     bootctl_bin = shutil.which("bootctl")
@@ -489,21 +567,88 @@ def _install_systemd_boot(sysroot_efi: str, sysroot_boot: str, emit) -> None:
         return
 
     has_efivars = os.path.isdir("/sys/firmware/efi/efivars") and bool(os.listdir("/sys/firmware/efi/efivars"))
+    bootctl_ok = False
+    bootctl_err = ""
     if has_efivars:
         res = subprocess.run(
             [bootctl_bin, "install", f"--esp-path={sysroot_efi}", f"--boot-path={sysroot_boot}"],
             capture_output=True, text=True, check=False,
         )
         if res.returncode == 0:
-            base._emit(emit, 94, "Installed systemd-boot & registered UEFI BootOrder...", [
-                f"bootctl install succeeded across ESP={sysroot_efi} XBOOTLDR={sysroot_boot}",
-            ])
-            return
+            bootctl_ok = True
+        else:
+            bootctl_err = (res.stderr or res.stdout or f"exit {res.returncode}").strip()
 
-    subprocess.run(
-        [bootctl_bin, "install", f"--esp-path={sysroot_efi}", f"--boot-path={sysroot_boot}", "--no-variables"],
+    if not bootctl_ok:
+        no_vars_res = subprocess.run(
+            [bootctl_bin, "install", f"--esp-path={sysroot_efi}", f"--boot-path={sysroot_boot}", "--no-variables"],
+            capture_output=True, text=True, check=False,
+        )
+        if no_vars_res.returncode != 0:
+            detail = (no_vars_res.stderr or no_vars_res.stdout or f"exit {no_vars_res.returncode}").strip()
+            base._emit(emit, 94, "Warning during systemd-boot EFI binary staging...", [
+                f"[WARN] bootctl install --no-variables failed: {detail}",
+            ])
+
+    if not has_efivars:
+        base._emit(emit, 94, "Staged systemd-boot EFI binaries (--no-variables; no efivars)...", [
+            f"Staged systemd-boot across ESP={sysroot_efi} XBOOTLDR={sysroot_boot} without UEFI NVRAM access.",
+        ])
+        return
+
+    efibootmgr_bin = shutil.which("efibootmgr")
+    nvram_listed = False
+    if efibootmgr_bin:
+        ok_query, verbose_mode, nvram_out = _efibootmgr_query(efibootmgr_bin)
+        if ok_query:
+            nvram_listed = _efibootmgr_has_systemd_boot(nvram_out, verbose_mode)
+
+    if bootctl_ok and (nvram_listed or not efibootmgr_bin):
+        base._emit(emit, 94, "Installed systemd-boot & registered UEFI BootOrder...", [
+            f"bootctl install succeeded across ESP={sysroot_efi} XBOOTLDR={sysroot_boot}",
+        ])
+        return
+
+    if not efibootmgr_bin:
+        base._emit(emit, 94, "Warning: efibootmgr unavailable for UEFI BootOrder registration...", [
+            f"[WARN] bootctl install failed ({bootctl_err or 'missing NVRAM entry'}) and efibootmgr binary is missing.",
+        ])
+        return
+
+    if nvram_listed:
+        base._emit(emit, 94, "Verified existing systemd-boot UEFI NVRAM entry...", [
+            f"efibootmgr already lists systemd-bootx64.efi (skipping duplicate Kushagra OS NVRAM entry).",
+        ])
+        return
+
+    try:
+        esp_disk, esp_part = _resolve_esp_disk_and_part(sysroot_efi)
+    except Exception as exc:
+        base._emit(emit, 94, "Warning: could not resolve ESP disk/partition for efibootmgr...", [
+            f"[WARN] Failed to resolve ESP disk/partition for {sysroot_efi}: {exc}",
+        ])
+        return
+
+    efi_res = subprocess.run(
+        [
+            efibootmgr_bin,
+            "--create",
+            "--disk", esp_disk,
+            "--part", str(esp_part),
+            "--label", "Kushagra OS",
+            "--loader", r"\EFI\systemd\systemd-bootx64.efi",
+        ],
         capture_output=True, text=True, check=False,
     )
+    if efi_res.returncode == 0:
+        base._emit(emit, 94, "Registered Kushagra OS systemd-boot in UEFI NVRAM...", [
+            f"efibootmgr --create registered Kushagra OS on {esp_disk} part {esp_part} (\\EFI\\systemd\\systemd-bootx64.efi).",
+        ])
+    else:
+        efi_err = (efi_res.stderr or efi_res.stdout or f"exit {efi_res.returncode}").strip()
+        base._emit(emit, 94, "Warning: UEFI NVRAM registration via efibootmgr failed...", [
+            f"[WARN] efibootmgr --create failed on {esp_disk} part {esp_part}: {efi_err}",
+        ])
 
 
 def _run_sealed_bootc_to_filesystem(

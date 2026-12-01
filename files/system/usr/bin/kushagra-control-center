@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Qt6/Kirigami Control Center Launcher
+exec /usr/bin/python3 /usr/share/kushagra-os/control-center/main.py "$@"

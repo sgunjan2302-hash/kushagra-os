@@ -1,0 +1,682 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Unified UI Mode, Wallpaper, Mica Theme & Glass Controller (Plasma 6 Wayland)
+# Usage: kushagra-ui-mode [mac-glass|windows-11|wallpaper <name>|theme <light|dark>|status]
+#        [--wallpaper aurora|sunrise|forest|silver] [--mica light|dark]
+#        [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off] [--json]
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_USR_DIR=""
+if [ -d "${SCRIPT_DIR}/../share/kushagra-os/layouts" ]; then
+    REPO_USR_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+fi
+
+LAYOUT_DIR="${KUSHAGRA_LAYOUT_DIR:-/usr/share/kushagra-os/layouts}"
+if [ ! -d "${LAYOUT_DIR}" ] && [ -n "${REPO_USR_DIR}" ]; then
+    LAYOUT_DIR="${REPO_USR_DIR}/share/kushagra-os/layouts"
+fi
+
+WALLPAPER_SYSTEM_DIR="${KUSHAGRA_WALLPAPER_DIR:-/usr/share/wallpapers}"
+if [ ! -d "${WALLPAPER_SYSTEM_DIR}/KushagraAurora" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/wallpapers/KushagraAurora" ]; then
+    WALLPAPER_SYSTEM_DIR="${REPO_USR_DIR}/share/wallpapers"
+fi
+
+SKEL_PRESETS_DIR="${KUSHAGRA_SKEL_PRESETS_DIR:-/etc/skel/.config/panel-colorizer/presets}"
+if [ ! -d "${SKEL_PRESETS_DIR}" ] && [ -n "${REPO_USR_DIR}" ]; then
+    CANDIDATE_SKEL="$(cd "${REPO_USR_DIR}/.." 2>/dev/null && pwd)/etc/skel/.config/panel-colorizer/presets"
+    if [ -d "${CANDIDATE_SKEL}" ]; then
+        SKEL_PRESETS_DIR="${CANDIDATE_SKEL}"
+    fi
+fi
+
+GLASS_TOGGLE_BIN="${KUSHAGRA_GLASS_TOGGLE_BIN:-/usr/bin/kushagra-glass-toggle}"
+if [ ! -x "${GLASS_TOGGLE_BIN}" ] && [ -x "${SCRIPT_DIR}/kushagra-glass-toggle" ]; then
+    GLASS_TOGGLE_BIN="${SCRIPT_DIR}/kushagra-glass-toggle"
+fi
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
+KDEGLOBALS="${CONFIG_DIR}/kdeglobals"
+KGLOBALSHORTCUTSRC="${CONFIG_DIR}/kglobalshortcutsrc"
+APPEARANCE_CONF="${CONFIG_DIR}/kushagra/ui-appearance.conf"
+MODE_FLAG_FILE="${CONFIG_DIR}/kushagra/ui-mode"
+STATE_JSON="${CONFIG_DIR}/kushagra-ui-mode.json"
+USER_PRESETS_DIR="${CONFIG_DIR}/panel-colorizer/presets"
+COLORIZER_BACKEND_FILE="${KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE:-/etc/kushagra-panel-colorizer-backend}"
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-ui-mode [mac-glass|windows-11|status] [OPTIONS]
+       kushagra-ui-mode wallpaper <aurora|sunrise|forest|silver> [--json]
+       kushagra-ui-mode theme <light|dark> [--json]
+
+Commands:
+  mac-glass                    Apply Mac-Glass layout (38px top bar + 56px floating dock)
+  windows-11                   Apply Windows 11 centered bottom taskbar layout
+  wallpaper <name>             Set Kushagra wallpaper (aurora, sunrise, forest, silver)
+  theme <light|dark>           Switch Mica Light / Dark theme palette
+  status                       Print active UI mode, wallpaper, Mica & Glass settings
+
+Options:
+  --wallpaper aurora|sunrise|forest|silver
+  --mica light|dark
+  --tint tinted|clear
+  --reduce-transparency on|off
+  --high-contrast on|off
+  --json                       Output machine-readable JSON status
+EOF
+}
+
+find_qdbus() {
+    local candidate
+    for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
+        if command -v "${candidate}" >/dev/null 2>&1; then
+            printf '%s' "${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+plasmashell_dbus_ready() {
+    local qdbus_bin="$1"
+    [ -n "${qdbus_bin}" ] || return 1
+    [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || return 1
+    timeout 2 "${qdbus_bin}" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1
+}
+
+ini_set() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local value="$4"
+    mkdir -p "$(dirname "${file}")"
+
+    if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file "${file}" --group "${group}" --key "${key}" "${value}"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 - "${file}" "${group}" "${key}" "${value}" <<'PYEOF'
+import configparser
+import os
+import sys
+
+path, group, key, value = sys.argv[1:5]
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+if os.path.exists(path):
+    with open(path, "r", encoding="utf-8", errors="replace") as fp:
+        cp.read_file(fp)
+if not cp.has_section(group):
+    cp.add_section(group)
+cp.set(group, key, value)
+with open(path, "w", encoding="utf-8", newline="\n") as fp:
+    cp.write(fp, space_around_delimiters=False)
+PYEOF
+    fi
+}
+
+ini_get() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local default_val="${4:-}"
+
+    if [ ! -f "${file}" ]; then
+        printf '%s' "${default_val}"
+        return 0
+    fi
+
+    if command -v kreadconfig6 >/dev/null 2>&1; then
+        local val
+        val="$(kreadconfig6 --file "${file}" --group "${group}" --key "${key}" --default "${default_val}" 2>/dev/null || true)"
+        printf '%s' "${val}"
+    elif command -v python3 >/dev/null 2>&1; then
+        python3 - "${file}" "${group}" "${key}" "${default_val}" <<'PYEOF'
+import configparser
+import sys
+
+path, group, key, default_val = sys.argv[1:5]
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+with open(path, "r", encoding="utf-8", errors="replace") as fp:
+    cp.read_file(fp)
+if cp.has_option(group, key):
+    sys.stdout.write(cp.get(group, key))
+else:
+    sys.stdout.write(default_val)
+PYEOF
+    else
+        printf '%s' "${default_val}"
+    fi
+}
+
+seed_panel_colorizer_presets() {
+    mkdir -p "${USER_PRESETS_DIR}"
+    local preset_name src_file dst_dir dst_file
+    for preset_name in Kushagra-FloatingDock Kushagra-DockedBar; do
+        src_file="${SKEL_PRESETS_DIR}/${preset_name}/settings.json"
+        dst_dir="${USER_PRESETS_DIR}/${preset_name}"
+        dst_file="${dst_dir}/settings.json"
+        if [ -f "${src_file}" ] && [ ! -f "${dst_file}" ]; then
+            mkdir -p "${dst_dir}"
+            cp -f "${src_file}" "${dst_file}"
+            chmod 0644 "${dst_file}" || true
+        fi
+    done
+}
+
+enforce_desktop_defaults() {
+    # SingleClick=false, Inter + Noto Sans Devanagari typography, Breeze widget style (zero Union), KWin Meta+T
+    ini_set "${KDEGLOBALS}" "KDE" "SingleClick" "false"
+    ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
+    ini_set "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "desktopFont" "Inter,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "menuFont" "Inter,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "toolBarFont" "Inter,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "smallestReadableFont" "Inter,8,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "AccentColor" "255,153,51"
+    ini_set "${KDEGLOBALS}" "General" "accentColorFromWallpaper" "false"
+
+    ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor"
+    ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Show Desktop" "Meta+D,Meta+D,Peek at Desktop"
+}
+
+apply_layout_mode() {
+    local mode="$1"
+    local script_file="${LAYOUT_DIR}/${mode}.js"
+    if [ ! -f "${script_file}" ]; then
+        echo "ERROR: Layout script not found at ${script_file}" >&2
+        return 1
+    fi
+
+    seed_panel_colorizer_presets
+
+    local qdbus_bin=""
+    qdbus_bin="$(find_qdbus || true)"
+    if plasmashell_dbus_ready "${qdbus_bin}"; then
+        local script_body
+        script_body="$(sed "s|\\\$HOME|${HOME}|g" "${script_file}")"
+        "${qdbus_bin}" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "${script_body}"
+    else
+        if [ "${JSON_OUTPUT}" -eq 0 ]; then
+            echo "Notice: PlasmaShell D-Bus not active (headless/offline); saved '${mode}' UI configuration for next Plasma session."
+        fi
+    fi
+
+    mkdir -p "$(dirname "${MODE_FLAG_FILE}")"
+    printf '%s\n' "${mode}" > "${MODE_FLAG_FILE}"
+    ini_set "${APPEARANCE_CONF}" "Appearance" "UiMode" "${mode}"
+}
+
+resolve_wallpaper_pkg() {
+    local key="$1"
+    case "${key}" in
+        aurora) printf '%s' "KushagraAurora" ;;
+        sunrise) printf '%s' "KushagraSunrise" ;;
+        forest) printf '%s' "KushagraForest" ;;
+        silver) printf '%s' "KushagraSilver" ;;
+        *)
+            echo "ERROR: Unknown wallpaper '${key}' (expected aurora, sunrise, forest, or silver)." >&2
+            return 1
+            ;;
+    esac
+}
+
+apply_wallpaper() {
+    local wp_key="$1"
+    local pkg_name
+    pkg_name="$(resolve_wallpaper_pkg "${wp_key}")"
+    local pkg_dir="${WALLPAPER_SYSTEM_DIR}/${pkg_name}"
+    local svg_path="${pkg_dir}/contents/images/3840x2160.svg"
+
+    if [ ! -d "${pkg_dir}" ] && [ ! -f "${svg_path}" ]; then
+        echo "ERROR: Wallpaper package not found at ${pkg_dir}" >&2
+        return 1
+    fi
+
+    local apply_target="${pkg_dir}"
+    if [ ! -f "${pkg_dir}/metadata.json" ] && [ -f "${svg_path}" ]; then
+        apply_target="${svg_path}"
+    fi
+
+    local qdbus_bin=""
+    qdbus_bin="$(find_qdbus || true)"
+    if plasmashell_dbus_ready "${qdbus_bin}" && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
+        timeout 8 plasma-apply-wallpaperimage "${apply_target}" >/dev/null 2>&1 || true
+    else
+        local appletsrc="${CONFIG_DIR}/plasma-org.kde.plasma.desktop-appletsrc"
+        if [ -f "${appletsrc}" ] && command -v python3 >/dev/null 2>&1; then
+            python3 - "${appletsrc}" "${apply_target}/" <<'PYEOF'
+import configparser
+import sys
+
+path, target = sys.argv[1:3]
+cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp.optionxform = str
+with open(path, "r", encoding="utf-8", errors="replace") as fp:
+    cp.read_file(fp)
+updated = False
+for sec in cp.sections():
+    if sec.endswith("][Wallpaper][org.kde.image][General]"):
+        cp.set(sec, "Image", target)
+        updated = True
+if updated:
+    with open(path, "w", encoding="utf-8", newline="\n") as fp:
+        cp.write(fp, space_around_delimiters=False)
+PYEOF
+        fi
+    fi
+
+    ini_set "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "${wp_key}"
+}
+
+apply_mica_theme() {
+    local theme="$1"
+    case "${theme}" in
+        light|dark) ;;
+        *)
+            echo "ERROR: Invalid --mica theme '${theme}' (expected light or dark)." >&2
+            return 1
+            ;;
+    esac
+
+    local hc_enabled="false"
+    if [ -x "${GLASS_TOGGLE_BIN}" ]; then
+        if "${GLASS_TOGGLE_BIN}" status --json 2>/dev/null | grep -q '"high_contrast": true'; then
+            hc_enabled="true"
+        fi
+    fi
+
+    local scheme icon_theme lnf gtk_scheme
+    if [ "${theme}" = "light" ]; then
+        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaLightHC" || echo "KushagraMicaLight")
+        icon_theme="breeze"
+        lnf="org.kde.breeze.desktop"
+        gtk_scheme="prefer-light"
+    else
+        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaDarkHC" || echo "KushagraMicaDark")
+        icon_theme="breeze-dark"
+        lnf="org.kde.breezedark.desktop"
+        gtk_scheme="prefer-dark"
+    fi
+
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+        timeout 3 plasma-apply-colorscheme "${scheme}" >/dev/null 2>&1 || true
+    fi
+
+    # Never reference Union in kdeglobals; strictly Breeze LookAndFeelPackage + widgetStyle
+    ini_set "${KDEGLOBALS}" "General" "ColorScheme" "${scheme}"
+    ini_set "${KDEGLOBALS}" "Icons" "Theme" "${icon_theme}"
+    ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "${lnf}"
+    ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
+
+    if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        timeout 2 gsettings set org.gnome.desktop.interface color-scheme "${gtk_scheme}" >/dev/null 2>&1 || true
+    fi
+
+    ini_set "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "${theme}"
+}
+
+read_state_json_field() {
+    local field="$1"
+    local default_val="$2"
+    if [ -f "${STATE_JSON}" ] && command -v python3 >/dev/null 2>&1; then
+        python3 - "${STATE_JSON}" "${field}" "${default_val}" <<'PYEOF'
+import json
+import sys
+
+path, key, default = sys.argv[1:4]
+try:
+    with open(path, "r", encoding="utf-8") as fp:
+        data = json.load(fp)
+    val = data.get(key, default)
+    if isinstance(val, bool):
+        sys.stdout.write("true" if val else "false")
+    elif val is None or val == "":
+        sys.stdout.write(default)
+    else:
+        sys.stdout.write(str(val))
+except Exception:
+    sys.stdout.write(default)
+PYEOF
+    else
+        printf '%s' "${default_val}"
+    fi
+}
+
+persist_state_json() {
+    local mode="$1"
+    local wallpaper="$2"
+    local mica="$3"
+    local tint="$4"
+    local reduce_trans="$5"
+    local high_contrast="$6"
+    local color_scheme="$7"
+    local colorizer_backend="$8"
+
+    mkdir -p "$(dirname "${STATE_JSON}")"
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "${STATE_JSON}" "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}" <<'PYEOF'
+import datetime
+import json
+import sys
+
+path, mode, wallpaper, mica, tint, reduce_trans, high_contrast, color_scheme, colorizer_backend = sys.argv[1:10]
+payload = {
+    "mode": mode,
+    "wallpaper": wallpaper,
+    "mica": mica,
+    "tint": tint,
+    "reduce_transparency": reduce_trans == "true",
+    "high_contrast": high_contrast == "true",
+    "color_scheme": color_scheme,
+    "single_click": False,
+    "font": "Inter,10,-1,5,50,0,0,0,0,0",
+    "panel_colorizer_backend": colorizer_backend,
+    "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+with open(path, "w", encoding="utf-8", newline="\n") as fp:
+    json.dump(payload, fp, indent=2)
+    fp.write("\n")
+PYEOF
+    fi
+}
+
+collect_and_emit_status() {
+    local json_mode="$1"
+    local mode wallpaper mica tint reduce_trans high_contrast color_scheme colorizer_backend presets_seeded single_click font_val
+
+    mode="$(ini_get "${APPEARANCE_CONF}" "Appearance" "UiMode" "")"
+    if [ -z "${mode}" ] && [ -f "${MODE_FLAG_FILE}" ]; then
+        mode="$(tr -d '\r\n' < "${MODE_FLAG_FILE}" 2>/dev/null || true)"
+    fi
+    if [ -z "${mode}" ]; then
+        mode="$(read_state_json_field "mode" "mac-glass")"
+    fi
+
+    wallpaper="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
+    [ -z "${wallpaper}" ] && wallpaper="$(read_state_json_field "wallpaper" "aurora")"
+
+    color_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
+    if [ -z "${color_scheme}" ] && [ -f /etc/xdg/kdeglobals ]; then
+        color_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGlassDark")"
+    fi
+
+    mica="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
+    if [ -z "${mica}" ]; then
+        if [[ "${color_scheme}" == *Light* ]]; then
+            mica="light"
+        else
+            mica="dark"
+        fi
+    fi
+
+    tint="tinted"
+    reduce_trans="false"
+    high_contrast="false"
+    if [ -x "${GLASS_TOGGLE_BIN}" ] && command -v python3 >/dev/null 2>&1; then
+        local glass_json=""
+        glass_json="$("${GLASS_TOGGLE_BIN}" status --json 2>/dev/null || true)"
+        if [ -n "${glass_json}" ]; then
+            read -r tint reduce_trans high_contrast < <(python3 - "${glass_json}" <<'PYEOF'
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+    print(d.get("tint", "tinted"), "true" if d.get("reduce_transparency") else "false", "true" if d.get("high_contrast") else "false")
+except Exception:
+    print("tinted false false")
+PYEOF
+            )
+        fi
+    else
+        tint="$(ini_get "${APPEARANCE_CONF}" "Appearance" "GlassTint" "tinted")"
+    fi
+
+    colorizer_backend="stock-panel-fallback"
+    if [ -f "${COLORIZER_BACKEND_FILE}" ]; then
+        colorizer_backend="$(awk -F= '/^backend=/{print $2; exit}' "${COLORIZER_BACKEND_FILE}" 2>/dev/null | tr -d '\r' || echo "stock-panel-fallback")"
+    fi
+
+    presets_seeded="false"
+    if [ -f "${USER_PRESETS_DIR}/Kushagra-FloatingDock/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ]; then
+        presets_seeded="true"
+    fi
+
+    single_click="$(ini_get "${KDEGLOBALS}" "KDE" "SingleClick" "false")"
+    font_val="$(ini_get "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,50,0,0,0,0,0")"
+
+    if [ "${json_mode}" -eq 1 ]; then
+        if command -v python3 >/dev/null 2>&1; then
+            python3 - "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}" "${presets_seeded}" "${single_click}" "${font_val}" "${STATE_JSON}" <<'PYEOF'
+import json
+import sys
+
+(
+    mode,
+    wallpaper,
+    mica,
+    tint,
+    reduce_trans,
+    high_contrast,
+    color_scheme,
+    colorizer_backend,
+    presets_seeded,
+    single_click,
+    font_val,
+    state_file,
+) = sys.argv[1:13]
+
+payload = {
+    "mode": mode,
+    "ui_mode": mode,
+    "wallpaper": wallpaper,
+    "mica": mica,
+    "mica_theme": mica,
+    "tint": tint,
+    "glass_tint": tint,
+    "reduce_transparency": reduce_trans == "true",
+    "high_contrast": high_contrast == "true",
+    "color_scheme": color_scheme,
+    "single_click": single_click.lower() == "true",
+    "font": font_val,
+    "panel_colorizer_backend": colorizer_backend,
+    "presets_seeded": presets_seeded == "true",
+    "state_file": state_file,
+}
+print(json.dumps(payload, indent=2))
+PYEOF
+        else
+            printf '{"mode":"%s","wallpaper":"%s","mica":"%s","tint":"%s","reduce_transparency":%s,"high_contrast":%s,"color_scheme":"%s","panel_colorizer_backend":"%s"}\n' \
+                "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}"
+        fi
+    else
+        echo "=== Kushagra OS UI Mode Status ==="
+        echo "UI Mode:            ${mode}"
+        echo "Wallpaper:          ${wallpaper}"
+        echo "Mica Theme:         ${mica} (${color_scheme})"
+        echo "Glass Tint:         ${tint}"
+        echo "ReduceTransparency: ${reduce_trans}"
+        echo "High Contrast:      ${high_contrast}"
+        echo "SingleClick:        ${single_click}"
+        echo "Font:               ${font_val}"
+        echo "Panel Colorizer:    ${colorizer_backend} (presets seeded: ${presets_seeded})"
+        echo "State File:         ${STATE_JSON}"
+    fi
+}
+
+normalize_on_off() {
+    local val
+    val="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "${val}" in
+        on|true|1|yes|enable|enabled) printf 'on' ;;
+        off|false|0|no|disable|disabled) printf 'off' ;;
+        *)
+            echo "ERROR: Expected on|off value, got '$1'." >&2
+            exit 1
+            ;;
+    esac
+}
+
+MODE_ARG=""
+WALLPAPER_ARG=""
+MICA_ARG=""
+TINT_ARG=""
+REDUCE_TRANS_ARG=""
+HIGH_CONTRAST_ARG=""
+JSON_OUTPUT=0
+STATUS_ONLY=0
+
+while [ $# -gt 0 ]; do
+    arg="$1"
+    case "${arg}" in
+        mac-glass|floating|studio|macos)
+            MODE_ARG="mac-glass"
+            shift
+            ;;
+        windows-11|classic|familiar|windows)
+            MODE_ARG="windows-11"
+            shift
+            ;;
+        status)
+            STATUS_ONLY=1
+            shift
+            ;;
+        wallpaper)
+            [ $# -ge 2 ] || { echo "ERROR: wallpaper subcommand requires aurora|sunrise|forest|silver." >&2; exit 1; }
+            WALLPAPER_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        theme)
+            [ $# -ge 2 ] || { echo "ERROR: theme subcommand requires light|dark." >&2; exit 1; }
+            MICA_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --wallpaper)
+            [ $# -ge 2 ] || { echo "ERROR: --wallpaper requires aurora|sunrise|forest|silver." >&2; exit 1; }
+            WALLPAPER_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --wallpaper=*)
+            WALLPAPER_ARG="$(printf '%s' "${arg#*=}" | tr '[:upper:]' '[:lower:]')"
+            shift
+            ;;
+        --mica)
+            [ $# -ge 2 ] || { echo "ERROR: --mica requires light|dark." >&2; exit 1; }
+            MICA_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --mica=*)
+            MICA_ARG="$(printf '%s' "${arg#*=}" | tr '[:upper:]' '[:lower:]')"
+            shift
+            ;;
+        --tint)
+            [ $# -ge 2 ] || { echo "ERROR: --tint requires tinted|clear." >&2; exit 1; }
+            TINT_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --tint=*)
+            TINT_ARG="$(printf '%s' "${arg#*=}" | tr '[:upper:]' '[:lower:]')"
+            shift
+            ;;
+        --reduce-transparency)
+            [ $# -ge 2 ] || { echo "ERROR: --reduce-transparency requires on|off." >&2; exit 1; }
+            REDUCE_TRANS_ARG="$(normalize_on_off "$2")"
+            shift 2
+            ;;
+        --reduce-transparency=*)
+            REDUCE_TRANS_ARG="$(normalize_on_off "${arg#*=}")"
+            shift
+            ;;
+        --high-contrast)
+            [ $# -ge 2 ] || { echo "ERROR: --high-contrast requires on|off." >&2; exit 1; }
+            HIGH_CONTRAST_ARG="$(normalize_on_off "$2")"
+            shift 2
+            ;;
+        --high-contrast=*)
+            HIGH_CONTRAST_ARG="$(normalize_on_off "${arg#*=}")"
+            shift
+            ;;
+        --json)
+            JSON_OUTPUT=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "ERROR: Unknown argument '${arg}'." >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [ "${STATUS_ONLY}" -eq 1 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
+    collect_and_emit_status "${JSON_OUTPUT}"
+    exit 0
+fi
+
+if [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
+    collect_and_emit_status "${JSON_OUTPUT}"
+    exit 0
+fi
+
+seed_panel_colorizer_presets
+enforce_desktop_defaults
+
+if [ -x "${GLASS_TOGGLE_BIN}" ]; then
+    glass_args=()
+    [ -n "${TINT_ARG}" ] && glass_args+=(--tint "${TINT_ARG}")
+    [ -n "${REDUCE_TRANS_ARG}" ] && glass_args+=(--reduce-transparency "${REDUCE_TRANS_ARG}")
+    [ -n "${HIGH_CONTRAST_ARG}" ] && glass_args+=(--high-contrast "${HIGH_CONTRAST_ARG}")
+    if [ "${#glass_args[@]}" -gt 0 ]; then
+        "${GLASS_TOGGLE_BIN}" "${glass_args[@]}" >/dev/null
+    fi
+fi
+
+if [ -n "${MODE_ARG}" ]; then
+    apply_layout_mode "${MODE_ARG}"
+fi
+
+if [ -n "${WALLPAPER_ARG}" ]; then
+    apply_wallpaper "${WALLPAPER_ARG}"
+fi
+
+if [ -n "${MICA_ARG}" ]; then
+    apply_mica_theme "${MICA_ARG}"
+fi
+
+# Persist synchronized state snapshot
+CUR_MODE="$(ini_get "${APPEARANCE_CONF}" "Appearance" "UiMode" "")"
+[ -z "${CUR_MODE}" ] && CUR_MODE="$(read_state_json_field "mode" "mac-glass")"
+CUR_WP="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
+[ -z "${CUR_WP}" ] && CUR_WP="$(read_state_json_field "wallpaper" "aurora")"
+CUR_SCHEME="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraGlassDark")"
+CUR_MICA="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
+[ -z "${CUR_MICA}" ] && CUR_MICA=$([[ "${CUR_SCHEME}" == *Light* ]] && echo "light" || echo "dark")
+CUR_TINT="tinted"
+CUR_REDUCE="false"
+CUR_HC="false"
+if [ -x "${GLASS_TOGGLE_BIN}" ] && command -v python3 >/dev/null 2>&1; then
+    GJSON="$("${GLASS_TOGGLE_BIN}" status --json 2>/dev/null || true)"
+    if [ -n "${GJSON}" ]; then
+        read -r CUR_TINT CUR_REDUCE CUR_HC < <(python3 - "${GJSON}" <<'PYEOF'
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+    print(d.get("tint", "tinted"), "true" if d.get("reduce_transparency") else "false", "true" if d.get("high_contrast") else "false")
+except Exception:
+    print("tinted false false")
+PYEOF
+        )
+    fi
+fi
+CUR_BACKEND="stock-panel-fallback"
+if [ -f "${COLORIZER_BACKEND_FILE}" ]; then
+    CUR_BACKEND="$(awk -F= '/^backend=/{print $2; exit}' "${COLORIZER_BACKEND_FILE}" 2>/dev/null | tr -d '\r' || echo "stock-panel-fallback")"
+fi
+
+persist_state_json "${CUR_MODE}" "${CUR_WP}" "${CUR_MICA}" "${CUR_TINT}" "${CUR_REDUCE}" "${CUR_HC}" "${CUR_SCHEME}" "${CUR_BACKEND}"
+
+collect_and_emit_status "${JSON_OUTPUT}"

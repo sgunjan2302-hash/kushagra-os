@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS"
+            }
+        ],
+        "Description": "Calm aurora blue, deep indigo, and cyan mesh gradient wallpaper",
+        "Id": "KushagraAurora",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Kushagra Aurora"
+    }
+}

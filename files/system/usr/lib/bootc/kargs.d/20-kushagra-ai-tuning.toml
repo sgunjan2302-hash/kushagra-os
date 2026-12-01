@@ -1,0 +1,4 @@
+kargs = [
+  "transparent_hugepage=madvise",
+  "amdgpu.lockup_timeout=600000",
+]

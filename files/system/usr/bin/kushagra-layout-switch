@@ -2,52 +2,70 @@
 set -euo pipefail
 
 # Kushagra OS - Adaptive Desktop Layout Switcher (Plasma 6 Wayland)
-# Toggles between "classic" (Windows-like bottom taskbar) and "floating" (macOS-like top bar + dock)
+# Delegates to kushagra-ui-mode (mac-glass | windows-11), with direct PlasmaShell fallback
 
-LAYOUT_DIR="/usr/share/kushagra-os/layouts"
-
-# Discover appropriate Qt6 DBus binary
-QDBUS_BIN=""
-for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-        QDBUS_BIN="$candidate"
-        break
-    fi
-done
-
-if [ -z "$QDBUS_BIN" ]; then
-    echo "ERROR: Could not locate a working qdbus/qdbus6 binary." >&2
-    exit 1
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LAYOUT_DIR="${KUSHAGRA_LAYOUT_DIR:-/usr/share/kushagra-os/layouts}"
+UI_MODE_BIN="${KUSHAGRA_UI_MODE_BIN:-/usr/bin/kushagra-ui-mode}"
+if [ ! -x "${UI_MODE_BIN}" ] && [ -x "${SCRIPT_DIR}/kushagra-ui-mode" ]; then
+    UI_MODE_BIN="${SCRIPT_DIR}/kushagra-ui-mode"
 fi
+
+find_qdbus() {
+    local candidate
+    for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
+        if command -v "${candidate}" >/dev/null 2>&1; then
+            printf '%s' "${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
 
 apply_layout() {
     local layout="$1"
+    local target_mode=""
     local script_file=""
 
     case "$layout" in
-        classic|familiar|windows)
-            script_file="${LAYOUT_DIR}/windows-classic.js"
-            echo "Applying Kushagra OS 'Familiar Mode' (Windows-like bottom taskbar)..."
+        classic|familiar|windows|windows-11)
+            target_mode="windows-11"
+            script_file="${LAYOUT_DIR}/windows-11.js"
+            echo "Applying Kushagra OS 'Familiar Mode' (Windows 11 centered taskbar)..."
             ;;
-        floating|studio|macos)
-            script_file="${LAYOUT_DIR}/modern-floating.js"
-            echo "Applying Kushagra OS 'Studio Mode' (Modern top bar + floating dock)..."
+        floating|studio|macos|mac-glass)
+            target_mode="mac-glass"
+            script_file="${LAYOUT_DIR}/mac-glass.js"
+            echo "Applying Kushagra OS 'Studio Mode' (Mac-Glass top bar + floating dock)..."
             ;;
         *)
             echo "Invalid layout specified: $layout" >&2
-            echo "Usage: $(basename "$0") [classic|floating]" >&2
+            echo "Usage: $(basename "$0") [mac-glass|windows-11|floating|classic]" >&2
             return 1
             ;;
     esac
+
+    if [ -x "${UI_MODE_BIN}" ]; then
+        "${UI_MODE_BIN}" "${target_mode}"
+        return 0
+    fi
 
     if [ ! -f "$script_file" ]; then
         echo "ERROR: Layout script not found at ${script_file}" >&2
         return 1
     fi
 
-    # Evaluate the layout script via PlasmaShell DBus interface
-    "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$(< "$script_file")"
-    echo "Layout '${layout}' applied successfully."
+    local qdbus_bin
+    qdbus_bin="$(find_qdbus || true)"
+    if [ -z "$qdbus_bin" ]; then
+        echo "ERROR: Could not locate a working qdbus/qdbus6 binary." >&2
+        return 1
+    fi
+
+    local script_body
+    script_body="$(sed "s|\\\$HOME|${HOME}|g" "$script_file")"
+    "$qdbus_bin" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "${script_body}"
+    echo "Layout '${target_mode}' applied successfully."
 }
 
 # Interactive selection if no argument is passed
@@ -55,13 +73,13 @@ if [ $# -eq 0 ]; then
     echo "====================================================="
     echo "       Kushagra OS Desktop Layout Switcher           "
     echo "====================================================="
-    echo "1) Familiar Mode (Windows-like bottom panel)"
-    echo "2) Studio Mode (macOS-like top bar + floating dock)"
+    echo "1) Studio Mode (Mac-Glass top bar + floating dock)"
+    echo "2) Familiar Mode (Windows 11 centered taskbar)"
     echo "3) Exit"
     read -rp "Select layout [1-3]: " choice
     case "$choice" in
-        1) apply_layout "classic" ;;
-        2) apply_layout "floating" ;;
+        1) apply_layout "mac-glass" ;;
+        2) apply_layout "windows-11" ;;
         3) echo "Exiting without changes."; exit 0 ;;
         *) echo "Invalid choice."; exit 1 ;;
     esac

@@ -19,7 +19,7 @@ Window {
 
     property int currentStep: 0 // 0=Welcome, 1=Network, 2=Workspace, 3=Account
     property string selectedLanguage: "en_IN" // "en_IN" | "hi_IN"
-    property string selectedWorkspace: "classic" // "classic" | "floating"
+    property string selectedWorkspace: "mac-glass" // "mac-glass" | "windows-11"
     property string selectedSsid: ""
     property bool selectedSsidSecured: false
     property bool usernameManuallyEdited: false
@@ -533,21 +533,21 @@ Window {
                         Layout.fillHeight: true
                         spacing: 20
 
-                        // Familiar Mode (Windows-style Bottom Taskbar)
+                        // Familiar Mode (Windows 11 Centered Bottom Taskbar)
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             radius: 18
-                            color: root.selectedWorkspace === "classic" ? "#22FF9933" : "#10FFFFFF"
-                            border.color: root.selectedWorkspace === "classic" ? "#FF9933" : "#28FFFFFF"
-                            border.width: root.selectedWorkspace === "classic" ? 2 : 1
+                            color: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? "#22FF9933" : "#10FFFFFF"
+                            border.color: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? "#FF9933" : "#28FFFFFF"
+                            border.width: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? 2 : 1
 
                             ColumnLayout {
                                 anchors.fill: parent
                                 anchors.margins: 20
                                 spacing: 14
 
-                                // Visual Mock Desktop Preview (Windows Taskbar)
+                                // Visual Mock Desktop Preview (Windows 11 Centered Taskbar)
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 150
@@ -566,22 +566,23 @@ Window {
                                         height: 24; radius: 4
                                         color: "#E61E293B"
                                         Row {
-                                            anchors.left: parent.left; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter; spacing: 6
+                                            anchors.centerIn: parent; spacing: 6
                                             Rectangle { width: 12; height: 12; radius: 3; color: "#FF9933" }
-                                            Rectangle { width: 28; height: 8; radius: 2; color: "#94A3B8" }
-                                            Rectangle { width: 28; height: 8; radius: 2; color: "#64748B" }
+                                            Rectangle { width: 12; height: 12; radius: 3; color: "#38BDF8" }
+                                            Rectangle { width: 12; height: 12; radius: 3; color: "#94A3B8" }
+                                            Rectangle { width: 12; height: 12; radius: 3; color: "#64748B" }
                                         }
                                     }
                                 }
 
                                 Text {
-                                    text: isHindi ? "फ़ैमिलियर मोड (Familiar Mode)" : "Familiar Mode"
-                                    color: "#FFFFFF"; font.pixelSize: 20; font.weight: Font.Bold
+                                    text: isHindi ? "फ़ैमिलियर मोड (Familiar Mode · Windows 11)" : "Familiar Mode (Windows 11)"
+                                    color: "#FFFFFF"; font.pixelSize: 19; font.weight: Font.Bold
                                 }
                                 Text {
                                     text: isHindi
-                                          ? "Windows जैसा पारंपरिक बॉटम टास्कबार, स्टार्ट मेन्यू और सिस्टम ट्रे।"
-                                          : "Classic bottom taskbar, full-width launcher, and familiar system tray workflows."
+                                          ? "Windows 11 जैसा सेंटर्ड बॉटम टास्कबार, स्टार्ट मेन्यू और सिस्टम ट्रे।"
+                                          : "Centered bottom taskbar, clean launcher, and familiar system tray workflows."
                                     color: "#94A3B8"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
                                 }
                                 Item { Layout.fillHeight: true }
@@ -589,25 +590,25 @@ Window {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.selectedWorkspace = "classic"
+                                onClicked: root.selectedWorkspace = "windows-11"
                             }
                         }
 
-                        // Studio Mode (macOS Top Bar + Floating Dock)
+                        // Studio Mode (Mac-Glass Top Bar + Floating Dock - Default)
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             radius: 18
-                            color: root.selectedWorkspace === "floating" ? "#22FF9933" : "#10FFFFFF"
-                            border.color: root.selectedWorkspace === "floating" ? "#FF9933" : "#28FFFFFF"
-                            border.width: root.selectedWorkspace === "floating" ? 2 : 1
+                            color: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? "#22FF9933" : "#10FFFFFF"
+                            border.color: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? "#FF9933" : "#28FFFFFF"
+                            border.width: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? 2 : 1
 
                             ColumnLayout {
                                 anchors.fill: parent
                                 anchors.margins: 20
                                 spacing: 14
 
-                                // Visual Mock Desktop Preview (macOS Top Bar + Floating Dock)
+                                // Visual Mock Desktop Preview (Mac-Glass Top Bar + Floating Dock)
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 150
@@ -642,13 +643,13 @@ Window {
                                 }
 
                                 Text {
-                                    text: isHindi ? "स्टूडियो मोड (Studio Mode)" : "Studio Mode"
-                                    color: "#FFFFFF"; font.pixelSize: 20; font.weight: Font.Bold
+                                    text: isHindi ? "स्टूडियो मोड (Studio Mode · Mac-Glass)" : "Studio Mode (Mac-Glass)"
+                                    color: "#FFFFFF"; font.pixelSize: 19; font.weight: Font.Bold
                                 }
                                 Text {
                                     text: isHindi
-                                          ? "macOS जैसा स्लिम टॉप बार और स्मार्ट ऑटो-हाइड फ़्लोटिंग डॉक।"
-                                          : "Slim global top status bar with centered floating auto-dodge dock."
+                                          ? "macOS जैसा स्लिम टॉप बार, लिक्विड ग्लास और स्मार्ट ऑटो-हाइड फ़्लोटिंग डॉक।"
+                                          : "Slim global top status bar, Liquid Glass blur, and auto-dodge floating dock."
                                     color: "#94A3B8"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
                                 }
                                 Item { Layout.fillHeight: true }
@@ -656,7 +657,7 @@ Window {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: root.selectedWorkspace = "floating"
+                                onClicked: root.selectedWorkspace = "mac-glass"
                             }
                         }
                     }

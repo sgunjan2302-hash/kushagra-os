@@ -459,3 +459,19 @@ recovery-qr *ARGS:
 # Benchmark offline Hindi/Hinglish voice latency & 8 GB RSS ceiling and audit CC-BY-NC exclusion
 voice-bench *ARGS:
     @/usr/bin/kushagra-voice-bench {{ARGS}}
+
+# Switch UI layout (mac-glass | windows-11), wallpapers, Mica Light/Dark, Glass tint, or accessibility toggles
+ui-mode *ARGS:
+    @/usr/bin/kushagra-ui-mode {{ARGS}}
+
+# Launch Kushagra Control Center (Qt6 / Kirigami 8-pillar GUI)
+control-center *ARGS:
+    @/usr/bin/kushagra-control-center {{ARGS}}
+
+# Benchmark Option 5 Vulkan0 LLM inference speed & RX 570 VRAM telemetry (use --synthetic offline)
+ai-bench *ARGS:
+    @/usr/bin/kushagra-ai-bench {{ARGS}}
+
+# Verify Distrobox + Podman 6.2 composefs (:ro:rslave -> :ro,rslave) compatibility shim
+containers-compat-check *ARGS:
+    @/usr/libexec/kushagra-podman-compat --self-test {{ARGS}}

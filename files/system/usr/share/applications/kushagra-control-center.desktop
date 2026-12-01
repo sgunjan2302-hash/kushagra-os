@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Kushagra Control Center
+GenericName=System & Continuity Control Center
+Comment=Configure UI mode, Liquid Glass, K-AI, Flathub, Phone Mirror, India DPI, Containers, and Health
+Exec=/usr/bin/kushagra-control-center
+Icon=/usr/share/kushagra-os/branding/logo-symbol.svg
+Terminal=false
+Categories=Settings;DesktopSettings;Qt;KDE;
+Keywords=kushagra;control;center;settings;glass;kai;dpi;tally;flathub;bootc;
+StartupNotify=true
+StartupWMClass=kushagra-control-center

@@ -1,0 +1,2114 @@
+#!/usr/bin/env python3
+"""Kushagra OS Control Center — Lightweight Qt6 / Kirigami (Breeze) GUI & CLI Readiness Tool."""
+
+from __future__ import annotations
+
+import argparse
+import configparser
+import importlib.util
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Callable
+
+# Enforce Breeze-compatible Qt Quick Controls 2 desktop style (never Union).
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+
+CONTROL_CENTER_DIR = Path(__file__).resolve().parent
+MAIN_QML_PATH = CONTROL_CENTER_DIR / "Main.qml"
+DEFAULT_ICON_PATH = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
+DEFAULT_DESKTOP_PATH = Path("/usr/share/applications/kushagra-control-center.desktop")
+DEFAULT_LAUNCHER_PATH = Path("/usr/bin/kushagra-control-center")
+QML_IMPORT_PATHS = ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml")
+
+VALID_UI_MODES = ("mac-glass", "windows-11")
+VALID_WALLPAPERS = ("aurora", "sunrise", "forest", "silver")
+VALID_MICA_THEMES = ("light", "dark")
+VALID_GLASS_TINTS = ("tinted", "clear")
+
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+PLAY_INTEGRITY_NOTICE = (
+    "Honest Compatibility: Android UPI & Indian banking apps (GPay, PhonePe, Paytm, "
+    "DigiLocker) require hardware Google Play Integrity (MEETS_STRONG_INTEGRITY) and "
+    "CANNOT pass inside Waydroid. Use your phone directly for payments."
+)
+TALLY_HONEST_NOTE = (
+    "Bottles (8 GB Standard) runs offline ledgers, GST JSON export & CUPS printing; "
+    "it does NOT support Windows Excel COM or MS Print to PDF + USB DSC signing "
+    "(use 'ujust setup-winapps' on 16 GB Pro CA)."
+)
+OTP_PRIVACY_NOTICE = (
+    "Privacy Rule: kushagra-otp-watch inspects KDE Connect SMS notifications strictly "
+    "in-memory (32M cap) with ZERO disk logging of SMS contents or OTPs."
+)
+A11Y_HONEST_NOTICE = (
+    "Uses AT-SPI2 on Qt6 / KDE Plasma 6 Wayland today; Kushagra OS does not ship or "
+    "depend on the unreleased Newton accessibility protocol."
+)
+
+try:
+    from PyQt6.QtCore import (  # type: ignore[import-not-found]
+        QCoreApplication,
+        QObject,
+        QThread,
+        QTimer,
+        QUrl,
+        pyqtProperty,
+        pyqtSignal,
+        pyqtSlot,
+    )
+    from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow  # type: ignore[import-not-found]
+    from PyQt6.QtQml import QQmlApplicationEngine  # type: ignore[import-not-found]
+
+    HAS_PYQT6 = True
+except ImportError:
+    HAS_PYQT6 = False
+
+    class QObject:  # type: ignore[no-redef]
+        def __init__(self, parent: Any = None) -> None:
+            self._parent = parent
+
+    class QThread(QObject):  # type: ignore[no-redef]
+        finished: Any = None
+
+        def start(self) -> None:
+            self.run()
+
+        def run(self) -> None:
+            pass
+
+        def isRunning(self) -> bool:
+            return False
+
+        def wait(self, _ms: int = 0) -> bool:
+            return True
+
+        def deleteLater(self) -> None:
+            pass
+
+    class _DummySignal:
+        def __init__(self, *_types: Any) -> None:
+            self._callbacks: list[Callable[..., Any]] = []
+
+        def connect(self, cb: Callable[..., Any]) -> None:
+            self._callbacks.append(cb)
+
+        def emit(self, *args: Any) -> None:
+            for cb in list(self._callbacks):
+                cb(*args)
+
+    class _SignalDescriptor:
+        def __init__(self, *types: Any) -> None:
+            self._types = types
+            self._attr = ""
+
+        def __set_name__(self, _owner: Any, name: str) -> None:
+            self._attr = f"__sig_{name}"
+
+        def __get__(self, instance: Any, _owner: Any = None) -> Any:
+            if instance is None:
+                return self
+            sig = instance.__dict__.get(self._attr)
+            if sig is None:
+                sig = _DummySignal(*self._types)
+                instance.__dict__[self._attr] = sig
+            return sig
+
+    def pyqtSignal(*types: Any) -> Any:  # type: ignore[no-redef]
+        return _SignalDescriptor(*types)
+
+    def pyqtSlot(*_args: Any, **_kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:  # type: ignore[no-redef]
+        def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+            return fn
+
+        return _decorator
+
+    def pyqtProperty(*_args: Any, **_kwargs: Any) -> Callable[[Callable[..., Any]], property]:  # type: ignore[no-redef]
+        def _decorator(fn: Callable[..., Any]) -> property:
+            return property(fn)
+
+        return _decorator
+
+
+def strip_ansi(text: str) -> str:
+    """Remove ANSI color sequences for clean QML display."""
+    return ANSI_ESCAPE_RE.sub("", text or "")
+
+
+def get_config_dir() -> Path:
+    """Return user XDG config directory respecting XDG_CONFIG_HOME / HOME."""
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg_cfg:
+        return Path(xdg_cfg)
+    return Path(os.path.expanduser("~")) / ".config"
+
+
+def resolve_repo_system_root() -> Path | None:
+    """Return local repo files/system/usr root when running inside source tree."""
+    try:
+        candidate = CONTROL_CENTER_DIR.parents[2]
+        if (candidate / "bin").is_dir() and (candidate / "share").is_dir():
+            return candidate
+    except IndexError:
+        pass
+    return None
+
+
+def resolve_tool(name: str, subdirs: tuple[str, ...] = ("bin", "libexec")) -> str | None:
+    """Locate an executable cleanly across PATH, /usr/{bin,libexec}, and repo tree."""
+    found = shutil.which(name)
+    if found and os.access(found, os.X_OK):
+        return found
+    for subdir in subdirs:
+        sys_cand = Path("/usr") / subdir / name
+        if sys_cand.is_file() and os.access(sys_cand, os.X_OK):
+            return str(sys_cand)
+    repo_usr = resolve_repo_system_root()
+    if repo_usr is not None:
+        for subdir in subdirs:
+            repo_cand = repo_usr / subdir / name
+            if repo_cand.is_file():
+                return str(repo_cand)
+    return None
+
+
+def resolve_icon_path() -> Path:
+    """Resolve Kushagra OS symbol SVG from /usr/share or repo fallback."""
+    if DEFAULT_ICON_PATH.is_file():
+        return DEFAULT_ICON_PATH
+    fallback = CONTROL_CENTER_DIR.parent / "branding" / "logo-symbol.svg"
+    return fallback if fallback.is_file() else DEFAULT_ICON_PATH
+
+
+def run_cmd(argv: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
+    """Execute a subprocess using strict list-argv (never shell=True)."""
+    if not argv:
+        return 127, "", "empty command"
+    exec_argv = list(argv)
+    target = exec_argv[0]
+    if os.path.isfile(target) and not os.access(target, os.X_OK):
+        first_line = ""
+        try:
+            with open(target, "r", encoding="utf-8", errors="ignore") as fp:
+                first_line = fp.readline()
+        except OSError:
+            pass
+        if "python" in first_line:
+            exec_argv = [sys.executable, *exec_argv]
+        else:
+            exec_argv = ["bash", *exec_argv]
+    try:
+        proc = subprocess.run(
+            exec_argv,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        return proc.returncode, proc.stdout or "", proc.stderr or ""
+    except FileNotFoundError:
+        return 127, "", f"command not found: {argv[0]}"
+    except subprocess.TimeoutExpired:
+        return 124, "", f"command timed out after {timeout}s: {' '.join(argv)}"
+    except OSError as exc:
+        return 126, "", str(exc)
+
+
+def run_json_cmd(argv: list[str], timeout: float = 10.0) -> tuple[int, dict[str, Any] | None, str]:
+    """Run a list-argv command and parse JSON stdout safely."""
+    rc, out, err = run_cmd(argv, timeout=timeout)
+    raw = out.strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return rc, parsed, err.strip()
+        except json.JSONDecodeError:
+            pass
+    return rc, None, (err or out).strip()
+
+
+def spawn_detached(argv: list[str]) -> tuple[bool, str]:
+    """Launch a desktop GUI or utility detached using list-argv."""
+    try:
+        subprocess.Popen(
+            argv,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return True, f"Launched: {' '.join(argv)}"
+    except OSError as exc:
+        return False, str(exc)
+
+
+def ini_get(path: Path, group: str, key: str, default: str = "") -> str:
+    """Read an INI value using kreadconfig6 or Python configparser fallback."""
+    if path.is_file():
+        kread = resolve_tool("kreadconfig6", ("bin",))
+        if kread and Path(kread).is_file():
+            rc, out, _ = run_cmd(
+                [kread, "--file", str(path), "--group", group, "--key", key, "--default", default],
+                timeout=3.0,
+            )
+            if rc == 0:
+                return out.strip()
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.optionxform = str
+        try:
+            cp.read(path, encoding="utf-8")
+            if cp.has_option(group, key):
+                return cp.get(group, key)
+        except Exception:
+            pass
+    return default
+
+
+def ini_set(path: Path, group: str, key: str, value: str) -> tuple[bool, str]:
+    """Write an INI value using kwriteconfig6 or Python configparser fallback."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    kwrite = resolve_tool("kwriteconfig6", ("bin",))
+    if kwrite and Path(kwrite).is_file():
+        rc, out, err = run_cmd(
+            [kwrite, "--file", str(path), "--group", group, "--key", key, value],
+            timeout=5.0,
+        )
+        if rc == 0:
+            return True, ""
+        return False, (err or out).strip()
+
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    if path.is_file():
+        try:
+            cp.read(path, encoding="utf-8")
+        except Exception:
+            pass
+    if not cp.has_section(group):
+        cp.add_section(group)
+    cp.set(group, key, value)
+    with open(path, "w", encoding="utf-8", newline="\n") as fp:
+        cp.write(fp, space_around_delimiters=False)
+    return True, ""
+
+
+def reconfigure_kwin() -> None:
+    """Trigger KWin configuration reload over D-Bus when a Wayland/X11 session exists."""
+    if not (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    qdbus_bin = None
+    for cand in ("qdbus-qt6", "/usr/lib64/qt6/bin/qdbus", "qdbus6", "qdbus"):
+        if os.path.isabs(cand) and os.access(cand, os.X_OK):
+            qdbus_bin = cand
+            break
+        found = shutil.which(cand)
+        if found:
+            qdbus_bin = found
+            break
+    if qdbus_bin:
+        run_cmd([qdbus_bin, "org.kde.KWin", "/KWin", "reconfigure"], timeout=3.0)
+
+
+def read_appearance_prefs() -> dict[str, str]:
+    """Read persisted UI appearance preferences from ~/.config/kushagra/ui-appearance.conf."""
+    pref_path = get_config_dir() / "kushagra" / "ui-appearance.conf"
+    return {
+        "wallpaper": ini_get(pref_path, "Appearance", "Wallpaper", "aurora"),
+        "glass_tint": ini_get(pref_path, "Appearance", "GlassTint", "tinted"),
+        "mica_theme": ini_get(pref_path, "Appearance", "MicaTheme", ""),
+        "ui_mode": ini_get(pref_path, "Appearance", "UiMode", ""),
+    }
+
+
+def write_appearance_pref(key: str, value: str) -> None:
+    """Persist UI appearance selection cleanly in ~/.config/kushagra/ui-appearance.conf."""
+    pref_path = get_config_dir() / "kushagra" / "ui-appearance.conf"
+    ini_set(pref_path, "Appearance", key, value)
+
+
+def find_wallpaper_asset(name: str) -> Path | None:
+    """Locate a Kushagra wallpaper image or Plasma wallpaper bundle on disk."""
+    clean = name.strip().lower()
+    cap = clean.capitalize()
+    candidates = [
+        Path(f"/usr/share/wallpapers/Kushagra{cap}"),
+        Path(f"/usr/share/wallpapers/kushagra-{clean}"),
+        Path(f"/usr/share/wallpapers/Kushagra-{cap}"),
+        Path(f"/usr/share/wallpapers/{cap}"),
+    ]
+    for base in (
+        Path(os.environ["KUSHAGRA_WALLPAPER_DIR"]) if os.environ.get("KUSHAGRA_WALLPAPER_DIR") else None,
+        Path("/usr/share/kushagra-os/wallpapers"),
+        Path("/usr/share/backgrounds/kushagra"),
+        CONTROL_CENTER_DIR.parent / "wallpapers",
+        CONTROL_CENTER_DIR.parent.parent / "wallpapers",
+    ):
+        if base is None:
+            continue
+        candidates.extend([base / f"Kushagra{cap}", base / f"kushagra-{clean}"])
+        for prefix in (f"kushagra-{clean}", f"Kushagra{cap}", clean):
+            for ext in (".png", ".jpg", ".jpeg", ".webp", ".svg"):
+                candidates.append(base / f"{prefix}{ext}")
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    return None
+
+
+def has_ui_mode_subcommand(ui_mode_bin: str, subcmd: str) -> bool:
+    """Inspect kushagra-ui-mode --help output to verify supported subcommands."""
+    rc, out, err = run_cmd([ui_mode_bin, "--help"], timeout=3.0)
+    if rc not in (0, 1, 2):
+        return False
+    combined = (out + "\n" + err).lower()
+    return subcmd.lower() in combined
+
+
+def probe_ui_status() -> dict[str, Any]:
+    """Inspect UI mode, Liquid Glass, Mica theme, wallpaper, accessibility, and low-RAM state."""
+    cfg = get_config_dir()
+    prefs = read_appearance_prefs()
+
+    mode = prefs.get("ui_mode") or "unknown"
+    ui_mode_bin = resolve_tool("kushagra-ui-mode", ("bin",))
+    if ui_mode_bin and Path(ui_mode_bin).is_file():
+        for probe_args in ([ui_mode_bin, "status", "--json"], [ui_mode_bin, "--status", "--json"]):
+            rc, parsed, _ = run_json_cmd(probe_args, timeout=4.0)
+            if rc == 0 and isinstance(parsed, dict):
+                raw_mode = str(parsed.get("mode") or parsed.get("ui_mode") or parsed.get("active_mode") or "")
+                if raw_mode in VALID_UI_MODES:
+                    mode = raw_mode
+                break
+        else:
+            rc, out, _ = run_cmd([ui_mode_bin, "status"], timeout=4.0)
+            if rc == 0:
+                low = out.lower()
+                if "mac-glass" in low:
+                    mode = "mac-glass"
+                elif "windows-11" in low:
+                    mode = "windows-11"
+
+    if mode not in VALID_UI_MODES:
+        mode_file = cfg / "kushagra" / "ui-mode"
+        if mode_file.is_file():
+            raw = mode_file.read_text(encoding="utf-8", errors="ignore").strip().lower()
+            if raw in VALID_UI_MODES:
+                mode = raw
+
+    glass_enabled = True
+    glass_backend = "stock-blur-fallback"
+    glass_tint = prefs.get("glass_tint") if prefs.get("glass_tint") in VALID_GLASS_TINTS else "tinted"
+    reduce_transparency = False
+    glass_high_contrast: bool | None = None
+    glass_color_scheme = ""
+    glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
+    if glass_bin and Path(glass_bin).is_file():
+        rc, gdata, _ = run_json_cmd([glass_bin, "status", "--json"], timeout=4.0)
+        if rc == 0 and isinstance(gdata, dict):
+            glass_enabled = bool(gdata.get("enabled", True))
+            glass_backend = str(gdata.get("backend") or glass_backend)
+            raw_tint = str(gdata.get("tint") or "").lower()
+            if raw_tint in VALID_GLASS_TINTS:
+                glass_tint = raw_tint
+            if "reduce_transparency" in gdata:
+                reduce_transparency = bool(gdata.get("reduce_transparency"))
+            if "high_contrast" in gdata:
+                glass_high_contrast = bool(gdata.get("high_contrast"))
+            if gdata.get("color_scheme"):
+                glass_color_scheme = str(gdata.get("color_scheme"))
+
+    high_contrast = bool(glass_high_contrast) if glass_high_contrast is not None else False
+    magnifier_enabled = False
+    screen_reader_enabled = False
+    color_scheme = ini_get(cfg / "kdeglobals", "General", "ColorScheme", "") or glass_color_scheme
+    a11y_bin = resolve_tool("kushagra-accessibility", ("bin",))
+    if a11y_bin and Path(a11y_bin).is_file():
+        rc, adata, _ = run_json_cmd([a11y_bin, "status", "--json"], timeout=4.0)
+        if rc == 0 and isinstance(adata, dict):
+            high_contrast = bool((adata.get("high_contrast") or {}).get("enabled", high_contrast))
+            magnifier_enabled = bool((adata.get("magnifier") or {}).get("enabled", False))
+            screen_reader_enabled = bool(adata.get("enabled", False))
+            cs = (adata.get("high_contrast") or {}).get("color_scheme")
+            if cs:
+                color_scheme = str(cs)
+
+    if not color_scheme and Path("/etc/xdg/kdeglobals").is_file():
+        color_scheme = ini_get(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraGlassDark")
+
+    mica_theme = prefs.get("mica_theme") or (
+        "light" if "light" in color_scheme.lower() else "dark"
+    )
+
+    baloo_idx = ini_get(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "true").lower()
+    anim_factor = ini_get(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "1.0")
+    low_ram_mode = (baloo_idx == "false" and not glass_enabled) or anim_factor == "0.5"
+
+    return {
+        "mode": mode,
+        "wallpaper": prefs.get("wallpaper") or "aurora",
+        "mica_theme": mica_theme if mica_theme in VALID_MICA_THEMES else "dark",
+        "glass_tint": glass_tint,
+        "glass_enabled": glass_enabled,
+        "glass_backend": glass_backend,
+        "reduce_transparency": reduce_transparency or (not glass_enabled),
+        "high_contrast": high_contrast,
+        "magnifier_enabled": magnifier_enabled,
+        "screen_reader_enabled": screen_reader_enabled,
+        "low_ram_mode": low_ram_mode,
+        "color_scheme": color_scheme or "KushagraGlassDark",
+        "ui_mode_cli_available": bool(ui_mode_bin and Path(ui_mode_bin).is_file()),
+        "summary": f"Mode: {mode} · Mica: {mica_theme} · Glass: {'Off' if not glass_enabled else 'On'}",
+    }
+
+
+def probe_kai_status() -> dict[str, Any]:
+    """Query k-ai-detect and k-ai-engine status cleanly."""
+    detect_data: dict[str, Any] = {}
+    engine_data: dict[str, Any] = {}
+
+    detect_bin = resolve_tool("k-ai-detect", ("bin",))
+    if detect_bin:
+        _, parsed, _ = run_json_cmd([detect_bin, "--json"], timeout=6.0)
+        if parsed:
+            detect_data = parsed
+
+    engine_bin = resolve_tool("k-ai-engine", ("bin",))
+    if engine_bin:
+        _, parsed, _ = run_json_cmd([engine_bin, "status", "--json"], timeout=6.0)
+        if parsed:
+            engine_data = parsed
+
+    ai_bench_bin = resolve_tool("kushagra-ai-bench", ("bin",))
+    voice_bench_bin = resolve_tool("kushagra-voice-bench", ("bin",))
+    bench_tool = (
+        "kushagra-ai-bench"
+        if ai_bench_bin
+        else ("kushagra-voice-bench" if voice_bench_bin else "unavailable")
+    )
+
+    tier = int(engine_data.get("tier") or detect_data.get("tier") or 1)
+    tier_name = str(engine_data.get("tier_name") or detect_data.get("tier_name") or "cloud_only")
+    ram_gib = float(engine_data.get("ram_gib") or detect_data.get("ram_gib") or 0.0)
+    vram_gib = float(detect_data.get("vram_gib") or engine_data.get("vram_gib") or 0.0)
+    model_loaded = bool(engine_data.get("model_loaded", False))
+    loaded_model = str(engine_data.get("loaded_model") or "None (0 MB idle)")
+    rss_mb = float(engine_data.get("rss_mb") or 0.0)
+
+    return {
+        "tier": tier,
+        "tier_name": tier_name,
+        "ram_gib": ram_gib,
+        "vram_gib": vram_gib,
+        "local_enabled": bool(engine_data.get("local_enabled", detect_data.get("local_enabled", False))),
+        "recommended_model": str(engine_data.get("recommended_model") or detect_data.get("recommended_model") or "Cloud API"),
+        "available_models": list(engine_data.get("available_models") or []),
+        "model_loaded": model_loaded,
+        "loaded_model": loaded_model,
+        "rss_mb": rss_mb,
+        "backend": str(engine_data.get("backend") or detect_data.get("gpu_backend") or "idle"),
+        "supervisor_running": bool(engine_data.get("supervisor_running", False)),
+        "cloud_configured": bool(engine_data.get("cloud_configured", False)),
+        "cloud_provider": str(engine_data.get("cloud_provider") or "unset"),
+        "gpus": list(detect_data.get("gpus") or []),
+        "bench_tool": bench_tool,
+        "summary": f"Tier {tier} ({tier_name}) · {ram_gib:.1f} GiB RAM · Model RSS: {rss_mb:.1f} MB",
+    }
+
+
+def probe_flathub_status() -> dict[str, Any]:
+    """Inspect Flatpak remotes, Verified vs Unfiltered state, and Bazaar Store presence."""
+    flatpak_bin = resolve_tool("flatpak", ("bin",))
+    unfiltered_marker = Path("/var/lib/kushagra-flathub-unfiltered").is_file()
+    if not flatpak_bin:
+        return {
+            "flatpak_available": False,
+            "bazaar_installed": False,
+            "unfiltered": unfiltered_marker,
+            "verified_only": not unfiltered_marker,
+            "remotes": [],
+            "summary": "flatpak CLI unavailable on host",
+        }
+
+    rc, out, _ = run_cmd([flatpak_bin, "remotes", "--system", "--columns=name,subset,options"], timeout=5.0)
+    remotes: list[dict[str, str]] = []
+    flathub_subset = ""
+    has_flathub = False
+    if rc == 0:
+        for line in out.splitlines():
+            cols = line.split("\t")
+            name = cols[0].strip() if len(cols) > 0 else ""
+            subset = cols[1].strip() if len(cols) > 1 else ""
+            opts = cols[2].strip() if len(cols) > 2 else ""
+            if not name:
+                continue
+            remotes.append({"name": name, "subset": subset or "all", "options": opts})
+            if name == "flathub":
+                has_flathub = True
+                flathub_subset = subset
+
+    rc_bz, _, _ = run_cmd([flatpak_bin, "info", "io.github.kolunmi.Bazaar"], timeout=5.0)
+    bazaar_installed = rc_bz == 0
+    verified_only = (flathub_subset == "verified") or (not has_flathub and not unfiltered_marker)
+    unfiltered = (has_flathub and flathub_subset != "verified") or unfiltered_marker
+
+    return {
+        "flatpak_available": True,
+        "bazaar_installed": bazaar_installed,
+        "unfiltered": unfiltered,
+        "verified_only": verified_only,
+        "remotes": remotes,
+        "summary": (
+            f"Bazaar: {'Installed' if bazaar_installed else 'Pending'} · "
+            f"Flathub: {'Unfiltered' if unfiltered else 'Verified-Only'}"
+        ),
+    }
+
+
+def probe_continuity_status() -> dict[str, Any]:
+    """Probe scrcpy, KDE Connect, Waydroid guard, and kushagra-otp-watch systemd user unit."""
+    mirror_bin = resolve_tool("kushagra-phone-mirror", ("bin",))
+    data: dict[str, Any] = {}
+    if mirror_bin:
+        rc, parsed, _ = run_json_cmd([mirror_bin, "--check", "--json"], timeout=6.0)
+        if rc == 0 and parsed:
+            data = parsed
+
+    otp_active = str((data.get("kdeconnect") or {}).get("otp_watch_service") or "unknown")
+    otp_enabled = "unknown"
+    systemctl_bin = resolve_tool("systemctl", ("bin",))
+    if systemctl_bin:
+        rc_a, out_a, _ = run_cmd([systemctl_bin, "--user", "is-active", "kushagra-otp-watch.service"], timeout=3.0)
+        if out_a.strip():
+            otp_active = out_a.strip()
+        elif rc_a != 0 and otp_active == "unknown":
+            otp_active = "inactive"
+        _, out_e, _ = run_cmd([systemctl_bin, "--user", "is-enabled", "kushagra-otp-watch.service"], timeout=3.0)
+        if out_e.strip():
+            otp_enabled = out_e.strip()
+
+    scrcpy_info = data.get("scrcpy") or {}
+    adb_info = data.get("adb") or {}
+    kdec_info = data.get("kdeconnect") or {}
+
+    return {
+        "scrcpy_installed": bool(scrcpy_info.get("installed", False)),
+        "scrcpy_version": str(scrcpy_info.get("version") or "Not installed"),
+        "adb_connected": int(adb_info.get("connected_devices") or 0),
+        "kdeconnect_available": bool(kdec_info.get("cli_available", False)),
+        "paired_count": int(kdec_info.get("paired_count") or 0),
+        "reachable_count": int(kdec_info.get("reachable_count") or 0),
+        "devices": list(kdec_info.get("devices") or []),
+        "otp_watch_status": otp_active,
+        "otp_watch_enabled": otp_enabled,
+        "privacy_rule": OTP_PRIVACY_NOTICE,
+        "banking_advisory": str(
+            (data.get("banking_advisory") or {}).get("guidance")
+            or "Disable Android Developer Options / USB Debugging before opening Indian banking or UPI apps."
+        ),
+        "summary": f"OTP Watch: {otp_active} · Paired: {int(kdec_info.get('paired_count') or 0)} · scrcpy: {'Ready' if scrcpy_info.get('installed') else 'Setup Needed'}",
+    }
+
+
+def probe_dpi_status() -> dict[str, Any]:
+    """Probe India DPI PKCS#11 diagnostics and TallyPrime 7.2 Bottles/WinApps tier."""
+    doc_data: dict[str, Any] = {}
+    tally_data: dict[str, Any] = {}
+
+    doctor_bin = resolve_tool("kushagra-dpi-doctor", ("bin",))
+    if doctor_bin:
+        _, parsed, _ = run_json_cmd([doctor_bin, "--json"], timeout=8.0)
+        if parsed:
+            doc_data = parsed
+
+    tally_bin = resolve_tool("kushagra-tally-setup", ("bin",))
+    if tally_bin:
+        _, parsed, _ = run_json_cmd([tally_bin, "status", "--json"], timeout=8.0)
+        if parsed:
+            tally_data = parsed
+
+    checks = doc_data.get("checks") or {}
+    pcscd = checks.get("pcscd_socket") or {}
+    p11 = checks.get("p11_kit_server_socket") or {}
+    readers_info = checks.get("opensc_readers") or {}
+    opensc_info = checks.get("opensc_pkcs11") or {}
+    sidecar_info = checks.get("sidecar") or {}
+
+    hw = tally_data.get("hardware") or {}
+    bottles = tally_data.get("bottles") or {}
+    cups = tally_data.get("cups") or {}
+
+    overall = str(doc_data.get("overall_status") or "unavailable")
+    readers_cnt = int(readers_info.get("readers_detected") or 0)
+    tally_status = str(bottles.get("status") or "unknown")
+
+    return {
+        "overall_status": overall,
+        "pcscd_active": str(pcscd.get("active") or "unknown"),
+        "p11_socket_active": str(p11.get("active") or "unknown"),
+        "opensc_present": bool(opensc_info.get("exists", False)),
+        "readers_detected": readers_cnt,
+        "readers": list(readers_info.get("readers") or []),
+        "sidecar_state": str(sidecar_info.get("container_state") or "unknown"),
+        "tally_ram_tier": str(hw.get("tier_label") or hw.get("ram_tier") or "unknown"),
+        "tally_bottles_status": tally_status,
+        "tally_cups_status": str(cups.get("status") or "unknown"),
+        "winapps_eligible": bool(hw.get("winapps_pro_ca_eligible", False)),
+        "play_integrity_notice": PLAY_INTEGRITY_NOTICE,
+        "tally_honest_note": TALLY_HONEST_NOTE,
+        "raw_doctor": doc_data,
+        "summary": f"DPI: {overall} · Readers: {readers_cnt} · Tally Bottles: {tally_status}",
+    }
+
+
+def _count_container_lines(raw_out: str) -> int:
+    lines = [
+        ln for ln in raw_out.splitlines()
+        if ln.strip() and not ln.strip().upper().startswith(("CONTAINER ID", "ID ", "NAME"))
+    ]
+    return len(lines)
+
+
+def probe_container_status() -> dict[str, Any]:
+    """Inspect Podman, Toolbox, Distrobox, and /usr/libexec/kushagra-podman-compat."""
+    podman_bin = resolve_tool("podman", ("bin",))
+    toolbox_bin = resolve_tool("toolbox", ("bin",))
+    distrobox_bin = resolve_tool("distrobox", ("bin",))
+    compat_bin = resolve_tool("kushagra-podman-compat", ("libexec", "bin"))
+
+    podman_version = "Not installed"
+    if podman_bin:
+        rc, out, _ = run_cmd([podman_bin, "--version"], timeout=4.0)
+        if rc == 0 and out.strip():
+            podman_version = out.strip()
+
+    toolbox_out = ""
+    toolbox_count = 0
+    if toolbox_bin:
+        rc, out, err = run_cmd([toolbox_bin, "list"], timeout=6.0)
+        toolbox_out = (out or err).strip()
+        if rc == 0:
+            toolbox_count = _count_container_lines(out)
+
+    distrobox_out = ""
+    distrobox_count = 0
+    if distrobox_bin:
+        rc, out, err = run_cmd([distrobox_bin, "list", "--no-color"], timeout=6.0)
+        if rc != 0 and "unknown flag" in (err + out).lower():
+            rc, out, err = run_cmd([distrobox_bin, "list"], timeout=6.0)
+        distrobox_out = (out or err).strip()
+        if rc == 0:
+            distrobox_count = _count_container_lines(out)
+
+    return {
+        "podman_available": bool(podman_bin),
+        "podman_version": podman_version,
+        "toolbox_available": bool(toolbox_bin),
+        "toolbox_count": toolbox_count,
+        "toolbox_output": toolbox_out or "toolbox not installed",
+        "distrobox_available": bool(distrobox_bin),
+        "distrobox_count": distrobox_count,
+        "distrobox_output": distrobox_out or "distrobox not installed",
+        "podman_compat_available": bool(compat_bin and Path(compat_bin).is_file()),
+        "compat_status": "Ready" if compat_bin else "Helper not found",
+        "summary": f"Toolbox: {toolbox_count} · Distrobox: {distrobox_count} · Compat: {'Ready' if compat_bin else 'N/A'}",
+    }
+
+
+def _read_os_release() -> tuple[str, str]:
+    os_name = "Kushagra OS"
+    os_version = "45"
+    os_rel = Path("/etc/os-release")
+    if os_rel.is_file():
+        for line in os_rel.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("PRETTY_NAME="):
+                os_name = line.split("=", 1)[1].strip().strip('"')
+            elif line.startswith("VERSION_ID="):
+                os_version = line.split("=", 1)[1].strip().strip('"')
+    return os_name, os_version
+
+
+def probe_bootc_status() -> dict[str, Any]:
+    """Probe bootc deployment status, LiveCD mode, and Windows dual-boot readiness."""
+    os_name, os_version = _read_os_release()
+    live_session = False
+    cmdline = Path("/proc/cmdline")
+    if cmdline.is_file():
+        live_session = "rd.live.image" in cmdline.read_text(encoding="utf-8", errors="ignore").split()
+
+    bootc_bin = resolve_tool("bootc", ("bin", "sbin"))
+    booted_image = "Unavailable (LiveCD / non-bootc host)"
+    booted_version = os_version
+    booted_digest = "n/a"
+    staged_update = "None"
+    if bootc_bin:
+        rc, bdata, err = run_json_cmd([bootc_bin, "status", "--json"], timeout=6.0)
+        if rc == 0 and isinstance(bdata, dict):
+            status_obj = bdata.get("status") or {}
+            booted = status_obj.get("booted") or {}
+            img_wrap = booted.get("image") or {}
+            img_ref = img_wrap.get("image") or {}
+            if img_ref.get("image"):
+                booted_image = str(img_ref["image"])
+            if img_wrap.get("version"):
+                booted_version = str(img_wrap["version"])
+            if img_wrap.get("imageDigest"):
+                booted_digest = str(img_wrap["imageDigest"])[:24]
+            staged = status_obj.get("staged") or {}
+            if staged:
+                staged_img = ((staged.get("image") or {}).get("image") or {}).get("image")
+                staged_update = str(staged_img or "Staged deployment ready")
+        else:
+            rc_t, out_t, _ = run_cmd([bootc_bin, "status"], timeout=6.0)
+            if rc_t == 0 and out_t.strip():
+                booted_image = out_t.splitlines()[0].strip()
+            elif err:
+                booted_image = err.splitlines()[0].strip()
+
+    windows_detected = False
+    windows_bootnum = "none"
+    windows_detail = "Windows Boot Manager not detected (single-OS host)"
+    win_bin = resolve_tool("kushagra-reboot-windows", ("bin",))
+    if win_bin:
+        rc_w, out_w, err_w = run_cmd([win_bin, "--check"], timeout=4.0)
+        combined_w = (out_w + "\n" + err_w).strip()
+        for line in combined_w.splitlines():
+            if line.startswith("BootNum:"):
+                val = line.split(":", 1)[1].strip()
+                windows_bootnum = val
+                windows_detected = val.lower() not in ("", "none")
+        if windows_detected:
+            windows_detail = f"Windows Boot Manager detected (BootNum: {windows_bootnum})"
+
+    return {
+        "os_name": os_name,
+        "os_version": os_version,
+        "bootc_available": bool(bootc_bin),
+        "booted_image": booted_image,
+        "booted_version": booted_version,
+        "booted_digest": booted_digest,
+        "staged_update": staged_update,
+        "live_session": live_session,
+        "windows_detected": windows_detected,
+        "windows_bootnum": windows_bootnum,
+        "windows_detail": windows_detail,
+        "summary": f"{os_name} · Staged: {staged_update}",
+    }
+
+
+def _has_module(mod_name: str) -> bool:
+    """Safely check module presence without raising ModuleNotFoundError for missing parents."""
+    try:
+        return importlib.util.find_spec(mod_name) is not None
+    except (ModuleNotFoundError, ImportError, ValueError):
+        return False
+
+
+def collect_cli_readiness() -> dict[str, Any]:
+    """Collect headless readiness telemetry for --check --json without requiring Wayland."""
+    pyqt6_modules = {
+        "PyQt6": _has_module("PyQt6"),
+        "PyQt6.QtCore": _has_module("PyQt6.QtCore"),
+        "PyQt6.QtGui": _has_module("PyQt6.QtGui"),
+        "PyQt6.QtQml": _has_module("PyQt6.QtQml"),
+    }
+    pyqt6_available = all(pyqt6_modules.values()) and HAS_PYQT6
+    existing_import_paths = [p for p in QML_IMPORT_PATHS if os.path.isdir(p)]
+    kirigami_available = any(
+        os.path.isdir(os.path.join(p, "org", "kde", "kirigami")) for p in existing_import_paths
+    )
+
+    icon_path = resolve_icon_path()
+    repo_root = resolve_repo_system_root()
+    desktop_fallback = (
+        repo_root / "share" / "applications" / "kushagra-control-center.desktop"
+        if repo_root
+        else DEFAULT_DESKTOP_PATH
+    )
+    launcher_fallback = repo_root / "bin" / "kushagra-control-center" if repo_root else DEFAULT_LAUNCHER_PATH
+
+    tools_spec = (
+        ("kushagra-ui-mode", ("bin",)),
+        ("kushagra-layout-switch", ("bin",)),
+        ("kushagra-glass-toggle", ("bin",)),
+        ("kushagra-accessibility", ("bin",)),
+        ("k-ai-detect", ("bin",)),
+        ("k-ai-engine", ("bin",)),
+        ("kushagra-ai-bench", ("bin",)),
+        ("kushagra-voice-bench", ("bin",)),
+        ("flatpak", ("bin",)),
+        ("kushagra-phone-mirror", ("bin",)),
+        ("kushagra-otp-watch", ("libexec",)),
+        ("kushagra-dpi-doctor", ("bin",)),
+        ("kushagra-india-dpi", ("bin",)),
+        ("kushagra-tally-setup", ("bin",)),
+        ("kushagra-podman-compat", ("libexec", "bin")),
+        ("toolbox", ("bin",)),
+        ("distrobox", ("bin",)),
+        ("bootc", ("bin", "sbin")),
+        ("kushagra-health-check", ("bin",)),
+        ("kushagra-reboot-windows", ("bin",)),
+        ("ujust", ("bin",)),
+    )
+    backend_clis: dict[str, dict[str, Any]] = {}
+    for name, subdirs in tools_spec:
+        resolved = resolve_tool(name, subdirs)
+        backend_clis[name] = {"available": resolved is not None, "path": resolved}
+
+    qml_exists = MAIN_QML_PATH.is_file()
+    ready = bool(qml_exists and pyqt6_available)
+
+    return {
+        "tool": "kushagra-control-center",
+        "status": "ready" if ready else ("missing_runtime" if qml_exists else "broken"),
+        "ready": ready,
+        "qml_path": str(MAIN_QML_PATH),
+        "qml_exists": qml_exists,
+        "launcher_exists": DEFAULT_LAUNCHER_PATH.is_file() or launcher_fallback.is_file(),
+        "desktop_exists": DEFAULT_DESKTOP_PATH.is_file() or desktop_fallback.is_file(),
+        "icon_path": str(icon_path),
+        "icon_exists": icon_path.is_file(),
+        "pyqt6_available": pyqt6_available,
+        "pyqt6_modules": pyqt6_modules,
+        "qt_quick_controls_style": os.environ.get("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop"),
+        "qml_import_paths": list(QML_IMPORT_PATHS),
+        "existing_qml_import_paths": existing_import_paths,
+        "kirigami_available": kirigami_available,
+        "wayland_display": os.environ.get("WAYLAND_DISPLAY") or None,
+        "display": os.environ.get("DISPLAY") or None,
+        "backend_clis": backend_clis,
+        "honesty_notices": [
+            PLAY_INTEGRITY_NOTICE,
+            TALLY_HONEST_NOTE,
+            OTP_PRIVACY_NOTICE,
+            A11Y_HONEST_NOTICE,
+        ],
+    }
+
+
+class AsyncTaskWorker(QThread):
+    """Non-blocking background worker executing probe or CLI tasks off the GUI thread."""
+
+    taskDone = pyqtSignal(object)
+
+    def __init__(self, fn: Callable[[], Any], parent: Any = None) -> None:
+        super().__init__(parent)
+        self._fn = fn
+
+    def run(self) -> None:
+        try:
+            res = self._fn()
+            self.taskDone.emit({"ok": True, "result": res})
+        except Exception as exc:
+            self.taskDone.emit({"ok": False, "error": str(exc)})
+
+
+class KushagraControlBackend(QObject):
+    """Qt6/QML backend bridge for Kushagra Control Center (strictly list-argv, async QThread)."""
+
+    busyChanged = pyqtSignal()
+    activeTaskChanged = pyqtSignal()
+    statusBannerChanged = pyqtSignal()
+    statusLevelChanged = pyqtSignal()
+    liveOutputChanged = pyqtSignal()
+    uiStatusChanged = pyqtSignal()
+    kaiStatusChanged = pyqtSignal()
+    flathubStatusChanged = pyqtSignal()
+    continuityStatusChanged = pyqtSignal()
+    dpiStatusChanged = pyqtSignal()
+    containerStatusChanged = pyqtSignal()
+    bootcStatusChanged = pyqtSignal()
+    healthCheckUpdated = pyqtSignal()
+    aiBenchmarkUpdated = pyqtSignal()
+    actionCompleted = pyqtSignal(str, bool, str, str)
+
+    def __init__(self, parent: Any = None) -> None:
+        super().__init__(parent)
+        self._in_gui_loop = False
+        self._busy_count = 0
+        self._active_task = ""
+        self._status_banner = "Ready — Kushagra OS Control Center"
+        self._status_level = "info"
+        self._live_output = ""
+        self._workers: list[AsyncTaskWorker] = []
+
+        self._ui_status: dict[str, Any] = {
+            "mode": "unknown",
+            "wallpaper": "aurora",
+            "mica_theme": "dark",
+            "glass_tint": "tinted",
+            "glass_enabled": True,
+            "glass_backend": "stock-blur-fallback",
+            "reduce_transparency": False,
+            "high_contrast": False,
+            "magnifier_enabled": False,
+            "screen_reader_enabled": False,
+            "low_ram_mode": False,
+            "summary": "Probing desktop style...",
+        }
+        self._kai_status: dict[str, Any] = {
+            "tier": 1,
+            "tier_name": "probing",
+            "ram_gib": 0.0,
+            "vram_gib": 0.0,
+            "local_enabled": False,
+            "recommended_model": "Probing...",
+            "model_loaded": False,
+            "loaded_model": "None (0 MB idle)",
+            "rss_mb": 0.0,
+            "backend": "idle",
+            "bench_tool": "kushagra-ai-bench",
+            "summary": "Probing K-AI tier...",
+        }
+        self._kai_bench_output = "Click 'Run AI Benchmark' to profile local inference/voice latency."
+        self._flathub_status: dict[str, Any] = {
+            "flatpak_available": False,
+            "bazaar_installed": False,
+            "unfiltered": False,
+            "verified_only": True,
+            "remotes": [],
+            "summary": "Probing Flathub remotes...",
+        }
+        self._continuity_status: dict[str, Any] = {
+            "scrcpy_installed": False,
+            "scrcpy_version": "Checking...",
+            "adb_connected": 0,
+            "kdeconnect_available": False,
+            "paired_count": 0,
+            "reachable_count": 0,
+            "devices": [],
+            "otp_watch_status": "checking",
+            "otp_watch_enabled": "checking",
+            "privacy_rule": OTP_PRIVACY_NOTICE,
+            "banking_advisory": "Disable Developer Options before opening Indian banking/UPI apps.",
+            "summary": "Probing continuity services...",
+        }
+        self._dpi_status: dict[str, Any] = {
+            "overall_status": "checking",
+            "pcscd_active": "checking",
+            "p11_socket_active": "checking",
+            "opensc_present": False,
+            "readers_detected": 0,
+            "readers": [],
+            "sidecar_state": "checking",
+            "tally_ram_tier": "checking",
+            "tally_bottles_status": "checking",
+            "tally_cups_status": "checking",
+            "winapps_eligible": False,
+            "play_integrity_notice": PLAY_INTEGRITY_NOTICE,
+            "tally_honest_note": TALLY_HONEST_NOTE,
+            "summary": "Probing India DPI & TallyPrime...",
+        }
+        self._container_status: dict[str, Any] = {
+            "podman_available": False,
+            "podman_version": "Checking...",
+            "toolbox_available": False,
+            "toolbox_count": 0,
+            "toolbox_output": "",
+            "distrobox_available": False,
+            "distrobox_count": 0,
+            "distrobox_output": "",
+            "podman_compat_available": False,
+            "compat_status": "Checking...",
+            "summary": "Probing Podman / Distrobox...",
+        }
+        self._bootc_status: dict[str, Any] = {
+            "os_name": "Kushagra OS",
+            "os_version": "45",
+            "bootc_available": False,
+            "booted_image": "Checking...",
+            "booted_version": "45",
+            "booted_digest": "n/a",
+            "staged_update": "None",
+            "live_session": False,
+            "windows_detected": False,
+            "windows_bootnum": "none",
+            "windows_detail": "Checking dual-boot status...",
+            "summary": "Probing bootc deployment...",
+        }
+        self._health_summary = "Not run yet"
+        self._health_pass = 0
+        self._health_warn = 0
+        self._health_fail = 0
+        self._health_log = "Click 'Run Health Check' to inspect all Kushagra OS subsystems."
+
+    def setGuiLoopActive(self, active: bool) -> None:
+        self._in_gui_loop = bool(active)
+
+    @pyqtProperty(bool, notify=busyChanged)
+    def busy(self) -> bool:
+        return self._busy_count > 0
+
+    @pyqtProperty(str, notify=activeTaskChanged)
+    def activeTask(self) -> str:
+        return self._active_task
+
+    @pyqtProperty(str, notify=statusBannerChanged)
+    def statusBanner(self) -> str:
+        return self._status_banner
+
+    @pyqtProperty(str, notify=statusLevelChanged)
+    def statusLevel(self) -> str:
+        return self._status_level
+
+    @pyqtProperty(str, notify=liveOutputChanged)
+    def liveOutput(self) -> str:
+        return self._live_output
+
+    @pyqtProperty("QVariantMap", notify=uiStatusChanged)
+    def uiStatus(self) -> dict[str, Any]:
+        return dict(self._ui_status)
+
+    @pyqtProperty(bool, notify=uiStatusChanged)
+    def highContrastEnabled(self) -> bool:
+        return bool(self._ui_status.get("high_contrast", False))
+
+    @pyqtProperty("QVariantMap", notify=kaiStatusChanged)
+    def kaiStatus(self) -> dict[str, Any]:
+        return dict(self._kai_status)
+
+    @pyqtProperty(str, notify=aiBenchmarkUpdated)
+    def kaiBenchOutput(self) -> str:
+        return self._kai_bench_output
+
+    @pyqtProperty("QVariantMap", notify=flathubStatusChanged)
+    def flathubStatus(self) -> dict[str, Any]:
+        return dict(self._flathub_status)
+
+    @pyqtProperty("QVariantMap", notify=continuityStatusChanged)
+    def continuityStatus(self) -> dict[str, Any]:
+        return dict(self._continuity_status)
+
+    @pyqtProperty("QVariantMap", notify=dpiStatusChanged)
+    def dpiStatus(self) -> dict[str, Any]:
+        return dict(self._dpi_status)
+
+    @pyqtProperty("QVariantMap", notify=containerStatusChanged)
+    def containerStatus(self) -> dict[str, Any]:
+        return dict(self._container_status)
+
+    @pyqtProperty("QVariantMap", notify=bootcStatusChanged)
+    def bootcStatus(self) -> dict[str, Any]:
+        return dict(self._bootc_status)
+
+    @pyqtProperty(str, notify=healthCheckUpdated)
+    def healthSummary(self) -> str:
+        return self._health_summary
+
+    @pyqtProperty(int, notify=healthCheckUpdated)
+    def healthPassCount(self) -> int:
+        return self._health_pass
+
+    @pyqtProperty(int, notify=healthCheckUpdated)
+    def healthWarnCount(self) -> int:
+        return self._health_warn
+
+    @pyqtProperty(int, notify=healthCheckUpdated)
+    def healthFailCount(self) -> int:
+        return self._health_fail
+
+    @pyqtProperty(str, notify=healthCheckUpdated)
+    def healthLog(self) -> str:
+        return self._health_log
+
+    def _set_status(self, level: str, banner: str, output: str | None = None) -> None:
+        self._status_level = level
+        self._status_banner = banner
+        self.statusLevelChanged.emit()
+        self.statusBannerChanged.emit()
+        if output is not None:
+            self._live_output = strip_ansi(output).strip()
+            self.liveOutputChanged.emit()
+
+    def _begin_busy(self, label: str) -> None:
+        was_busy = self._busy_count > 0
+        self._busy_count += 1
+        self._active_task = label
+        self.activeTaskChanged.emit()
+        if not was_busy:
+            self.busyChanged.emit()
+
+    def _end_busy(self) -> None:
+        self._busy_count = max(0, self._busy_count - 1)
+        if self._busy_count == 0:
+            self._active_task = ""
+            self.activeTaskChanged.emit()
+            self.busyChanged.emit()
+
+    def _run_async(self, label: str, fn: Callable[[], Any], on_done: Callable[[dict[str, Any]], None]) -> None:
+        if not self._in_gui_loop or not HAS_PYQT6:
+            try:
+                res = fn()
+                on_done({"ok": True, "result": res})
+            except Exception as exc:
+                on_done({"ok": False, "error": str(exc)})
+            return
+
+        self._begin_busy(label)
+        worker = AsyncTaskWorker(fn, parent=self)
+        self._workers.append(worker)
+
+        def _cleanup_and_handle(payload: dict[str, Any]) -> None:
+            try:
+                on_done(payload)
+            finally:
+                self._end_busy()
+                if worker in self._workers:
+                    self._workers.remove(worker)
+                worker.deleteLater()
+
+        worker.taskDone.connect(_cleanup_and_handle)
+        worker.start()
+
+    @pyqtSlot()
+    def shutdownWorkers(self) -> None:
+        """Wait cleanly for any active QThread workers before application exit."""
+        for worker in list(self._workers):
+            try:
+                if worker.isRunning():
+                    worker.wait(2500)
+            except Exception:
+                pass
+        self._workers.clear()
+
+    def _apply_probe_result(self, attr_name: str, signal: Any, data: dict[str, Any]) -> dict[str, Any]:
+        setattr(self, attr_name, data)
+        signal.emit()
+        return data
+
+    def _handle_action_payload(self, action: str, payload: dict[str, Any]) -> None:
+        if not payload.get("ok"):
+            err = str(payload.get("error") or "Operation failed")
+            self._set_status("fail", f"{action}: {err}", err)
+            self.actionCompleted.emit(action, False, err, err)
+            return
+        res = payload.get("result") or {}
+        ok = bool(res.get("ok", True))
+        level = str(res.get("level") or ("pass" if ok else "fail"))
+        summary = str(res.get("summary") or ("Completed" if ok else "Failed"))
+        detail = str(res.get("detail") or summary)
+        self._set_status(level, summary, detail)
+        if callable(res.get("after_emit")):
+            res["after_emit"]()
+        self.actionCompleted.emit(action, ok, summary, detail)
+
+    @pyqtSlot()
+    def refreshAll(self) -> None:
+        """Refresh all 7 subsystem status probes sequentially inside one background QThread."""
+        def _work() -> dict[str, Any]:
+            return {
+                "ui": probe_ui_status(),
+                "kai": probe_kai_status(),
+                "flathub": probe_flathub_status(),
+                "continuity": probe_continuity_status(),
+                "dpi": probe_dpi_status(),
+                "container": probe_container_status(),
+                "bootc": probe_bootc_status(),
+            }
+
+        def _done(payload: dict[str, Any]) -> None:
+            if not payload.get("ok"):
+                self._set_status("warn", f"Refresh failed: {payload.get('error')}")
+                return
+            res = payload.get("result") or {}
+            self._apply_probe_result("_ui_status", self.uiStatusChanged, res["ui"])
+            self._apply_probe_result("_kai_status", self.kaiStatusChanged, res["kai"])
+            self._apply_probe_result("_flathub_status", self.flathubStatusChanged, res["flathub"])
+            self._apply_probe_result("_continuity_status", self.continuityStatusChanged, res["continuity"])
+            self._apply_probe_result("_dpi_status", self.dpiStatusChanged, res["dpi"])
+            self._apply_probe_result("_container_status", self.containerStatusChanged, res["container"])
+            self._apply_probe_result("_bootc_status", self.bootcStatusChanged, res["bootc"])
+            self._set_status("info", "All subsystem probes refreshed")
+
+        self._run_async("Refreshing Kushagra OS telemetry...", _work, _done)
+
+    # --- 1) UI Style ---
+    @pyqtSlot(result="QVariantMap")
+    def getUiStatus(self) -> dict[str, Any]:
+        if not self._in_gui_loop:
+            return self._apply_probe_result("_ui_status", self.uiStatusChanged, probe_ui_status())
+        self._run_async(
+            "Checking UI style...",
+            probe_ui_status,
+            lambda p: self._apply_probe_result("_ui_status", self.uiStatusChanged, p["result"]) if p.get("ok") else None,
+        )
+        return dict(self._ui_status)
+
+    @pyqtSlot(str)
+    def setUiMode(self, mode: str) -> None:
+        clean = mode.strip().lower()
+        alias_map = {
+            "mac-glass": "mac-glass",
+            "mac": "mac-glass",
+            "studio": "mac-glass",
+            "floating": "mac-glass",
+            "windows-11": "windows-11",
+            "windows": "windows-11",
+            "classic": "windows-11",
+            "familiar": "windows-11",
+        }
+        target_mode = alias_map.get(clean)
+        if not target_mode:
+            self._set_status("fail", f"Invalid UI mode '{mode}' (expected mac-glass or windows-11)")
+            return
+
+        def _work() -> dict[str, Any]:
+            ui_mode_bin = resolve_tool("kushagra-ui-mode", ("bin",))
+            if not ui_mode_bin:
+                return {
+                    "ok": False,
+                    "level": "warn",
+                    "summary": "kushagra-ui-mode CLI not found on host",
+                    "detail": "Expected /usr/bin/kushagra-ui-mode (install/update image first).",
+                }
+            rc, out, err = run_cmd([ui_mode_bin, target_mode], timeout=15.0)
+            write_appearance_pref("UiMode", target_mode)
+            refreshed = probe_ui_status()
+            if refreshed.get("mode") == "unknown":
+                refreshed["mode"] = target_mode
+            combined = strip_ansi((out + "\n" + err).strip())
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"UI style switched to {target_mode}" if rc == 0 else f"kushagra-ui-mode failed (exit {rc})",
+                "detail": combined or f"Applied {target_mode}",
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(f"Switching UI style to {target_mode}...", _work, lambda p: self._handle_action_payload("setUiMode", p))
+
+    # --- 2) Glass, Wallpapers & Accessibility ---
+    @pyqtSlot(str)
+    def setWallpaper(self, name: str) -> None:
+        clean = name.strip().lower()
+        if clean not in VALID_WALLPAPERS:
+            self._set_status("fail", f"Unknown wallpaper '{name}' (expected aurora, sunrise, forest, or silver)")
+            return
+
+        def _work() -> dict[str, Any]:
+            ui_mode_bin = resolve_tool("kushagra-ui-mode", ("bin",))
+            if ui_mode_bin and has_ui_mode_subcommand(ui_mode_bin, "wallpaper"):
+                rc, out, err = run_cmd([ui_mode_bin, "wallpaper", clean], timeout=10.0)
+                write_appearance_pref("Wallpaper", clean)
+                refreshed = probe_ui_status()
+                return {
+                    "ok": rc == 0,
+                    "level": "pass" if rc == 0 else "fail",
+                    "summary": f"Wallpaper set to {clean.capitalize()}" if rc == 0 else f"Wallpaper change failed (exit {rc})",
+                    "detail": strip_ansi((out + "\n" + err).strip()),
+                    "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+                }
+
+            asset = find_wallpaper_asset(clean)
+            if asset is None:
+                return {
+                    "ok": False,
+                    "level": "warn",
+                    "summary": f"Wallpaper asset '{clean}' not staged on this host",
+                    "detail": f"Checked /usr/share/wallpapers/kushagra-{clean} and /usr/share/kushagra-os/wallpapers/{clean}.*",
+                }
+            apply_wp = resolve_tool("plasma-apply-wallpaperimage", ("bin",))
+            if not apply_wp:
+                return {
+                    "ok": False,
+                    "level": "warn",
+                    "summary": "plasma-apply-wallpaperimage unavailable",
+                    "detail": f"Wallpaper found at {asset}, but plasma-apply-wallpaperimage is missing.",
+                }
+            rc, out, err = run_cmd([apply_wp, str(asset)], timeout=10.0)
+            if rc == 0:
+                write_appearance_pref("Wallpaper", clean)
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"Wallpaper set to {clean.capitalize()}" if rc == 0 else f"Wallpaper apply failed (exit {rc})",
+                "detail": strip_ansi((out + "\n" + err).strip()) or str(asset),
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(f"Applying {clean.capitalize()} wallpaper...", _work, lambda p: self._handle_action_payload("setWallpaper", p))
+
+    @pyqtSlot(str)
+    def setMicaTheme(self, theme: str) -> None:
+        clean = theme.strip().lower()
+        if clean not in VALID_MICA_THEMES:
+            self._set_status("fail", f"Invalid Mica theme '{theme}' (expected light or dark)")
+            return
+
+        def _work() -> dict[str, Any]:
+            cfg = get_config_dir()
+            scheme = "KushagraMicaLight" if clean == "light" else "KushagraMicaDark"
+            icon_theme = "breeze" if clean == "light" else "breeze-dark"
+            lnf = "org.kde.breeze.desktop" if clean == "light" else "org.kde.breezedark.desktop"
+            logs: list[str] = []
+
+            ui_mode_bin = resolve_tool("kushagra-ui-mode", ("bin",))
+            if ui_mode_bin and has_ui_mode_subcommand(ui_mode_bin, "theme"):
+                rc, out, err = run_cmd([ui_mode_bin, "theme", clean], timeout=10.0)
+                logs.append((out + "\n" + err).strip())
+            else:
+                apply_cs = resolve_tool("plasma-apply-colorscheme", ("bin",))
+                if apply_cs and (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
+                    rc_cs, out_cs, err_cs = run_cmd([apply_cs, scheme], timeout=6.0)
+                    logs.append(f"plasma-apply-colorscheme {scheme}: rc={rc_cs} {(out_cs or err_cs).strip()}")
+                ini_set(cfg / "kdeglobals", "General", "ColorScheme", scheme)
+                ini_set(cfg / "kdeglobals", "Icons", "Theme", icon_theme)
+                ini_set(cfg / "kdeglobals", "KDE", "LookAndFeelPackage", lnf)
+                gsettings_bin = resolve_tool("gsettings", ("bin",))
+                if gsettings_bin:
+                    run_cmd(
+                        [gsettings_bin, "set", "org.gnome.desktop.interface", "color-scheme",
+                         "prefer-light" if clean == "light" else "prefer-dark"],
+                        timeout=3.0,
+                    )
+                reconfigure_kwin()
+
+            write_appearance_pref("MicaTheme", clean)
+            refreshed = probe_ui_status()
+            return {
+                "ok": True,
+                "level": "pass",
+                "summary": f"Mica theme set to {clean.capitalize()} ({refreshed.get('color_scheme', scheme)})",
+                "detail": "\n".join(l for l in logs if l) or f"Applied {scheme} and icon theme {icon_theme}",
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(f"Switching Mica theme to {clean}...", _work, lambda p: self._handle_action_payload("setMicaTheme", p))
+
+    @pyqtSlot(str)
+    def setGlassTint(self, tint: str) -> None:
+        clean = tint.strip().lower()
+        if clean not in VALID_GLASS_TINTS:
+            self._set_status("fail", f"Invalid glass tint '{tint}' (expected tinted or clear)")
+            return
+
+        def _work() -> dict[str, Any]:
+            cfg = get_config_dir()
+            kwinrc = cfg / "kwinrc"
+            blur_strength = "6"
+            noise_strength = "2"
+            contrast = "1.15" if clean == "tinted" else "1.02"
+            brightness = "0.96" if clean == "tinted" else "1.0"
+            saturation = "1.15" if clean == "tinted" else "1.02"
+
+            rc = 0
+            detail = ""
+            glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
+            if glass_bin:
+                rc, out, err = run_cmd([glass_bin, "--tint", clean, "--json"], timeout=8.0)
+                detail = strip_ansi((out + "\n" + err).strip())
+            else:
+                for grp in ("Effect-blur", "Effect-blurplus"):
+                    ini_set(kwinrc, grp, "BlurStrength", blur_strength)
+                    ini_set(kwinrc, grp, "NoiseStrength", noise_strength)
+                ini_set(kwinrc, "Effect-blurplus", "Contrast", contrast)
+                ini_set(kwinrc, "Effect-blurplus", "Brightness", brightness)
+                ini_set(kwinrc, "Effect-blurplus", "Saturation", saturation)
+                reconfigure_kwin()
+                detail = f"Updated kwinrc Effect-blur/Effect-blurplus (BlurStrength={blur_strength}, NoiseStrength={noise_strength}, Contrast={contrast})."
+
+            write_appearance_pref("GlassTint", clean)
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"Glass tint set to {clean.capitalize()} (BlurStrength={blur_strength}, Contrast={contrast})",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(f"Applying {clean} glass tint...", _work, lambda p: self._handle_action_payload("setGlassTint", p))
+
+    @pyqtSlot(bool)
+    def setReduceTransparency(self, enabled: bool) -> None:
+        def _work() -> dict[str, Any]:
+            glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
+            if glass_bin:
+                rc, out, err = run_cmd(
+                    [glass_bin, "--reduce-transparency", "on" if enabled else "off", "--json"],
+                    timeout=8.0,
+                )
+                detail = strip_ansi((out + "\n" + err).strip())
+            else:
+                kwinrc = get_config_dir() / "kwinrc"
+                ini_set(kwinrc, "Plugins", "blurEnabled", "false" if enabled else "true")
+                ini_set(kwinrc, "Plugins", "kwin4_effect_translucencyEnabled", "false")
+                reconfigure_kwin()
+                rc = 0
+                detail = f"Updated {kwinrc} blurEnabled={'false' if enabled else 'true'}"
+
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"Reduce Transparency {'ENABLED' if enabled else 'DISABLED'}",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async("Updating transparency...", _work, lambda p: self._handle_action_payload("setReduceTransparency", p))
+
+    @pyqtSlot(bool)
+    def setHighContrast(self, enabled: bool) -> None:
+        def _work() -> dict[str, Any]:
+            cfg = get_config_dir()
+            glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
+            a11y_bin = resolve_tool("kushagra-accessibility", ("bin",))
+            arg = "on" if enabled else "off"
+            rc = 0
+            logs: list[str] = []
+            if glass_bin:
+                rc_g, out_g, err_g = run_cmd([glass_bin, "--high-contrast", arg, "--json"], timeout=8.0)
+                if rc_g != 0:
+                    rc = rc_g
+                if out_g or err_g:
+                    logs.append(strip_ansi((out_g + "\n" + err_g).strip()))
+            if a11y_bin:
+                rc_a, out_a, err_a = run_cmd([a11y_bin, "high-contrast", arg, "--json"], timeout=8.0)
+                if rc_a != 0:
+                    rc = rc_a
+                if out_a or err_a:
+                    logs.append(strip_ansi((out_a + "\n" + err_a).strip()))
+            if not glass_bin:
+                ini_set(cfg / "kdeglobals", "KDE", "contrast", "7" if enabled else "4")
+                ini_set(cfg / "breezerc", "Common", "OutlineIntensity", "OutlineHigh" if enabled else "OutlineLow")
+                reconfigure_kwin()
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"High Contrast & 1px Border {'ENABLED' if enabled else 'DISABLED'}",
+                "detail": "\n".join(l for l in logs if l) or A11Y_HONEST_NOTICE,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async("Updating high-contrast accessibility...", _work, lambda p: self._handle_action_payload("setHighContrast", p))
+
+    @pyqtSlot(bool)
+    def setLowRamMode(self, enabled: bool) -> None:
+        def _work() -> dict[str, Any]:
+            action = "enable" if enabled else "disable"
+            ujust_bin = resolve_tool("ujust", ("bin",))
+            rc = 1
+            out = ""
+            err = ""
+            if ujust_bin and Path("/usr/share/ublue-os/just/60-custom.just").is_file():
+                rc, out, err = run_cmd([ujust_bin, "low-ram-mode", action], timeout=10.0)
+
+            if rc != 0:
+                cfg = get_config_dir()
+                ini_set(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "false" if enabled else "true")
+                ini_set(cfg / "kwinrc", "Plugins", "blurEnabled", "false" if enabled else "true")
+                ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if enabled else "1.0")
+                glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
+                if glass_bin:
+                    run_cmd([glass_bin, "off" if enabled else "auto"], timeout=6.0)
+                reconfigure_kwin()
+                rc = 0
+                out = f"Applied Low-RAM Mode ({action}) via direct kwriteconfig6/glass-toggle."
+
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"Low-RAM Mode {'ENABLED' if enabled else 'DISABLED'}",
+                "detail": strip_ansi((out + "\n" + err).strip()),
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async("Updating Low-RAM Mode...", _work, lambda p: self._handle_action_payload("setLowRamMode", p))
+
+    @pyqtSlot(bool)
+    def setMagnifier(self, enabled: bool) -> None:
+        def _work() -> dict[str, Any]:
+            a11y_bin = resolve_tool("kushagra-accessibility", ("bin",))
+            if not a11y_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-accessibility not found"}
+            rc, out, err = run_cmd([a11y_bin, "magnifier", "on" if enabled else "off", "--json"], timeout=8.0)
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"KWin Magnifier {'ENABLED' if enabled else 'DISABLED'} (Meta+= / Meta+-)",
+                "detail": strip_ansi((out + "\n" + err).strip()),
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async("Toggling KWin Magnifier...", _work, lambda p: self._handle_action_payload("setMagnifier", p))
+
+    @pyqtSlot(bool)
+    def setScreenReader(self, enabled: bool) -> None:
+        def _work() -> dict[str, Any]:
+            a11y_bin = resolve_tool("kushagra-accessibility", ("bin",))
+            if not a11y_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-accessibility not found"}
+            rc, out, err = run_cmd([a11y_bin, "enable" if enabled else "disable", "--json"], timeout=8.0)
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"AT-SPI2 Screen Reader {'ENABLED' if enabled else 'DISABLED'}",
+                "detail": strip_ansi((out + "\n" + err).strip()) or A11Y_HONEST_NOTICE,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async("Updating AT-SPI2 Screen Reader...", _work, lambda p: self._handle_action_payload("setScreenReader", p))
+
+    # --- 3) K-AI Engine & Models ---
+    @pyqtSlot(result="QVariantMap")
+    def getKaiStatus(self) -> dict[str, Any]:
+        if not self._in_gui_loop:
+            return self._apply_probe_result("_kai_status", self.kaiStatusChanged, probe_kai_status())
+        self._run_async(
+            "Probing K-AI engine...",
+            probe_kai_status,
+            lambda p: self._apply_probe_result("_kai_status", self.kaiStatusChanged, p["result"]) if p.get("ok") else None,
+        )
+        return dict(self._kai_status)
+
+    @pyqtSlot()
+    def unloadKaiModel(self) -> None:
+        def _work() -> dict[str, Any]:
+            engine_bin = resolve_tool("k-ai-engine", ("bin",))
+            if not engine_bin:
+                return {"ok": False, "level": "warn", "summary": "k-ai-engine CLI not found"}
+            rc, out, err = run_cmd([engine_bin, "unload"], timeout=10.0)
+            refreshed = probe_kai_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": "K-AI local model unloaded (0 MB RAM)" if rc == 0 else "Model unload failed",
+                "detail": strip_ansi((out + "\n" + err).strip()),
+                "after_emit": lambda: self._apply_probe_result("_kai_status", self.kaiStatusChanged, refreshed),
+            }
+
+        self._run_async("Unloading K-AI local model...", _work, lambda p: self._handle_action_payload("unloadKaiModel", p))
+
+    @pyqtSlot()
+    @pyqtSlot(bool)
+    def runAiBenchmark(self, synthetic: bool = True) -> None:
+        def _work() -> dict[str, Any]:
+            ai_bench = resolve_tool("kushagra-ai-bench", ("bin",))
+            voice_bench = resolve_tool("kushagra-voice-bench", ("bin",))
+            target_bin = ai_bench or voice_bench
+            if not target_bin:
+                return {
+                    "ok": False,
+                    "level": "warn",
+                    "summary": "No AI benchmark CLI found (kushagra-ai-bench / kushagra-voice-bench)",
+                    "detail": "Install/stage kushagra-ai-bench or kushagra-voice-bench.",
+                }
+            argv = [target_bin, "--synthetic", "--json"] if synthetic else [target_bin, "--json"]
+            rc, parsed, err = run_json_cmd(argv, timeout=45.0)
+            if parsed is None:
+                rc_raw, out_raw, err_raw = run_cmd(argv, timeout=45.0)
+                text = strip_ansi((out_raw + "\n" + err_raw).strip())
+                rc = rc_raw
+            else:
+                text = json.dumps(parsed, indent=2, ensure_ascii=False)
+            self._kai_bench_output = text or err or "No benchmark output"
+            refreshed = probe_kai_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "warn",
+                "summary": f"Benchmark complete via {Path(target_bin).name} ({'synthetic' if synthetic else 'live'})",
+                "detail": self._kai_bench_output,
+                "after_emit": lambda: (
+                    self.aiBenchmarkUpdated.emit(),
+                    self._apply_probe_result("_kai_status", self.kaiStatusChanged, refreshed),
+                ),
+            }
+
+        self._run_async("Running AI benchmark...", _work, lambda p: self._handle_action_payload("runAiBenchmark", p))
+
+    @pyqtSlot()
+    def launchKaiDrawer(self) -> None:
+        drawer_bin = resolve_tool("k-ai-drawer", ("bin",))
+        if not drawer_bin:
+            self._set_status("warn", "k-ai-drawer CLI not found")
+            return
+        ok, msg = spawn_detached([drawer_bin])
+        self._set_status("pass" if ok else "fail", "Opened K-AI Drawer" if ok else msg, msg)
+
+    # --- 4) Install Apps (Flathub / Bazaar) ---
+    @pyqtSlot(result="QVariantMap")
+    def getFlathubStatus(self) -> dict[str, Any]:
+        if not self._in_gui_loop:
+            return self._apply_probe_result("_flathub_status", self.flathubStatusChanged, probe_flathub_status())
+        self._run_async(
+            "Probing Flathub remotes...",
+            probe_flathub_status,
+            lambda p: self._apply_probe_result("_flathub_status", self.flathubStatusChanged, p["result"]) if p.get("ok") else None,
+        )
+        return dict(self._flathub_status)
+
+    @pyqtSlot()
+    def launchBazaar(self) -> None:
+        def _work() -> dict[str, Any]:
+            gio_bin = resolve_tool("gio", ("bin",))
+            desktop_candidates = [
+                Path("/var/lib/flatpak/exports/share/applications/io.github.kolunmi.Bazaar.desktop"),
+                Path(os.path.expanduser("~")) / ".local/share/flatpak/exports/share/applications/io.github.kolunmi.Bazaar.desktop",
+            ]
+            desktop_file = next((p for p in desktop_candidates if p.is_file()), None)
+            if gio_bin and desktop_file is not None:
+                ok, msg = spawn_detached([gio_bin, "launch", str(desktop_file)])
+                return {"ok": ok, "level": "pass" if ok else "fail", "summary": "Launched Bazaar Store" if ok else msg, "detail": msg}
+            if gio_bin:
+                rc, out, err = run_cmd([gio_bin, "launch", "io.github.kolunmi.Bazaar.desktop"], timeout=6.0)
+                if rc == 0:
+                    return {"ok": True, "level": "pass", "summary": "Launched Bazaar Store", "detail": out.strip()}
+                flatpak_bin = resolve_tool("flatpak", ("bin",))
+                if not flatpak_bin:
+                    return {"ok": False, "level": "warn", "summary": "Bazaar launcher failed", "detail": (err or out).strip()}
+            flatpak_bin = resolve_tool("flatpak", ("bin",))
+            if flatpak_bin:
+                ok, msg = spawn_detached([flatpak_bin, "run", "io.github.kolunmi.Bazaar"])
+                return {"ok": ok, "level": "pass" if ok else "fail", "summary": "Launched Bazaar Store" if ok else msg, "detail": msg}
+            return {"ok": False, "level": "warn", "summary": "Neither gio nor flatpak found to launch Bazaar"}
+
+        self._run_async("Launching Bazaar App Store...", _work, lambda p: self._handle_action_payload("launchBazaar", p))
+
+    @pyqtSlot()
+    def toggleUnfilteredFlathub(self) -> None:
+        def _work() -> dict[str, Any]:
+            flatpak_bin = resolve_tool("flatpak", ("bin",))
+            if not flatpak_bin:
+                return {"ok": False, "level": "warn", "summary": "flatpak CLI not available"}
+            cur = probe_flathub_status()
+            target_unfilter = not bool(cur.get("unfiltered", False))
+            pkexec_bin = resolve_tool("pkexec", ("bin",))
+            prefix = [pkexec_bin] if (pkexec_bin and os.geteuid() != 0) else []
+            if target_unfilter:
+                run_cmd(
+                    [*prefix, flatpak_bin, "remote-add", "--if-not-exists", "--system", "flathub",
+                     "https://dl.flathub.org/repo/flathub.flatpakrepo"],
+                    timeout=30.0,
+                )
+                rc, out, err = run_cmd(
+                    [*prefix, flatpak_bin, "remote-modify", "--system", "--enable", "--subset=", "flathub"],
+                    timeout=30.0,
+                )
+                note = "Unfiltered Flathub enabled. Tip: run 'ujust flathub-unfilter' once to persist across reboots."
+            else:
+                rc, out, err = run_cmd(
+                    [*prefix, flatpak_bin, "remote-modify", "--system", "--subset=verified", "flathub"],
+                    timeout=30.0,
+                )
+                note = "Restored Verified-Only subset on system 'flathub' remote."
+
+            refreshed = probe_flathub_status()
+            detail = "\n".join(x for x in (strip_ansi((out + "\n" + err).strip()), note) if x)
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": ("Unfiltered Flathub ENABLED" if target_unfilter else "Verified-Only Flathub RESTORED") if rc == 0 else f"Flathub toggle failed (exit {rc})",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_flathub_status", self.flathubStatusChanged, refreshed),
+            }
+
+        self._run_async("Updating Flathub remote policy...", _work, lambda p: self._handle_action_payload("toggleUnfilteredFlathub", p))
+
+    # --- 5) Phone Mirror & In-Memory OTP ---
+    @pyqtSlot(result="QVariantMap")
+    def getContinuityStatus(self) -> dict[str, Any]:
+        if not self._in_gui_loop:
+            return self._apply_probe_result("_continuity_status", self.continuityStatusChanged, probe_continuity_status())
+        self._run_async(
+            "Probing continuity services...",
+            probe_continuity_status,
+            lambda p: self._apply_probe_result("_continuity_status", self.continuityStatusChanged, p["result"]) if p.get("ok") else None,
+        )
+        return dict(self._continuity_status)
+
+    @pyqtSlot()
+    def launchPhoneMirror(self) -> None:
+        def _work() -> dict[str, Any]:
+            mirror_bin = resolve_tool("kushagra-phone-mirror", ("bin",))
+            if not mirror_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-phone-mirror CLI not found"}
+            status = probe_continuity_status()
+            if not status.get("scrcpy_installed"):
+                _, out, err = run_cmd([mirror_bin, "status"], timeout=6.0)
+                return {
+                    "ok": False,
+                    "level": "warn",
+                    "summary": "scrcpy not installed yet (see Phone Mirror setup guide)",
+                    "detail": strip_ansi((out + "\n" + err).strip()),
+                }
+            ok, msg = spawn_detached([mirror_bin, "mirror"])
+            return {
+                "ok": ok,
+                "level": "pass" if ok else "fail",
+                "summary": "Launched scrcpy Phone Mirror" if ok else msg,
+                "detail": f"{msg}\n{status.get('banking_advisory', '')}",
+            }
+
+        self._run_async("Starting Phone Mirror...", _work, lambda p: self._handle_action_payload("launchPhoneMirror", p))
+
+    @pyqtSlot(bool)
+    def toggleOtpWatch(self, enabled: bool) -> None:
+        def _work() -> dict[str, Any]:
+            systemctl_bin = resolve_tool("systemctl", ("bin",))
+            if not systemctl_bin:
+                return {"ok": False, "level": "warn", "summary": "systemctl unavailable"}
+            sub = "enable" if enabled else "disable"
+            rc, out, err = run_cmd([systemctl_bin, "--user", sub, "--now", "kushagra-otp-watch.service"], timeout=8.0)
+            refreshed = probe_continuity_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"In-Memory OTP Watch {'ENABLED' if enabled else 'DISABLED'}",
+                "detail": strip_ansi((out + "\n" + err).strip()) or OTP_PRIVACY_NOTICE,
+                "after_emit": lambda: self._apply_probe_result("_continuity_status", self.continuityStatusChanged, refreshed),
+            }
+
+        self._run_async("Updating OTP watcher service...", _work, lambda p: self._handle_action_payload("toggleOtpWatch", p))
+
+    # --- 6) India DPI & TallyPrime ---
+    @pyqtSlot(result="QVariantMap")
+    def getDpiStatus(self) -> dict[str, Any]:
+        if not self._in_gui_loop:
+            return self._apply_probe_result("_dpi_status", self.dpiStatusChanged, probe_dpi_status())
+        self._run_async(
+            "Probing India DPI & TallyPrime...",
+            probe_dpi_status,
+            lambda p: self._apply_probe_result("_dpi_status", self.dpiStatusChanged, p["result"]) if p.get("ok") else None,
+        )
+        return dict(self._dpi_status)
+
+    @pyqtSlot()
+    def runDpiDoctor(self) -> None:
+        def _work() -> dict[str, Any]:
+            doctor_bin = resolve_tool("kushagra-dpi-doctor", ("bin",))
+            if not doctor_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-dpi-doctor CLI not found"}
+            rc, out, err = run_cmd([doctor_bin], timeout=12.0)
+            refreshed = probe_dpi_status()
+            detail = strip_ansi((out + "\n" + err).strip()) + f"\n\n{PLAY_INTEGRITY_NOTICE}"
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "warn",
+                "summary": f"DPI Doctor complete ({refreshed.get('overall_status', 'checked')})",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_dpi_status", self.dpiStatusChanged, refreshed),
+            }
+
+        self._run_async("Running India DPI Doctor...", _work, lambda p: self._handle_action_payload("runDpiDoctor", p))
+
+    @pyqtSlot()
+    def setupIndiaDpi(self) -> None:
+        def _work() -> dict[str, Any]:
+            dpi_bin = resolve_tool("kushagra-india-dpi", ("bin",))
+            if not dpi_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-india-dpi CLI not found"}
+            rc, out, err = run_cmd([dpi_bin, "setup"], timeout=25.0)
+            refreshed = probe_dpi_status()
+            detail = strip_ansi((out + "\n" + err).strip()) + f"\n\n{PLAY_INTEGRITY_NOTICE}"
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "warn",
+                "summary": "India DPI PKCS#11 bridge configured" if rc == 0 else f"DPI setup exited {rc}",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_dpi_status", self.dpiStatusChanged, refreshed),
+            }
+
+        self._run_async("Configuring India DPI PKCS#11 bridge...", _work, lambda p: self._handle_action_payload("setupIndiaDpi", p))
+
+    @pyqtSlot()
+    def launchTallySetup(self) -> None:
+        def _work() -> dict[str, Any]:
+            tally_bin = resolve_tool("kushagra-tally-setup", ("bin",))
+            if not tally_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-tally-setup CLI not found"}
+            rc, out, err = run_cmd([tally_bin, "setup"], timeout=35.0)
+            refreshed = probe_dpi_status()
+            detail = strip_ansi((out + "\n" + err).strip()) + f"\n\n{PLAY_INTEGRITY_NOTICE}"
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "warn",
+                "summary": "TallyPrime 7.2 Bottles profile configured" if rc == 0 else "TallyPrime setup requires action (see output)",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_dpi_status", self.dpiStatusChanged, refreshed),
+            }
+
+        self._run_async("Configuring TallyPrime 7.2 Bottles...", _work, lambda p: self._handle_action_payload("launchTallySetup", p))
+
+    # --- 7) Podman / Distrobox Compat ---
+    @pyqtSlot(result="QVariantMap")
+    def getContainerStatus(self) -> dict[str, Any]:
+        if not self._in_gui_loop:
+            return self._apply_probe_result("_container_status", self.containerStatusChanged, probe_container_status())
+        self._run_async(
+            "Probing Podman & Distrobox...",
+            probe_container_status,
+            lambda p: self._apply_probe_result("_container_status", self.containerStatusChanged, p["result"]) if p.get("ok") else None,
+        )
+        return dict(self._container_status)
+
+    @pyqtSlot()
+    def testPodmanCompat(self) -> None:
+        def _work() -> dict[str, Any]:
+            lines: list[str] = []
+            overall_ok = True
+            compat_bin = resolve_tool("kushagra-podman-compat", ("libexec", "bin"))
+            if compat_bin:
+                rc, out, err = run_cmd([compat_bin, "--self-test"], timeout=20.0)
+                lines.append(f"=== {compat_bin} --self-test (exit {rc}) ===")
+                lines.append(strip_ansi((out + "\n" + err).strip()))
+                if rc != 0:
+                    overall_ok = False
+            else:
+                lines.append("[INFO] /usr/libexec/kushagra-podman-compat not staged on this host.")
+                podman_bin = resolve_tool("podman", ("bin",))
+                if podman_bin:
+                    rc_p, out_p, err_p = run_cmd([podman_bin, "--version"], timeout=5.0)
+                    lines.append(f"podman: {(out_p or err_p).strip()} (exit {rc_p})")
+
+            for tool_name, argv in (("toolbox", ["list"]), ("distrobox", ["list", "--no-color"])):
+                tbin = resolve_tool(tool_name, ("bin",))
+                if tbin:
+                    rc_t, out_t, err_t = run_cmd([tbin, *argv], timeout=8.0)
+                    if tool_name == "distrobox" and rc_t != 0 and "unknown flag" in (err_t + out_t).lower():
+                        rc_t, out_t, err_t = run_cmd([tbin, "list"], timeout=8.0)
+                    lines.append(f"\n=== {tool_name} list (exit {rc_t}) ===")
+                    lines.append(strip_ansi((out_t + "\n" + err_t).strip()) or "(empty)")
+
+            refreshed = probe_container_status()
+            refreshed["compat_status"] = "Self-Test PASS" if (compat_bin and overall_ok) else (
+                "Self-Test FAIL" if compat_bin else "Helper Not Installed"
+            )
+            return {
+                "ok": overall_ok,
+                "level": "pass" if (compat_bin and overall_ok) else ("warn" if not compat_bin else "fail"),
+                "summary": f"Container Compat: {refreshed['compat_status']}",
+                "detail": "\n".join(lines).strip(),
+                "after_emit": lambda: self._apply_probe_result("_container_status", self.containerStatusChanged, refreshed),
+            }
+
+        self._run_async("Testing Podman/Distrobox compatibility...", _work, lambda p: self._handle_action_payload("testPodmanCompat", p))
+
+    # --- 8) System Update, Health Check & Reboot to Windows ---
+    @pyqtSlot(result="QVariantMap")
+    def getBootcStatus(self) -> dict[str, Any]:
+        if not self._in_gui_loop:
+            return self._apply_probe_result("_bootc_status", self.bootcStatusChanged, probe_bootc_status())
+        self._run_async(
+            "Probing bootc deployment...",
+            probe_bootc_status,
+            lambda p: self._apply_probe_result("_bootc_status", self.bootcStatusChanged, p["result"]) if p.get("ok") else None,
+        )
+        return dict(self._bootc_status)
+
+    @pyqtSlot()
+    def checkSystemUpdate(self) -> None:
+        def _work() -> dict[str, Any]:
+            bootc_bin = resolve_tool("bootc", ("bin", "sbin"))
+            if not bootc_bin:
+                return {"ok": False, "level": "warn", "summary": "bootc CLI not found on host"}
+            pkexec_bin = resolve_tool("pkexec", ("bin",))
+            cmd = [pkexec_bin, bootc_bin, "upgrade", "--check"] if (pkexec_bin and os.geteuid() != 0) else [bootc_bin, "upgrade", "--check"]
+            rc, out, err = run_cmd(cmd, timeout=45.0)
+            refreshed = probe_bootc_status()
+            detail = strip_ansi((out + "\n" + err).strip())
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "warn",
+                "summary": "bootc upgrade --check complete" if rc == 0 else f"bootc check exited {rc}",
+                "detail": detail or "No update output reported.",
+                "after_emit": lambda: self._apply_probe_result("_bootc_status", self.bootcStatusChanged, refreshed),
+            }
+
+        self._run_async("Checking bootc OCI image updates...", _work, lambda p: self._handle_action_payload("checkSystemUpdate", p))
+
+    @pyqtSlot()
+    def runHealthCheck(self) -> None:
+        def _work() -> dict[str, Any]:
+            hc_bin = resolve_tool("kushagra-health-check", ("bin",))
+            if not hc_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-health-check CLI not found"}
+            rc, out, err = run_cmd([hc_bin], timeout=35.0)
+            cleaned = strip_ansi((out + ("\n" + err if err.strip() else "")).strip())
+            p_cnt = w_cnt = f_cnt = 0
+            m = re.search(r"PASS:\s*(\d+)\s*\|\s*WARN:\s*(\d+)\s*\|\s*FAIL:\s*(\d+)", cleaned)
+            if m:
+                p_cnt, w_cnt, f_cnt = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            else:
+                p_cnt = len(re.findall(r"^\[PASS\]", cleaned, re.MULTILINE))
+                w_cnt = len(re.findall(r"^\[WARN\]", cleaned, re.MULTILINE))
+                f_cnt = len(re.findall(r"^\[FAIL\]", cleaned, re.MULTILINE))
+
+            self._health_pass = p_cnt
+            self._health_warn = w_cnt
+            self._health_fail = f_cnt
+            self._health_summary = f"PASS: {p_cnt} | WARN: {w_cnt} | FAIL: {f_cnt}"
+            self._health_log = cleaned or "No output emitted."
+
+            level = "pass" if (rc == 0 and f_cnt == 0) else ("fail" if f_cnt > 0 or rc != 0 else "warn")
+            return {
+                "ok": rc == 0,
+                "level": level,
+                "summary": f"Health Check: {self._health_summary}",
+                "detail": self._health_log,
+                "after_emit": self.healthCheckUpdated.emit,
+            }
+
+        self._run_async("Running kushagra-health-check...", _work, lambda p: self._handle_action_payload("runHealthCheck", p))
+
+    @pyqtSlot()
+    @pyqtSlot(bool)
+    def rebootToWindows(self, confirmed: bool = False) -> None:
+        def _work() -> dict[str, Any]:
+            win_bin = resolve_tool("kushagra-reboot-windows", ("bin",))
+            if not win_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-reboot-windows CLI not found"}
+            args = [win_bin] if confirmed else [win_bin, "--dry-run"]
+            rc, out, err = run_cmd(args, timeout=15.0)
+            cleaned = strip_ansi((out + "\n" + err).strip())
+            if not confirmed:
+                return {
+                    "ok": rc == 0,
+                    "level": "info" if rc == 0 else "warn",
+                    "summary": "Windows dual-boot dry-run verified" if rc == 0 else "Windows Boot Manager unavailable",
+                    "detail": cleaned,
+                }
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": "One-time UEFI BootNext reboot to Windows initiated" if rc == 0 else f"Reboot to Windows blocked/failed (exit {rc})",
+                "detail": cleaned,
+            }
+
+        label = "Rebooting into Windows..." if confirmed else "Checking dual-boot Windows (dry-run)..."
+        self._run_async(label, _work, lambda p: self._handle_action_payload("rebootToWindows", p))
+
+
+def _install_signal_handlers(app: Any) -> None:
+    """Ensure SIGINT/SIGTERM shut down Qt cleanly."""
+    state = {"quit": False}
+
+    def _on_sig(_signum: int = 0, _frame: Any = None) -> None:
+        state["quit"] = True
+
+    for sig_name in ("SIGTERM", "SIGHUP", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, _on_sig)
+
+    timer = QTimer(app)
+    timer.setInterval(150)
+    timer.timeout.connect(lambda: app.quit() if state["quit"] else None)
+    timer.start()
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    """Parse CLI options for headless verification or GUI launch."""
+    parser = argparse.ArgumentParser(
+        prog="kushagra-control-center",
+        description="Kushagra OS Lightweight Qt6/Kirigami Control Center.",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Run headless readiness inspection (QML, PyQt6, Kirigami paths, and backend CLIs) without launching GUI.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output (used with --check).",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="With --check, exit non-zero if PyQt6 or Main.qml is unavailable.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+
+    if args.check:
+        report = collect_cli_readiness()
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print("=== Kushagra Control Center Readiness ===")
+            print(f"Status          : {report['status']} (ready={report['ready']})")
+            print(f"QML Entrypoint  : {report['qml_path']} (exists={report['qml_exists']})")
+            print(f"PyQt6 Runtime   : {report['pyqt6_available']}")
+            print(f"Qt Style        : {report['qt_quick_controls_style']}")
+            print(f"Kirigami Found  : {report['kirigami_available']}")
+        if args.strict and not report["ready"]:
+            return 1
+        return 0
+
+    if not HAS_PYQT6:
+        print(
+            "ERROR: PyQt6 is not installed (expected 'python3-pyqt6' on Fedora 45 Kinoite).",
+            file=sys.stderr,
+        )
+        return 1
+
+    if not MAIN_QML_PATH.is_file():
+        print(f"ERROR: Missing QML interface file: {MAIN_QML_PATH}", file=sys.stderr)
+        return 1
+
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+    try:
+        from PyQt6.QtQuickControls2 import QQuickStyle  # type: ignore[import-not-found]
+        QQuickStyle.setStyle(os.environ["QT_QUICK_CONTROLS_STYLE"])
+    except Exception:
+        pass
+
+    app = QGuiApplication(sys.argv)
+    app.setApplicationName("Kushagra Control Center")
+    app.setOrganizationName("Kushagra OS")
+    app.setDesktopFileName("kushagra-control-center")
+
+    base_font = QFont("Inter")
+    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    app.setFont(base_font)
+
+    icon_path = resolve_icon_path()
+    app_icon = QIcon(str(icon_path)) if icon_path.is_file() else QIcon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
+
+    _install_signal_handlers(app)
+
+    engine = QQmlApplicationEngine()
+    for import_path in QML_IMPORT_PATHS:
+        engine.addImportPath(import_path)
+
+    backend = KushagraControlBackend(parent=engine)
+    ctx = engine.rootContext()
+    ctx.setContextProperty("controlBackend", backend)
+    ctx.setContextProperty(
+        "kushagraLogoUrl",
+        QUrl.fromLocalFile(str(icon_path)) if icon_path.is_file() else "",
+    )
+
+    engine.load(QUrl.fromLocalFile(str(MAIN_QML_PATH)))
+    if not engine.rootObjects():
+        return 1
+
+    win = engine.rootObjects()[0]
+    if isinstance(win, QWindow) and not app_icon.isNull():
+        win.setIcon(app_icon)
+
+    app.aboutToQuit.connect(backend.shutdownWorkers)
+    backend.setGuiLoopActive(True)
+    QTimer.singleShot(40, backend.refreshAll)
+
+    return int(app.exec())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

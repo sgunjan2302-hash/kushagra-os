@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS"
+            }
+        ],
+        "Description": "Calm warm dawn horizon with soft amber, saffron, and dusk indigo mesh",
+        "Id": "KushagraSunrise",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Kushagra Sunrise"
+    }
+}

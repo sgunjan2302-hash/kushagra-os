@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
 ---
 name: kushagra-os-nvidia
-description: Kushagra OS NVIDIA (v0.8.0) - Signed NVIDIA Open Kernel Module variant built on Kushagra OS Fedora Atomic Kinoite 45.
+description: Kushagra OS NVIDIA (v0.9.0) - Signed NVIDIA Open Kernel Module variant built on Kushagra OS Fedora Atomic Kinoite 45.
 base-image: ghcr.io/sgunjan2302-hash/kushagra-os
 image-version: 45
 
@@ -20,7 +20,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 45 NVIDIA (v0.8.0)"
+      PRETTY_NAME: "Kushagra OS 45 NVIDIA (v0.9.0)"
 
   - type: signing
 

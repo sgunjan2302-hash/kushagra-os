@@ -115,17 +115,63 @@ for cfg in \
     /usr/lib/systemd/system/kushagra-flatpak-verified-init.service \
     /usr/lib/systemd/user/kushagra-fwupd-notify.service \
     /usr/lib/systemd/user/kushagra-fwupd-notify.timer \
-    /usr/lib/systemd/user-preset/85-kushagra-dx.preset; do
+    /usr/lib/systemd/user-preset/85-kushagra-dx.preset \
+    /usr/share/color-schemes/KushagraMicaDark.colors \
+    /usr/share/color-schemes/KushagraMicaLight.colors \
+    /usr/share/color-schemes/KushagraMicaDarkHC.colors \
+    /usr/share/color-schemes/KushagraMicaLightHC.colors \
+    /etc/fonts/conf.d/65-kushagra-typography.conf \
+    /etc/xdg/kwinrulesrc \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json \
+    /usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml \
+    /usr/lib/systemd/user/k-ai.slice \
+    /usr/lib/systemd/user/k-ai-engine.service \
+    /etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules \
+    /etc/distrobox/distrobox.conf \
+    /usr/share/applications/kushagra-control-center.desktop \
+    /usr/share/kushagra-os/control-center/Main.qml \
+    /usr/share/kushagra-os/layouts/mac-glass.js \
+    /usr/share/kushagra-os/layouts/windows-11.js; do
     if [ -f "$cfg" ]; then
         chmod 0644 "$cfg"
     fi
 done
 
-for shared_dir in /usr/share/kushagra-os/kai /usr/share/kushagra-os/continuity /usr/share/kushagra-os/dpi /usr/share/kushagra-os/business /usr/share/kushagra-os/power; do
+for shared_dir in \
+    /usr/share/kushagra-os/kai \
+    /usr/share/kushagra-os/continuity \
+    /usr/share/kushagra-os/dpi \
+    /usr/share/kushagra-os/business \
+    /usr/share/kushagra-os/power \
+    /usr/share/kushagra-os/control-center \
+    /usr/share/kushagra-os/layouts \
+    /usr/libexec/kushagra-podman-compat-bin \
+    /etc/distrobox \
+    /etc/skel/.config/panel-colorizer \
+    /etc/skel/.config/panel-colorizer/presets \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar \
+    /usr/share/wallpapers/KushagraAurora \
+    /usr/share/wallpapers/KushagraSunrise \
+    /usr/share/wallpapers/KushagraForest \
+    /usr/share/wallpapers/KushagraSilver; do
     if [ -d "$shared_dir" ]; then
         chmod 0755 "$shared_dir"
     fi
 done
+
+for wp_name in KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
+    wp_dir="/usr/share/wallpapers/${wp_name}"
+    if [ -d "${wp_dir}" ]; then
+        find "${wp_dir}" -type d -exec chmod 0755 {} +
+        find "${wp_dir}" -type f -exec chmod 0644 {} +
+    fi
+done
+
+if [ -f /usr/share/kushagra-os/branding/logo-symbol.svg ]; then
+    install -D -m 0644 /usr/share/kushagra-os/branding/logo-symbol.svg /usr/share/icons/hicolor/scalable/apps/kushagra-logo.svg
+fi
 
 # 3. Enforce executable permissions on Kushagra OS system binaries & OOBE/Installer helpers
 echo "Setting executable permissions on Kushagra OS scripts..."
@@ -184,6 +230,13 @@ for bin in \
     /usr/bin/kushagra-tpm-unlock \
     /usr/bin/kushagra-recovery-qr \
     /usr/bin/kushagra-voice-bench \
+    /usr/bin/kushagra-ui-mode \
+    /usr/bin/kushagra-control-center \
+    /usr/share/kushagra-os/control-center/main.py \
+    /usr/bin/kushagra-ai-bench \
+    /usr/libexec/k-ai-gpu-profile \
+    /usr/libexec/kushagra-podman-compat \
+    /usr/libexec/kushagra-podman-compat-bin/podman \
     /usr/lib/kernel/install.d/95-kushagra-uki-check.install \
     /usr/lib/greenboot/check/required.d/10_kushagra_core.sh \
     /usr/lib/greenboot/check/required.d/20_kushagra_graphics.sh \
@@ -258,6 +311,12 @@ if command -v systemctl >/dev/null 2>&1; then
         ln -sf /dev/null /etc/systemd/system/kmsconvt@tty5.service
         systemctl enable getty@tty5.service 2>/dev/null || true
     fi
+fi
+
+# Enforce clean "Files" display naming on stock Dolphin desktop launcher (matching Preview 02 HIG)
+if [ -f /usr/share/applications/org.kde.dolphin.desktop ]; then
+    sed -i -E 's/^Name=Dolphin$/Name=Files/' /usr/share/applications/org.kde.dolphin.desktop
+    sed -i -E 's/^GenericName=File Manager$/GenericName=Files/' /usr/share/applications/org.kde.dolphin.desktop || true
 fi
 
 # Refresh desktop & MIME association caches for .exe/.msi WinRun and K-Installer handlers

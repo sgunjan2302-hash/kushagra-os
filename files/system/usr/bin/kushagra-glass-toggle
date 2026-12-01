@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - Safe Liquid Glass Toggle (KDE Plasma 6.8.3 / KWin Wayland)
-# Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--json] [--force] [--guard]
+# Kushagra OS - Safe Liquid Glass, Mica Opacity & Contrast Controller (Plasma 6.8.3 / KWin Wayland)
+# Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--tint tinted|clear]
+#        [--reduce-transparency on|off] [--high-contrast on|off] [--json] [--force] [--guard]
 
 BACKEND_FILE="${KUSHAGRA_GLASS_BACKEND_FILE:-/etc/kushagra-glass-backend}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}"
 KWINRC="${CONFIG_DIR}/kwinrc"
+KWINRULESRC="${CONFIG_DIR}/kwinrulesrc"
+SYSTEM_KWINRULESRC="${KUSHAGRA_SYSTEM_KWINRULESRC:-/etc/xdg/kwinrulesrc}"
+KDEGLOBALS="${CONFIG_DIR}/kdeglobals"
+SYSTEM_KDEGLOBALS="${KUSHAGRA_SYSTEM_KDEGLOBALS:-/etc/xdg/kdeglobals}"
+BREEZERC="${CONFIG_DIR}/breezerc"
 MODE_FILE="${CONFIG_DIR}/kushagra-glass-mode"
+PREFS_FILE="${CONFIG_DIR}/kushagra-glass-prefs"
+APPEARANCE_CONF="${CONFIG_DIR}/kushagra/ui-appearance.conf"
+A11Y_STATE_FILE="${CONFIG_DIR}/kushagra/accessibility.conf"
+PREV_SCHEME_FILE="${STATE_DIR}/kushagra-prev-color-scheme"
 GUARD_STATUS_FILE="${STATE_DIR}/kushagra-glass-guard.status"
 
 BACKEND_NAME="stock-blur-fallback"
@@ -54,16 +64,17 @@ write_mode_pref() {
     printf '%s\n' "${mode}" > "${MODE_FILE}"
 }
 
-kwinrc_set() {
-    local group="$1"
-    local key="$2"
-    local value="$3"
-    mkdir -p "${CONFIG_DIR}"
+ini_set() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local value="$4"
+    mkdir -p "$(dirname "${file}")"
 
     if command -v kwriteconfig6 >/dev/null 2>&1; then
-        kwriteconfig6 --file "${KWINRC}" --group "${group}" --key "${key}" "${value}"
+        kwriteconfig6 --file "${file}" --group "${group}" --key "${key}" "${value}"
     elif command -v python3 >/dev/null 2>&1; then
-        python3 - "${KWINRC}" "${group}" "${key}" "${value}" <<'PYEOF'
+        python3 - "${file}" "${group}" "${key}" "${value}" <<'PYEOF'
 import configparser
 import os
 import sys
@@ -81,27 +92,28 @@ with open(path, "w", encoding="utf-8", newline="\n") as fp:
     cp.write(fp, space_around_delimiters=False)
 PYEOF
     else
-        echo "ERROR: Neither kwriteconfig6 nor python3 is available to update ${KWINRC}." >&2
+        echo "ERROR: Neither kwriteconfig6 nor python3 is available to update ${file}." >&2
         return 1
     fi
 }
 
-kwinrc_get() {
-    local group="$1"
-    local key="$2"
-    local default_val="${3:-}"
+ini_get() {
+    local file="$1"
+    local group="$2"
+    local key="$3"
+    local default_val="${4:-}"
 
-    if [ ! -f "${KWINRC}" ]; then
+    if [ ! -f "${file}" ]; then
         printf '%s' "${default_val}"
         return 0
     fi
 
     if command -v kreadconfig6 >/dev/null 2>&1; then
         local val
-        val="$(kreadconfig6 --file "${KWINRC}" --group "${group}" --key "${key}" --default "${default_val}" 2>/dev/null || true)"
+        val="$(kreadconfig6 --file "${file}" --group "${group}" --key "${key}" --default "${default_val}" 2>/dev/null || true)"
         printf '%s' "${val}"
     elif command -v python3 >/dev/null 2>&1; then
-        python3 - "${KWINRC}" "${group}" "${key}" "${default_val}" <<'PYEOF'
+        python3 - "${file}" "${group}" "${key}" "${default_val}" <<'PYEOF'
 import configparser
 import sys
 
@@ -120,11 +132,91 @@ PYEOF
     fi
 }
 
+kwinrc_set() {
+    ini_set "${KWINRC}" "$1" "$2" "$3"
+}
+
+kwinrc_get() {
+    ini_get "${KWINRC}" "$1" "$2" "${3:-}"
+}
+
+read_tint_pref() {
+    local tint=""
+    if [ -f "${PREFS_FILE}" ]; then
+        tint="$(ini_get "${PREFS_FILE}" "Glass" "Tint" "")"
+    fi
+    if [ -z "${tint}" ] && [ -f "${APPEARANCE_CONF}" ]; then
+        tint="$(ini_get "${APPEARANCE_CONF}" "Appearance" "GlassTint" "")"
+    fi
+    if [ -z "${tint}" ]; then
+        local contrast
+        contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "1.15")"
+        if [ "${contrast}" = "1.02" ] || [ "${contrast}" = "1.0" ] || [ "${contrast}" = "1" ]; then
+            tint="clear"
+        else
+            tint="tinted"
+        fi
+    fi
+    tint="$(printf '%s' "${tint}" | tr '[:upper:]' '[:lower:]')"
+    case "${tint}" in
+        tinted|clear) printf '%s' "${tint}" ;;
+        *) printf 'tinted' ;;
+    esac
+}
+
+read_reduce_transparency_pref() {
+    local val=""
+    if [ -f "${PREFS_FILE}" ]; then
+        val="$(ini_get "${PREFS_FILE}" "Glass" "ReduceTransparency" "")"
+    fi
+    if [ -z "${val}" ]; then
+        local mica_op=""
+        if [ -f "${KWINRULESRC}" ]; then
+            mica_op="$(ini_get "${KWINRULESRC}" "kushagra-mica-apps" "opacityactive" "")"
+        fi
+        if [ "${mica_op}" = "100" ]; then
+            val="true"
+        else
+            val="false"
+        fi
+    fi
+    case "$(printf '%s' "${val}" | tr '[:upper:]' '[:lower:]')" in
+        true|on|1|yes) printf 'true' ;;
+        *) printf 'false' ;;
+    esac
+}
+
+read_high_contrast_pref() {
+    local val=""
+    if [ -f "${PREFS_FILE}" ]; then
+        val="$(ini_get "${PREFS_FILE}" "Glass" "HighContrast" "")"
+    fi
+    if [ -z "${val}" ] && [ -f "${A11Y_STATE_FILE}" ]; then
+        val="$(ini_get "${A11Y_STATE_FILE}" "Accessibility" "HighContrast" "")"
+    fi
+    if [ -z "${val}" ]; then
+        local outline=""
+        outline="$(ini_get "${BREEZERC}" "Common" "OutlineIntensity" "")"
+        if [ "${outline}" = "OutlineHigh" ]; then
+            val="true"
+        else
+            val="false"
+        fi
+    fi
+    case "$(printf '%s' "${val}" | tr '[:upper:]' '[:lower:]')" in
+        true|on|1|yes) printf 'true' ;;
+        *) printf 'false' ;;
+    esac
+}
+
 has_dedicated_plugin() {
     [ -n "${BACKEND_PLUGIN}" ] && [ "${BACKEND_PLUGIN}" != "blur" ] && [ "${BACKEND_NAME}" != "stock-blur-fallback" ]
 }
 
 reconfigure_kwin() {
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
+        return 0
+    fi
     local qdbus_bin=""
     local candidate
     for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
@@ -146,29 +238,201 @@ reconfigure_kwin() {
     fi
 }
 
+apply_tint_settings() {
+    local tint="$1"
+    local contrast="1.15"
+    local brightness="0.96"
+    local saturation="1.15"
+
+    if [ "${tint}" = "clear" ]; then
+        contrast="1.02"
+        brightness="1.0"
+        saturation="1.02"
+    fi
+
+    kwinrc_set "Effect-blurplus" "BlurDecorations" "true"
+    kwinrc_set "Effect-blurplus" "BlurDocks" "true"
+    kwinrc_set "Effect-blurplus" "BlurMenus" "true"
+    kwinrc_set "Effect-blurplus" "BlurStrength" "6"
+    kwinrc_set "Effect-blurplus" "NoiseStrength" "2"
+    kwinrc_set "Effect-blurplus" "Contrast" "${contrast}"
+    kwinrc_set "Effect-blurplus" "Brightness" "${brightness}"
+    kwinrc_set "Effect-blurplus" "Saturation" "${saturation}"
+
+    kwinrc_set "Effect-blur" "BlurStrength" "6"
+    kwinrc_set "Effect-blur" "NoiseStrength" "2"
+
+    ini_set "${PREFS_FILE}" "Glass" "Tint" "${tint}"
+    ini_set "${APPEARANCE_CONF}" "Appearance" "GlassTint" "${tint}"
+}
+
+ensure_user_kwinrulesrc() {
+    if [ ! -f "${KWINRULESRC}" ] && [ -f "${SYSTEM_KWINRULESRC}" ]; then
+        mkdir -p "$(dirname "${KWINRULESRC}")"
+        cp -f "${SYSTEM_KWINRULESRC}" "${KWINRULESRC}"
+    fi
+}
+
+apply_mica_opacity_rules() {
+    local active_op="$1"
+    local inactive_op="$2"
+
+    ensure_user_kwinrulesrc
+    local cur_rules
+    cur_rules="$(ini_get "${KWINRULESRC}" "General" "rules" "")"
+    if [ -z "${cur_rules}" ]; then
+        ini_set "${KWINRULESRC}" "General" "count" "1"
+        ini_set "${KWINRULESRC}" "General" "rules" "kushagra-mica-apps"
+    elif [[ ",${cur_rules}," != *",kushagra-mica-apps,"* ]]; then
+        local next_rules="${cur_rules},kushagra-mica-apps"
+        local cur_count
+        cur_count="$(ini_get "${KWINRULESRC}" "General" "count" "0")"
+        if [[ "${cur_count}" =~ ^[0-9]+$ ]]; then
+            ini_set "${KWINRULESRC}" "General" "count" "$((cur_count + 1))"
+        fi
+        ini_set "${KWINRULESRC}" "General" "rules" "${next_rules}"
+    fi
+
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "Description" "Kushagra Mica: Native Qt and KDE workspace translucency"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "blockcompositing" "false"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "blockcompositingrule" "2"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "opacityactive" "${active_op}"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "opacityactiverule" "2"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "opacityinactive" "${inactive_op}"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "opacityinactiverule" "2"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "types" "1"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclass" "^(dolphin|org\\\\.kde\\\\.dolphin|org\\\\.kde\\\\.konsole|systemsettings|kushagra-control-center)$"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclasscomplete" "false"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclassmatch" "3"
+}
+
 apply_glass_state() {
     local enabled="$1" # "true" or "false"
+    local cur_tint
+    cur_tint="$(read_tint_pref)"
 
     if has_dedicated_plugin; then
         # Prevent stock KWin blur conflict with upstream kwin-effects-glass / forceblur plugins
         kwinrc_set "Plugins" "blurEnabled" "false"
         kwinrc_set "Plugins" "${BACKEND_PLUGIN}Enabled" "${enabled}"
-        kwinrc_set "Effect-blurplus" "BlurStrength" "6"
-        kwinrc_set "Effect-blurplus" "NoiseStrength" "2"
     else
         kwinrc_set "Plugins" "blurEnabled" "${enabled}"
     fi
     # Always keep stock Translucency off to preserve opaque readable text interiors
     kwinrc_set "Plugins" "kwin4_effect_translucencyEnabled" "false"
-    kwinrc_set "Effect-blur" "BlurStrength" "6"
-    kwinrc_set "Effect-blur" "NoiseStrength" "2"
+    apply_tint_settings "${cur_tint}"
 
     reconfigure_kwin
+}
+
+apply_reduce_transparency() {
+    local mode="$1" # "on" or "off"
+    if [ "${mode}" = "on" ]; then
+        ini_set "${PREFS_FILE}" "Glass" "ReduceTransparency" "true"
+        write_mode_pref "off"
+        apply_mica_opacity_rules "100" "100"
+        apply_glass_state "false"
+    else
+        ini_set "${PREFS_FILE}" "Glass" "ReduceTransparency" "false"
+        apply_mica_opacity_rules "95" "96"
+        write_mode_pref "auto"
+        apply_glass_state "true"
+    fi
+}
+
+current_color_scheme() {
+    local scheme=""
+    scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
+    if [ -z "${scheme}" ] && [ -f "${SYSTEM_KDEGLOBALS}" ]; then
+        scheme="$(ini_get "${SYSTEM_KDEGLOBALS}" "General" "ColorScheme" "KushagraGlassDark")"
+    fi
+    printf '%s' "${scheme:-KushagraGlassDark}"
+}
+
+apply_color_scheme_safe() {
+    local scheme="$1"
+    local is_light=0
+    if [[ "${scheme}" == *Light* ]]; then
+        is_light=1
+    fi
+
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+        timeout 3 plasma-apply-colorscheme "${scheme}" >/dev/null 2>&1 || true
+    fi
+
+    # Never write Union anywhere in kdeglobals; preserve Breeze LookAndFeelPackage + widgetStyle
+    ini_set "${KDEGLOBALS}" "General" "ColorScheme" "${scheme}"
+    if [ "${is_light}" -eq 1 ]; then
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "breeze"
+        ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "org.kde.breeze.desktop"
+    else
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "breeze-dark"
+        ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "org.kde.breezedark.desktop"
+    fi
+    ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
+}
+
+apply_high_contrast() {
+    local mode="$1" # "on" or "off"
+    local cur_scheme
+    cur_scheme="$(current_color_scheme)"
+
+    if [ "${mode}" = "on" ]; then
+        mkdir -p "${STATE_DIR}"
+        if [[ "${cur_scheme}" != *HC ]]; then
+            printf '%s\n' "${cur_scheme}" > "${PREV_SCHEME_FILE}"
+        fi
+        local target_scheme="KushagraMicaDarkHC"
+        if [[ "${cur_scheme}" == *Light* ]]; then
+            target_scheme="KushagraMicaLightHC"
+        fi
+
+        ini_set "${PREFS_FILE}" "Glass" "HighContrast" "true"
+        ini_set "${A11Y_STATE_FILE}" "Accessibility" "HighContrast" "true"
+        ini_set "${BREEZERC}" "Common" "OutlineIntensity" "OutlineHigh"
+        ini_set "${KDEGLOBALS}" "KDE" "contrast" "7"
+        apply_color_scheme_safe "${target_scheme}"
+
+        if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            timeout 2 gsettings set org.gnome.desktop.interface high-contrast true >/dev/null 2>&1 || true
+        fi
+        reconfigure_kwin
+    else
+        local was_hc
+        was_hc="$(read_high_contrast_pref)"
+
+        ini_set "${PREFS_FILE}" "Glass" "HighContrast" "false"
+        ini_set "${A11Y_STATE_FILE}" "Accessibility" "HighContrast" "false"
+        ini_set "${BREEZERC}" "Common" "OutlineIntensity" "OutlineLow"
+        ini_set "${KDEGLOBALS}" "KDE" "contrast" "4"
+
+        if [ "${was_hc}" = "true" ] || [[ "${cur_scheme}" == *HC ]]; then
+            local restore_scheme=""
+            if [ -f "${PREV_SCHEME_FILE}" ]; then
+                restore_scheme="$(tr -d '\r\n' < "${PREV_SCHEME_FILE}" 2>/dev/null || true)"
+                rm -f "${PREV_SCHEME_FILE}"
+            fi
+            if [ -z "${restore_scheme}" ] || [[ "${restore_scheme}" == *HC ]]; then
+                if [[ "${cur_scheme}" == *Light* ]]; then
+                    restore_scheme="KushagraMicaLight"
+                else
+                    restore_scheme="KushagraMicaDark"
+                fi
+            fi
+            apply_color_scheme_safe "${restore_scheme}"
+        fi
+
+        if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+            timeout 2 gsettings set org.gnome.desktop.interface high-contrast false >/dev/null 2>&1 || true
+        fi
+        reconfigure_kwin
+    fi
 }
 
 print_status() {
     local json_mode="$1"
     local mode blur_cfg plugin_cfg translucency_cfg blur_strength noise_strength enabled guard_reason guard_action
+    local tint contrast brightness saturation blur_decorations blur_docks blur_menus reduce_transparency high_contrast color_scheme mica_active mica_inactive
 
     mode="$(read_mode_pref)"
     blur_cfg="$(kwinrc_get "Plugins" "blurEnabled" "unset")"
@@ -195,6 +459,27 @@ print_status() {
         fi
     fi
 
+    tint="$(read_tint_pref)"
+    contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.15")")"
+    brightness="$(kwinrc_get "Effect-blurplus" "Brightness" "$([ "${tint}" = "clear" ] && echo "1.0" || echo "0.96")")"
+    saturation="$(kwinrc_get "Effect-blurplus" "Saturation" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.15")")"
+    blur_decorations="$(kwinrc_get "Effect-blurplus" "BlurDecorations" "true")"
+    blur_docks="$(kwinrc_get "Effect-blurplus" "BlurDocks" "true")"
+    blur_menus="$(kwinrc_get "Effect-blurplus" "BlurMenus" "true")"
+    reduce_transparency="$(read_reduce_transparency_pref)"
+    high_contrast="$(read_high_contrast_pref)"
+    color_scheme="$(current_color_scheme)"
+    if [ -f "${KWINRULESRC}" ]; then
+        mica_active="$(ini_get "${KWINRULESRC}" "kushagra-mica-apps" "opacityactive" "95")"
+        mica_inactive="$(ini_get "${KWINRULESRC}" "kushagra-mica-apps" "opacityinactive" "96")"
+    elif [ -f "${SYSTEM_KWINRULESRC}" ]; then
+        mica_active="$(ini_get "${SYSTEM_KWINRULESRC}" "kushagra-mica-apps" "opacityactive" "95")"
+        mica_inactive="$(ini_get "${SYSTEM_KWINRULESRC}" "kushagra-mica-apps" "opacityinactive" "96")"
+    else
+        mica_active="95"
+        mica_inactive="96"
+    fi
+
     guard_reason="none"
     guard_action="none"
     if [ -f "${GUARD_STATUS_FILE}" ]; then
@@ -204,7 +489,7 @@ print_status() {
 
     if [ "${json_mode}" -eq 1 ]; then
         if command -v python3 >/dev/null 2>&1; then
-            python3 - "${enabled}" "${mode}" "${BACKEND_NAME}" "${BACKEND_PLUGIN}" "${blur_cfg}" "${plugin_cfg}" "${translucency_cfg}" "${blur_strength}" "${noise_strength}" "${guard_action}" "${guard_reason}" "${KWINRC}" <<'PYEOF'
+            python3 - "${enabled}" "${mode}" "${BACKEND_NAME}" "${BACKEND_PLUGIN}" "${blur_cfg}" "${plugin_cfg}" "${translucency_cfg}" "${blur_strength}" "${noise_strength}" "${guard_action}" "${guard_reason}" "${KWINRC}" "${tint}" "${contrast}" "${brightness}" "${saturation}" "${blur_decorations}" "${blur_docks}" "${blur_menus}" "${reduce_transparency}" "${high_contrast}" "${color_scheme}" "${mica_active}" "${mica_inactive}" <<'PYEOF'
 import json
 import sys
 
@@ -221,11 +506,29 @@ import sys
     guard_action,
     guard_reason,
     kwinrc,
-) = sys.argv[1:13]
+    tint,
+    contrast,
+    brightness,
+    saturation,
+    blur_decorations,
+    blur_docks,
+    blur_menus,
+    reduce_transparency,
+    high_contrast,
+    color_scheme,
+    mica_active,
+    mica_inactive,
+) = sys.argv[1:25]
 
 def to_int(val, fallback):
     try:
         return int(val)
+    except ValueError:
+        return fallback
+
+def to_float(val, fallback):
+    try:
+        return float(val)
     except ValueError:
         return fallback
 
@@ -240,6 +543,18 @@ payload = {
     "translucency_disabled": translucency_cfg == "false",
     "blur_strength": to_int(blur_strength, 6),
     "noise_strength": to_int(noise_strength, 2),
+    "tint": tint,
+    "contrast": to_float(contrast, 1.15),
+    "brightness": to_float(brightness, 0.96),
+    "saturation": to_float(saturation, 1.15),
+    "blur_decorations": blur_decorations.lower() == "true",
+    "blur_docks": blur_docks.lower() == "true",
+    "blur_menus": blur_menus.lower() == "true",
+    "reduce_transparency": reduce_transparency == "true",
+    "high_contrast": high_contrast == "true",
+    "color_scheme": color_scheme,
+    "mica_opacity_active": to_int(mica_active, 95),
+    "mica_opacity_inactive": to_int(mica_inactive, 96),
     "guard": {
         "action": guard_action or "none",
         "reason": guard_reason or "none",
@@ -248,39 +563,65 @@ payload = {
 print(json.dumps(payload, indent=2))
 PYEOF
         else
-            printf '{"enabled":%s,"mode":"%s","backend":"%s","plugin":%s,"translucency_disabled":%s,"blur_strength":%s,"noise_strength":%s}\n' \
+            printf '{"enabled":%s,"mode":"%s","backend":"%s","plugin":%s,"translucency_disabled":%s,"blur_strength":%s,"noise_strength":%s,"tint":"%s","contrast":%s,"reduce_transparency":%s,"high_contrast":%s}\n' \
                 "${enabled}" \
                 "${mode}" \
                 "${BACKEND_NAME}" \
                 "$([ -n "${BACKEND_PLUGIN}" ] && printf '"%s"' "${BACKEND_PLUGIN}" || printf 'null')" \
                 "$([ "${translucency_cfg}" = "false" ] && printf 'true' || printf 'false')" \
                 "${blur_strength}" \
-                "${noise_strength}"
+                "${noise_strength}" \
+                "${tint}" \
+                "${contrast}" \
+                "${reduce_transparency}" \
+                "${high_contrast}"
         fi
     else
         echo "=== Kushagra OS Liquid Glass Status ==="
-        echo "State:         $([ "${enabled}" = "true" ] && echo "ENABLED" || echo "DISABLED") (blurEnabled=${blur_cfg})"
-        echo "User Mode:     ${mode} (${MODE_FILE})"
-        echo "Backend:       ${BACKEND_NAME}$([ -n "${BACKEND_PLUGIN}" ] && echo " [plugin: ${BACKEND_PLUGIN}]" || true)"
-        echo "Blur Settings: BlurStrength=${blur_strength}, NoiseStrength=${noise_strength}"
-        echo "Translucency:  $([ "${translucency_cfg}" = "false" ] && echo "DISABLED (opaque text preserved)" || echo "${translucency_cfg}")"
+        echo "State:               $([ "${enabled}" = "true" ] && echo "ENABLED" || echo "DISABLED") (blurEnabled=${blur_cfg})"
+        echo "User Mode:           ${mode} (${MODE_FILE})"
+        echo "Backend:             ${BACKEND_NAME}$([ -n "${BACKEND_PLUGIN}" ] && echo " [plugin: ${BACKEND_PLUGIN}]" || true)"
+        echo "Blur Settings:       BlurStrength=${blur_strength}, NoiseStrength=${noise_strength}, Contrast=${contrast} (tint=${tint})"
+        echo "Blur Targets:        Decorations=${blur_decorations}, Docks=${blur_docks}, Menus=${blur_menus}"
+        echo "Reduce Transparency: ${reduce_transparency} (Mica opacity=${mica_active}/${mica_inactive}%)"
+        echo "High Contrast:       ${high_contrast} (ColorScheme=${color_scheme})"
+        echo "Translucency:        $([ "${translucency_cfg}" = "false" ] && echo "DISABLED (opaque text preserved)" || echo "${translucency_cfg}")"
         if [ -f "${GUARD_STATUS_FILE}" ]; then
-            echo "Guard Status:  ${guard_action} (reason: ${guard_reason})"
+            echo "Guard Status:        ${guard_action} (reason: ${guard_reason})"
         fi
     fi
 }
 
 usage() {
     cat <<'EOF'
-Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--json] [--force] [--guard]
+Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off] [--json] [--force] [--guard]
 
 Commands:
-  on        Enable Liquid Glass blur (sets BlurStrength=6, NoiseStrength=2, Translucency=off)
+  on        Enable Liquid Glass blur (Contrast=1.15, BlurStrength=6, NoiseStrength=2, Translucency=off)
   off       Disable Liquid Glass blur (performance / low-RAM safe mode)
   auto      Evaluate hardware guard (disables on < 3.5 GiB emergency RAM or sw-GPU)
   force-on  Enable Liquid Glass blur and override hardware guard
   status    Show current Liquid Glass state (add --json for machine-readable output)
+
+Options:
+  --tint [tinted|clear]                  Switch blur contrast/saturation between tinted (1.15) and clear (1.02)
+  --reduce-transparency [on|off]         Disable blur and enforce 100% opaque Mica windows when on
+  --high-contrast [on|off]               Toggle 1px crisp Breeze outlines and high-contrast color scheme
+  --json                                 Emit machine-readable JSON status
 EOF
+}
+
+normalize_on_off() {
+    local val
+    val="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    case "${val}" in
+        on|true|1|yes|enable|enabled) printf 'on' ;;
+        off|false|0|no|disable|disabled) printf 'off' ;;
+        *)
+            echo "ERROR: Expected on|off value, got '$1'." >&2
+            exit 1
+            ;;
+    esac
 }
 
 load_backend_info
@@ -289,8 +630,12 @@ ACTION=""
 JSON_OUTPUT=0
 FORCE_FLAG=0
 GUARD_FLAG=0
+TINT_ARG=""
+REDUCE_TRANS_ARG=""
+HIGH_CONTRAST_ARG=""
 
-for arg in "$@"; do
+while [ $# -gt 0 ]; do
+    arg="$1"
     case "${arg}" in
         on|off|auto|force-on|status)
             if [ -n "${ACTION}" ]; then
@@ -299,10 +644,38 @@ for arg in "$@"; do
                 exit 1
             fi
             ACTION="${arg}"
+            shift
             ;;
-        --json) JSON_OUTPUT=1 ;;
-        --force) FORCE_FLAG=1 ;;
-        --guard) GUARD_FLAG=1 ;;
+        --tint)
+            [ $# -ge 2 ] || { echo "ERROR: --tint requires tinted|clear." >&2; exit 1; }
+            TINT_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --tint=*)
+            TINT_ARG="$(printf '%s' "${arg#*=}" | tr '[:upper:]' '[:lower:]')"
+            shift
+            ;;
+        --reduce-transparency)
+            [ $# -ge 2 ] || { echo "ERROR: --reduce-transparency requires on|off." >&2; exit 1; }
+            REDUCE_TRANS_ARG="$(normalize_on_off "$2")"
+            shift 2
+            ;;
+        --reduce-transparency=*)
+            REDUCE_TRANS_ARG="$(normalize_on_off "${arg#*=}")"
+            shift
+            ;;
+        --high-contrast)
+            [ $# -ge 2 ] || { echo "ERROR: --high-contrast requires on|off." >&2; exit 1; }
+            HIGH_CONTRAST_ARG="$(normalize_on_off "$2")"
+            shift 2
+            ;;
+        --high-contrast=*)
+            HIGH_CONTRAST_ARG="$(normalize_on_off "${arg#*=}")"
+            shift
+            ;;
+        --json) JSON_OUTPUT=1; shift ;;
+        --force) FORCE_FLAG=1; shift ;;
+        --guard) GUARD_FLAG=1; shift ;;
         -h|--help)
             usage
             exit 0
@@ -315,7 +688,40 @@ for arg in "$@"; do
     esac
 done
 
+if [ -n "${TINT_ARG}" ]; then
+    case "${TINT_ARG}" in
+        tinted|clear) ;;
+        *)
+            echo "ERROR: Invalid --tint value '${TINT_ARG}' (expected tinted or clear)." >&2
+            exit 1
+            ;;
+    esac
+fi
+
+OPTION_MUTATED=0
+if [ -n "${TINT_ARG}" ]; then
+    apply_tint_settings "${TINT_ARG}"
+    reconfigure_kwin
+    OPTION_MUTATED=1
+fi
+if [ -n "${REDUCE_TRANS_ARG}" ]; then
+    apply_reduce_transparency "${REDUCE_TRANS_ARG}"
+    OPTION_MUTATED=1
+fi
+if [ -n "${HIGH_CONTRAST_ARG}" ]; then
+    apply_high_contrast "${HIGH_CONTRAST_ARG}"
+    OPTION_MUTATED=1
+fi
+
 if [ -z "${ACTION}" ]; then
+    if [ "${OPTION_MUTATED}" -eq 1 ]; then
+        if [ "${JSON_OUTPUT}" -eq 1 ]; then
+            print_status 1
+        else
+            print_status 0
+        fi
+        exit 0
+    fi
     ACTION="status"
 fi
 

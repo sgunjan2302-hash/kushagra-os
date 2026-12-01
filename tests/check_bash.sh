@@ -18,6 +18,8 @@ for s in \
     files/system/usr/libexec/kushagra-resolve-setup \
     files/system/usr/libexec/kushagra-winapps-setup \
     files/system/usr/libexec/kushagra-podman6-migrate \
+    files/system/usr/libexec/kushagra-podman-compat \
+    files/system/usr/libexec/kushagra-podman-compat-bin/podman \
     files/system/usr/libexec/kushagra-battery-limit \
     files/system/usr/share/kushagra-os/dpi/p11-kit-flatpak-setup.sh \
     files/system/usr/share/kushagra-os/power/amd-abm-hook.sh \
@@ -67,10 +69,14 @@ for py in \
     files/system/usr/share/kushagra-os/kai/*.py \
     files/system/usr/libexec/kushagra-installer-backend \
     files/system/usr/bin/kushagra-voice-bench \
+    files/system/usr/bin/kushagra-ai-bench \
+    files/system/usr/libexec/k-ai-gpu-profile \
+    files/system/usr/share/kushagra-os/control-center/*.py \
     tests/audit_repo.py \
     tests/e2e_v060_f45.py \
     tests/e2e_v070_india_dpi.py \
-    tests/e2e_v080_sealed_boot.py; do
+    tests/e2e_v080_sealed_boot.py \
+    tests/e2e_v090_rc.py; do
     "$PY_BIN" -m py_compile "$py"
     echo "PASS py_compile: $py"
 done

@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS"
+            }
+        ],
+        "Description": "Calm deep pine, sage teal, and misty emerald valley gradient",
+        "Id": "KushagraForest",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Kushagra Forest"
+    }
+}

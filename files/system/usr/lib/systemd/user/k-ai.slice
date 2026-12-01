@@ -1,0 +1,9 @@
+[Unit]
+Description=Kushagra OS K-AI Dedicated Resource Slice
+Before=slices.target
+
+[Slice]
+CPUWeight=500
+IOWeight=500
+MemoryHigh=85%
+ManagedOOMMemoryPressure=auto

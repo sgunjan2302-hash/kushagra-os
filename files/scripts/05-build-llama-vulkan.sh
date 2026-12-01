@@ -59,23 +59,29 @@ cmake -S "${SRC_DIR}" -B "${SRC_DIR}/build" \
     -DLLAMA_BUILD_TESTS=OFF \
     -DLLAMA_BUILD_EXAMPLES=OFF \
     -DLLAMA_BUILD_SERVER=ON \
+    -DLLAMA_BUILD_TOOLS=ON \
     -DLLAMA_BUILD_UI=OFF \
     -DLLAMA_USE_PREBUILT_UI=OFF \
     -DBUILD_SHARED_LIBS=ON
 
-echo "Building llama-server target with Ninja..."
-cmake --build "${SRC_DIR}/build" --target llama-server -j"$(nproc)"
+echo "Building llama-server and llama-bench targets with Ninja..."
+cmake --build "${SRC_DIR}/build" --target llama-server llama-bench -j"$(nproc)"
 
-# 5. Install ONLY stripped /usr/bin/llama-server and required runtime shared libraries
+# 5. Install ONLY stripped /usr/bin/llama-server, /usr/bin/llama-bench, and required runtime shared libraries
 BIN_OUT="${SRC_DIR}/build/bin"
 if [ ! -x "${BIN_OUT}/llama-server" ]; then
     echo "ERROR: ${BIN_OUT}/llama-server was not produced!" >&2
     exit 1
 fi
+if [ ! -x "${BIN_OUT}/llama-bench" ]; then
+    echo "ERROR: ${BIN_OUT}/llama-bench was not produced!" >&2
+    exit 1
+fi
 
 install -d -m 0755 /usr/bin /usr/lib64
 install -m 0755 "${BIN_OUT}/llama-server" /usr/bin/llama-server
-strip --strip-unneeded /usr/bin/llama-server
+install -m 0755 "${BIN_OUT}/llama-bench" /usr/bin/llama-bench
+strip --strip-unneeded /usr/bin/llama-server /usr/bin/llama-bench
 
 INSTALLED_LIBS=()
 while IFS= read -r -d '' libpath; do
@@ -95,8 +101,8 @@ fi
 
 ldconfig
 
-echo "Installed stripped llama-server and runtime libraries:"
-du -ch /usr/bin/llama-server "${INSTALLED_LIBS[@]}" || true
+echo "Installed stripped llama-server, llama-bench, and runtime libraries:"
+du -ch /usr/bin/llama-server /usr/bin/llama-bench "${INSTALLED_LIBS[@]}" || true
 
 # 6. Remove newly added build/-devel RPMs while preserving jq, vulkan-loader, libgomp, and OS runtime libraries
 if command -v rpm >/dev/null 2>&1 && command -v dnf5 >/dev/null 2>&1 && [ -s "${PRE_RPMS}" ]; then
@@ -147,8 +153,17 @@ if ldd -r /usr/bin/llama-server 2>&1 | grep -qE 'not found|undefined symbol'; th
 fi
 ldd /usr/bin/llama-server
 
-echo "Verifying /usr/bin/llama-server --version and --list-devices..."
+echo "Verifying post-cleanup shared library linkage for /usr/bin/llama-bench..."
+if ldd -r /usr/bin/llama-bench 2>&1 | grep -qE 'not found|undefined symbol'; then
+    echo "ERROR: Missing or unresolved runtime shared library symbol in /usr/bin/llama-bench!" >&2
+    ldd -r /usr/bin/llama-bench >&2 || true
+    exit 1
+fi
+ldd /usr/bin/llama-bench
+
+echo "Verifying /usr/bin/llama-server --version, /usr/bin/llama-bench --version, and --list-devices..."
 /usr/bin/llama-server --version
+/usr/bin/llama-bench --version || true
 if dev_out="$(/usr/bin/llama-server --list-devices 2>&1)"; then
     printf '%s\n' "${dev_out}"
 else
@@ -156,4 +171,4 @@ else
     printf '%s\n' "${dev_out}"
 fi
 
-echo "==> [Hook 05] Lightweight Vulkan llama-server installation complete."
+echo "==> [Hook 05] Lightweight Vulkan llama-server and llama-bench installation complete."

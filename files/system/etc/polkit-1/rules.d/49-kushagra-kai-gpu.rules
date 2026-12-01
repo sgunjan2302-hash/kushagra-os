@@ -1,0 +1,14 @@
+// Allow active local wheel users to toggle AMD GPU compute/auto DPM profile
+// silently via k-ai-gpu-profile without nagging dialogs on Meta+Space prompts.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.policykit.exec") {
+        return;
+    }
+    if (!subject.active || !subject.local || !subject.isInGroup("wheel")) {
+        return;
+    }
+
+    if (action.lookup("program") === "/usr/libexec/k-ai-gpu-profile") {
+        return polkit.Result.YES;
+    }
+});

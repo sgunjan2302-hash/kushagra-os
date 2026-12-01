@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
+  <defs>
+    <linearGradient id="silverBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#DCE3EC"/>
+      <stop offset="50%" stop-color="#EDF1F7"/>
+      <stop offset="100%" stop-color="#D4DDE8"/>
+    </linearGradient>
+    <radialGradient id="pearlGlow" cx="28%" cy="24%" r="60%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+      <stop offset="55%" stop-color="#E2E8F0" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#D4DDE8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="coolMist" cx="76%" cy="58%" r="58%">
+      <stop offset="0%" stop-color="#94A3B8" stop-opacity="0.34"/>
+      <stop offset="60%" stop-color="#CBD5E1" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#DCE3EC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="silkFold" x1="0%" y1="80%" x2="100%" y2="20%">
+      <stop offset="0%" stop-color="#CBD5E1" stop-opacity="0.24"/>
+      <stop offset="50%" stop-color="#F8FAFC" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+  <rect width="3840" height="2160" fill="url(#silverBase)"/>
+  <rect width="3840" height="2160" fill="url(#pearlGlow)"/>
+  <rect width="3840" height="2160" fill="url(#coolMist)"/>
+  <path d="M-120,1520 C700,1180 1480,1400 2220,1000 C2920,630 3420,860 3960,560 L3960,2160 L-120,2160 Z" fill="url(#silkFold)"/>
+</svg>

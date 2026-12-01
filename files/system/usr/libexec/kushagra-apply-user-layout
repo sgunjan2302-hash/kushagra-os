@@ -2,13 +2,22 @@
 set -euo pipefail
 
 # One-shot first-login hook executed inside the new user's Plasma 6 Wayland session
-STYLE="${1:-classic}"
+RAW_STYLE="${1:-mac-glass}"
+case "${RAW_STYLE}" in
+    classic|familiar|windows|windows-11)
+        STYLE="windows-11"
+        ;;
+    floating|studio|macos|mac-glass|*)
+        STYLE="mac-glass"
+        ;;
+esac
+
 AUTOSTART_HOOK="${HOME}/.config/autostart/kushagra-firstboot-layout.desktop"
 
 # Always clean up any inherited LiveCD desktop shortcut on first login
 rm -f "${HOME}/Desktop/liveinst.desktop" 2>/dev/null || true
 
-# Seed default Fcitx5 profile and Welcome Center suppression cleanly if absent
+# Seed default Fcitx5 profile, Welcome Center suppression, and Panel Colorizer presets cleanly if absent
 seed_user_defaults() {
     if [ ! -f "${HOME}/.config/fcitx5/profile" ] && [ -f /etc/skel/.config/fcitx5/profile ]; then
         mkdir -p "${HOME}/.config/fcitx5" || true
@@ -19,11 +28,21 @@ seed_user_defaults() {
         mkdir -p "${HOME}/.config" || true
         cp -f /etc/skel/.config/plasma-welcomerc "${HOME}/.config/plasma-welcomerc" || true
     fi
+
+    for preset_name in Kushagra-FloatingDock Kushagra-DockedBar; do
+        if [ -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" ] && \
+           [ ! -f "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" ]; then
+            mkdir -p "${HOME}/.config/panel-colorizer/presets/${preset_name}" || true
+            cp -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" \
+                "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" || true
+        fi
+    done
 }
 
-# Reinforce Windows muscle-memory shortcuts & Welcome suppression non-fatally
+# Reinforce Windows muscle-memory shortcuts, SingleClick=false & Welcome suppression non-fatally
 reinforce_shortcuts_and_welcome() {
     if command -v kwriteconfig6 >/dev/null 2>&1; then
+        kwriteconfig6 --file kdeglobals --group KDE --key SingleClick false || true
         kwriteconfig6 --file plasma-welcomerc --group General --key ShouldShow false || true
         kwriteconfig6 --file plasma-welcomerc --group General --key ShowUpdatePage false || true
 
@@ -82,13 +101,18 @@ fi
 # Reinforce user shortcuts non-fatally before applying desktop layout
 reinforce_shortcuts_and_welcome || true
 
-if [ ! -x /usr/bin/kushagra-layout-switch ]; then
-    echo "ERROR: /usr/bin/kushagra-layout-switch not found or not executable." >&2
-    exit 1
-fi
-
-if ! /usr/bin/kushagra-layout-switch "${STYLE}"; then
-    echo "ERROR: Failed to apply layout '${STYLE}'; keeping ${AUTOSTART_HOOK} for retry." >&2
+if [ -x /usr/bin/kushagra-ui-mode ]; then
+    if ! /usr/bin/kushagra-ui-mode "${STYLE}"; then
+        echo "ERROR: Failed to apply UI mode '${STYLE}'; keeping ${AUTOSTART_HOOK} for retry." >&2
+        exit 1
+    fi
+elif [ -x /usr/bin/kushagra-layout-switch ]; then
+    if ! /usr/bin/kushagra-layout-switch "${STYLE}"; then
+        echo "ERROR: Failed to apply layout '${STYLE}'; keeping ${AUTOSTART_HOOK} for retry." >&2
+        exit 1
+    fi
+else
+    echo "ERROR: Neither /usr/bin/kushagra-ui-mode nor /usr/bin/kushagra-layout-switch is executable." >&2
     exit 1
 fi
 

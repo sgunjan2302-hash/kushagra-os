@@ -458,6 +458,104 @@ else
     record_fail "IndicVoices-R voice manifest contract or kushagra-voice-bench invalid/missing"
 fi
 
+# 30. v0.9.0: kushagra-ui-mode, 2 Clean Layouts (No AppMenu), Wallpapers, Inter Typography & SingleClick=false
+echo -n "Checking v0.9.0 UI mode, layouts, typography & wallpapers... "
+if [ -x "/usr/bin/kushagra-ui-mode" ] \
+    && [ -f "/usr/share/kushagra-os/layouts/mac-glass.js" ] \
+    && [ -f "/usr/share/kushagra-os/layouts/windows-11.js" ] \
+    && ! grep -Ev '^[[:space:]]*//' "/usr/share/kushagra-os/layouts/mac-glass.js" | grep -q "org.kde.plasma.appmenu" \
+    && [ -f "/etc/fonts/conf.d/65-kushagra-typography.conf" ] \
+    && [ -d "/usr/share/wallpapers/KushagraAurora" ] \
+    && [ -d "/usr/share/wallpapers/KushagraSunrise" ] \
+    && [ -d "/usr/share/wallpapers/KushagraForest" ] \
+    && [ -d "/usr/share/wallpapers/KushagraSilver" ] \
+    && grep -qE '^SingleClick=false' /etc/xdg/kdeglobals 2>/dev/null \
+    && ! grep -qi 'union' /etc/xdg/kdeglobals 2>/dev/null \
+    && /usr/bin/kushagra-ui-mode status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("mode") in ("mac-glass","windows-11")' 2>/dev/null; then
+    record_pass "kushagra-ui-mode, mac-glass/windows-11 layouts, Inter typography, wallpapers & SingleClick=false verified"
+else
+    record_fail "v0.9.0 UI mode, layout scripts, wallpapers, or Breeze kdeglobals defaults missing/invalid"
+fi
+
+# 31. v0.9.0: kushagra-control-center Qt6/Kirigami Runtime Readiness
+echo -n "Checking kushagra-control-center Qt6/Kirigami runtime readiness... "
+if [ -x "/usr/bin/kushagra-control-center" ] \
+    && [ -f "/usr/share/kushagra-os/control-center/main.py" ] \
+    && [ -f "/usr/share/kushagra-os/control-center/Main.qml" ] \
+    && [ -f "/usr/share/applications/kushagra-control-center.desktop" ]; then
+    if /usr/bin/kushagra-control-center --check --json --strict >/dev/null 2>&1; then
+        record_pass "kushagra-control-center Qt6/Kirigami GUI & backend readiness passed"
+    else
+        record_fail "kushagra-control-center --check --strict failed (check PyQt6 / kf6-kirigami dependencies)"
+    fi
+else
+    record_fail "kushagra-control-center files missing"
+fi
+
+# 32. v0.9.0: Mica Windows, Tinted Glass Chrome, Accessibility Schemes & Panel Colorizer Presets
+echo -n "Checking Mica opacity rules, glass chrome & Panel Colorizer presets... "
+if [ -x "/usr/bin/kushagra-glass-toggle" ] \
+    && [ -f "/usr/share/color-schemes/KushagraMicaDark.colors" ] \
+    && [ -f "/usr/share/color-schemes/KushagraMicaLight.colors" ] \
+    && [ -f "/usr/share/color-schemes/KushagraMicaDarkHC.colors" ] \
+    && [ -f "/usr/share/color-schemes/KushagraMicaLightHC.colors" ] \
+    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json" ] \
+    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json" ] \
+    && grep -q '\[kushagra-mica-apps\]' /etc/xdg/kwinrulesrc 2>/dev/null \
+    && /usr/bin/kushagra-glass-toggle status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("blur_strength")==6 and d.get("noise_strength")==2 and float(d.get("contrast",0)) in (1.02, 1.15) and d.get("blur_decorations") is True' 2>/dev/null; then
+    record_pass "Mica schemes, kwinrulesrc, BlurStrength=6/Noise=2/BlurDecorations=true glass & Panel Colorizer presets verified"
+else
+    record_fail "Glass chrome / Mica rules / colorizer presets check failed"
+fi
+
+# 33. v0.9.0: Option 5 Local AI Tuning (kargs, k-ai.slice, k-ai-gpu-profile & polkit)
+echo -n "Checking Option 5 AI tuning (kargs.d, k-ai.slice, k-ai-gpu-profile)... "
+if [ -f "/usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml" ] \
+    && grep -q 'transparent_hugepage=madvise' /usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml 2>/dev/null \
+    && grep -q 'amdgpu.lockup_timeout=600000' /usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml 2>/dev/null \
+    && [ -f "/usr/lib/systemd/user/k-ai.slice" ] \
+    && grep -q 'MemoryHigh=85%' /usr/lib/systemd/user/k-ai.slice 2>/dev/null \
+    && grep -q 'Slice=k-ai.slice' /usr/lib/systemd/user/k-ai-engine.service 2>/dev/null \
+    && [ -f "/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules" ] \
+    && [ -x "/usr/libexec/k-ai-gpu-profile" ] \
+    && /usr/libexec/k-ai-gpu-profile status --json >/dev/null 2>&1; then
+    if grep -q 'transparent_hugepage=madvise' /proc/cmdline 2>/dev/null && grep -q 'amdgpu.lockup_timeout=600000' /proc/cmdline 2>/dev/null; then
+        record_pass "Option 5 AI kargs active on running kernel; k-ai.slice & k-ai-gpu-profile ready"
+    else
+        record_warn "Option 5 AI kargs staged in 20-kushagra-ai-tuning.toml (not active in current /proc/cmdline; reboot/bootc upgrade needed)"
+    fi
+else
+    record_fail "Option 5 AI tuning manifests, k-ai.slice, or k-ai-gpu-profile missing/invalid"
+fi
+
+# 34. v0.9.0: llama-bench & kushagra-ai-bench Telemetry Harness
+echo -n "Checking llama-bench & kushagra-ai-bench... "
+if [ -x "/usr/bin/llama-bench" ] \
+    && [ -x "/usr/bin/kushagra-ai-bench" ] \
+    && /usr/bin/kushagra-ai-bench --synthetic --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and "results" in d' 2>/dev/null; then
+    record_pass "llama-bench & kushagra-ai-bench synthetic/runtime harness verified"
+elif [ -x "/usr/bin/kushagra-ai-bench" ] \
+    && /usr/bin/kushagra-ai-bench --synthetic --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True' 2>/dev/null; then
+    record_warn "kushagra-ai-bench ready, but /usr/bin/llama-bench binary missing"
+else
+    record_fail "llama-bench or kushagra-ai-bench missing/failed"
+fi
+
+# 35. v0.9.0: Distrobox Podman 6.2 composefs (:ro:rslave -> :ro,rslave) Compat
+echo -n "Checking Distrobox Podman 6.2 :ro:rslave compat... "
+if [ -f "/etc/distrobox/distrobox.conf" ] \
+    && grep -qE '^container_manager="podman"$' /etc/distrobox/distrobox.conf 2>/dev/null \
+    && [ -x "/usr/libexec/kushagra-podman-compat" ] \
+    && [ -x "/usr/libexec/kushagra-podman-compat-bin/podman" ]; then
+    if /usr/libexec/kushagra-podman-compat --self-test --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert int(d.get("failed",1))==0' 2>/dev/null; then
+        record_pass "Distrobox Podman 6.2 compat (:ro:rslave -> :ro,rslave) self-test passed"
+    else
+        record_fail "kushagra-podman-compat --self-test reported failures"
+    fi
+else
+    record_fail "Distrobox Podman 6.2 compat config or wrapper missing"
+fi
+
 echo "================================================================================"
 echo "Health Verification Summary: PASS: $pass_count | WARN: $warn_count | FAIL: $fail_count"
 echo "================================================================================"

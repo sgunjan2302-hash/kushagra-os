@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
+  <defs>
+    <linearGradient id="sunriseBase" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1B1633"/>
+      <stop offset="52%" stop-color="#352042"/>
+      <stop offset="100%" stop-color="#22172E"/>
+    </linearGradient>
+    <radialGradient id="saffronSun" cx="62%" cy="68%" r="58%">
+      <stop offset="0%" stop-color="#FB923C" stop-opacity="0.56"/>
+      <stop offset="44%" stop-color="#EA580C" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#1B1633" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="roseDawn" cx="28%" cy="30%" r="56%">
+      <stop offset="0%" stop-color="#A855F7" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#C084FC" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#1B1633" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dawnRibbon" x1="0%" y1="75%" x2="100%" y2="35%">
+      <stop offset="0%" stop-color="#7C2D12" stop-opacity="0.10"/>
+      <stop offset="48%" stop-color="#F59E0B" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0.14"/>
+    </linearGradient>
+  </defs>
+  <rect width="3840" height="2160" fill="url(#sunriseBase)"/>
+  <rect width="3840" height="2160" fill="url(#saffronSun)"/>
+  <rect width="3840" height="2160" fill="url(#roseDawn)"/>
+  <path d="M-120,1620 C680,1260 1540,1440 2320,1040 C2960,720 3440,900 3960,640 L3960,2160 L-120,2160 Z" fill="url(#dawnRibbon)"/>
+</svg>

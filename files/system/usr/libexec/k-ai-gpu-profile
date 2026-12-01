@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""Kushagra OS K-AI Dynamic AMD GPU DPM & Power Profile Helper.
+
+Discovers AMD DRM GPU nodes (vendor == 0x1002) exposing
+power_dpm_force_performance_level and pp_power_profile_mode, dynamically parses
+the COMPUTE profile index from pp_power_profile_mode (never hardcoded), and
+switches cleanly between 'compute' and 'auto' modes with non-fatal fallback on
+non-AMD hosts, VMs, or unprivileged headless environments.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+DEFAULT_SYSFS_ROOT = "/sys/class/drm"
+SELF_EXEC_PATH = "/usr/libexec/k-ai-gpu-profile"
+AMD_VENDOR_ID = "0x1002"
+
+
+def parse_power_profiles(text: str) -> tuple[int | None, str | None, dict[int, str]]:
+    """Dynamically parse pp_power_profile_mode rows and locate COMPUTE index."""
+    profiles: dict[int, str] = {}
+    compute_index: int | None = None
+    active_profile: str | None = None
+
+    for line in text.splitlines():
+        row_match = re.match(r"^\s*(\d+)\s+([A-Za-z0-9_.-]+)(\s*\*?)", line)
+        if not row_match:
+            continue
+        idx = int(row_match.group(1))
+        name = row_match.group(2).rstrip(":*")
+        profiles[idx] = name
+        if "*" in row_match.group(3):
+            active_profile = name
+        if re.match(r"^\s*(\d+)\s+COMPUTE\b", line):
+            compute_index = idx
+
+    return compute_index, active_profile, profiles
+
+
+def _is_safe_real_sysfs_target(target: Path, sysfs_root: str) -> bool:
+    """Validate sysfs target path against symlink tricks when operating on /sys/class/drm."""
+    if sysfs_root != DEFAULT_SYSFS_ROOT:
+        return True
+    if target.is_symlink():
+        return False
+    resolved = os.path.realpath(target)
+    return resolved.startswith("/sys/devices/") or resolved.startswith("/sys/class/drm/")
+
+
+def discover_amd_gpus(sysfs_root: str | Path = DEFAULT_SYSFS_ROOT) -> list[dict[str, Any]]:
+    """Discover AMD DRM card devices with DPM performance and profile controls."""
+    root = Path(sysfs_root)
+    if not root.is_dir():
+        return []
+
+    cards: list[dict[str, Any]] = []
+    for dev_dir in sorted(root.glob("card*/device"), key=lambda p: p.parent.name):
+        card_name = dev_dir.parent.name
+        if "-" in card_name:
+            continue
+
+        vendor_path = dev_dir / "vendor"
+        if not vendor_path.is_file():
+            continue
+        try:
+            vendor_id = vendor_path.read_text(encoding="utf-8", errors="replace").strip().lower()
+        except OSError:
+            continue
+        if vendor_id != AMD_VENDOR_ID:
+            continue
+
+        dpm_path = dev_dir / "power_dpm_force_performance_level"
+        pp_path = dev_dir / "pp_power_profile_mode"
+        if not (dpm_path.is_file() and pp_path.is_file()):
+            continue
+
+        try:
+            dpm_level = dpm_path.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            dpm_level = "unknown"
+
+        try:
+            pp_raw = pp_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pp_raw = ""
+
+        compute_idx, active_profile, profiles = parse_power_profiles(pp_raw)
+        writable = os.access(dpm_path, os.W_OK) and os.access(pp_path, os.W_OK)
+
+        cards.append(
+            {
+                "card": card_name,
+                "device_path": str(dev_dir),
+                "vendor": vendor_id,
+                "dpm_path": str(dpm_path),
+                "pp_path": str(pp_path),
+                "dpm_level": dpm_level,
+                "compute_index": compute_idx,
+                "active_profile": active_profile,
+                "profiles": {str(k): v for k, v in sorted(profiles.items())},
+                "writable": writable,
+            }
+        )
+    return cards
+
+
+def _write_sysfs_value(path: Path, value: str, sysfs_root: str) -> None:
+    """Write a trimmed sysfs control value after safety checks."""
+    if not _is_safe_real_sysfs_target(path, sysfs_root):
+        raise PermissionError(f"Refusing unsafe sysfs target path: {path}")
+    path.write_text(f"{value}\n", encoding="utf-8")
+
+
+def _apply_compute_local(cards: list[dict[str, Any]], sysfs_root: str) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for card in cards:
+        idx = card.get("compute_index")
+        entry: dict[str, Any] = {
+            "card": card["card"],
+            "requested_action": "compute",
+            "compute_index": idx,
+            "applied": False,
+        }
+        if idx is None:
+            entry["status"] = "skipped_no_compute_profile"
+            entry["warning"] = "COMPUTE profile row not found in pp_power_profile_mode."
+            results.append(entry)
+            continue
+        try:
+            _write_sysfs_value(Path(card["dpm_path"]), "manual", sysfs_root)
+            _write_sysfs_value(Path(card["pp_path"]), str(idx), sysfs_root)
+            entry["applied"] = True
+            entry["status"] = "ok"
+            entry["dpm_level"] = "manual"
+            entry["active_profile"] = "COMPUTE"
+        except OSError as exc:
+            entry["status"] = "warning_write_failed"
+            entry["warning"] = str(exc)
+        results.append(entry)
+    return results
+
+
+def _apply_auto_local(cards: list[dict[str, Any]], sysfs_root: str) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for card in cards:
+        entry: dict[str, Any] = {
+            "card": card["card"],
+            "requested_action": "auto",
+            "applied": False,
+        }
+        try:
+            _write_sysfs_value(Path(card["dpm_path"]), "auto", sysfs_root)
+            entry["applied"] = True
+            entry["status"] = "ok"
+            entry["dpm_level"] = "auto"
+        except OSError as exc:
+            entry["status"] = "warning_write_failed"
+            entry["warning"] = str(exc)
+        results.append(entry)
+    return results
+
+
+def _invoke_pkexec(action: str) -> tuple[bool, dict[str, Any] | None, str]:
+    """Escalate strictly to the installed k-ai-gpu-profile helper via pkexec."""
+    pkexec_bin = shutil.which("pkexec")
+    if not pkexec_bin or not os.path.isfile(SELF_EXEC_PATH):
+        return False, None, "pkexec or /usr/libexec/k-ai-gpu-profile unavailable; skipping privilege escalation."
+    try:
+        proc = subprocess.run(
+            [pkexec_bin, "--disable-internal-agent", SELF_EXEC_PATH, "--internal", action, "--json"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, None, f"pkexec invocation failed: {exc}"
+
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+        return False, None, f"pkexec did not apply {action}: {detail}"
+
+    parsed: dict[str, Any] | None = None
+    if proc.stdout.strip():
+        try:
+            obj = json.loads(proc.stdout)
+            if isinstance(obj, dict):
+                parsed = obj
+        except json.JSONDecodeError:
+            parsed = None
+    return True, parsed, ""
+
+
+def run_profile_action(
+    action: str,
+    *,
+    sysfs_root: str = DEFAULT_SYSFS_ROOT,
+    dry_run: bool = False,
+    internal: bool = False,
+) -> tuple[int, dict[str, Any]]:
+    """Inspect or apply AMD GPU DPM profile non-fatally."""
+    is_pkexec = internal or ("PKEXEC_UID" in os.environ)
+    if is_pkexec and sysfs_root != DEFAULT_SYSFS_ROOT:
+        return 1, {
+            "ok": False,
+            "action": action,
+            "error": "Custom --sysfs-root is forbidden under elevated --internal/pkexec execution.",
+        }
+
+    cards = discover_amd_gpus(sysfs_root)
+    if not cards:
+        return 0, {
+            "ok": True,
+            "action": action,
+            "status": "no_amd_dpm_gpu",
+            "sysfs_root": str(sysfs_root),
+            "amd_gpus_found": 0,
+            "cards": [],
+            "applied": False,
+            "dry_run": dry_run,
+            "message": f"No AMD GPU nodes with DPM/power profile sysfs found under {sysfs_root} (non-AMD host or VM).",
+        }
+
+    if action == "status":
+        return 0, {
+            "ok": True,
+            "action": "status",
+            "status": "ok",
+            "sysfs_root": str(sysfs_root),
+            "amd_gpus_found": len(cards),
+            "cards": cards,
+            "applied": False,
+            "dry_run": dry_run,
+            "message": f"Detected {len(cards)} AMD GPU DPM node(s).",
+        }
+
+    if action == "compute":
+        needs_write = any(
+            c.get("compute_index") is not None
+            and (c.get("dpm_level") != "manual" or c.get("active_profile") != "COMPUTE")
+            for c in cards
+        )
+    else:
+        needs_write = any(c.get("dpm_level") != "auto" for c in cards)
+
+    if dry_run:
+        planned = []
+        for c in cards:
+            if action == "compute":
+                planned.append(
+                    {
+                        "card": c["card"],
+                        "would_write": [
+                            {"path": c["dpm_path"], "value": "manual"},
+                            {"path": c["pp_path"], "value": str(c["compute_index"])}
+                            if c.get("compute_index") is not None
+                            else {"skipped": "no_compute_index"},
+                        ],
+                    }
+                )
+            else:
+                planned.append(
+                    {
+                        "card": c["card"],
+                        "would_write": [{"path": c["dpm_path"], "value": "auto"}],
+                    }
+                )
+        return 0, {
+            "ok": True,
+            "action": action,
+            "status": "dry_run",
+            "sysfs_root": str(sysfs_root),
+            "amd_gpus_found": len(cards),
+            "cards": cards,
+            "planned": planned,
+            "applied": False,
+            "dry_run": True,
+            "message": f"Dry-run: {action} profile planned for {len(cards)} AMD GPU node(s).",
+        }
+
+    if not needs_write:
+        return 0, {
+            "ok": True,
+            "action": action,
+            "status": "already_active",
+            "sysfs_root": str(sysfs_root),
+            "amd_gpus_found": len(cards),
+            "cards": cards,
+            "applied": False,
+            "dry_run": False,
+            "message": f"AMD GPU DPM profile already in '{action}' state.",
+        }
+
+    can_write_directly = (os.geteuid() == 0) or all(bool(c.get("writable")) for c in cards)
+    if not can_write_directly:
+        if internal or sysfs_root != DEFAULT_SYSFS_ROOT:
+            return 0, {
+                "ok": True,
+                "action": action,
+                "status": "skipped_unprivileged",
+                "sysfs_root": str(sysfs_root),
+                "amd_gpus_found": len(cards),
+                "cards": cards,
+                "applied": False,
+                "dry_run": False,
+                "message": "Sysfs nodes are not writable by current user; leaving DPM unchanged (non-fatal).",
+            }
+        ok_priv, child_payload, err_msg = _invoke_pkexec(action)
+        if ok_priv and child_payload is not None:
+            return 0, child_payload
+        refreshed = discover_amd_gpus(sysfs_root)
+        return 0, {
+            "ok": True,
+            "action": action,
+            "status": "ok" if ok_priv else "skipped_nonfatal",
+            "sysfs_root": str(sysfs_root),
+            "amd_gpus_found": len(refreshed),
+            "cards": refreshed,
+            "applied": ok_priv,
+            "dry_run": False,
+            "message": f"Applied '{action}' via pkexec." if ok_priv else err_msg,
+        }
+
+    results = (
+        _apply_compute_local(cards, sysfs_root)
+        if action == "compute"
+        else _apply_auto_local(cards, sysfs_root)
+    )
+    applied_any = any(bool(r.get("applied")) for r in results)
+    refreshed_cards = discover_amd_gpus(sysfs_root)
+    return 0, {
+        "ok": True,
+        "action": action,
+        "status": "ok" if applied_any else "skipped_nonfatal",
+        "sysfs_root": str(sysfs_root),
+        "amd_gpus_found": len(refreshed_cards),
+        "cards": refreshed_cards,
+        "results": results,
+        "applied": applied_any,
+        "dry_run": False,
+        "message": (
+            f"Switched {sum(1 for r in results if r.get('applied'))} AMD GPU node(s) to '{action}'."
+            if applied_any
+            else f"Did not modify AMD GPU profile for '{action}' (see results)."
+        ),
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="k-ai-gpu-profile",
+        description="Dynamic AMD GPU DPM & COMPUTE power profile switcher for K-AI.",
+    )
+    parser.add_argument(
+        "action",
+        choices=["compute", "auto", "status"],
+        help="Switch AMD DPM to COMPUTE, restore auto, or inspect current state.",
+    )
+    parser.add_argument("--json", action="store_true", help="Emit structured JSON output.")
+    parser.add_argument("--dry-run", action="store_true", help="Report planned writes without changing sysfs.")
+    parser.add_argument(
+        "--sysfs-root",
+        default=DEFAULT_SYSFS_ROOT,
+        help=f"Override DRM sysfs root (default: {DEFAULT_SYSFS_ROOT}).",
+    )
+    parser.add_argument("--internal", action="store_true", help=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    rc, payload = run_profile_action(
+        args.action,
+        sysfs_root=args.sysfs_root,
+        dry_run=args.dry_run,
+        internal=args.internal,
+    )
+    if args.json:
+        print(json.dumps(payload, indent=2))
+    else:
+        print(payload.get("message") or payload.get("error") or "")
+        for c in payload.get("cards", []):
+            print(
+                f"  - {c['card']}: dpm={c['dpm_level']} "
+                f"active_profile={c['active_profile'] or 'unknown'} "
+                f"compute_index={c['compute_index']} writable={c['writable']}"
+            )
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
