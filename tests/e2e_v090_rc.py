@@ -22,6 +22,7 @@ import importlib.util
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -425,42 +426,313 @@ class V090OfflineUnitTests(unittest.TestCase):
                 sealed.os.listdir = orig_listdir
 
 
-def run_kvm_e2e(iso_path: str | None, disk_path: str | None, ram_mb: int) -> int:
-    """Delegate live QEMU/KVM + swtpm Sealed Boot & OS health E2E to e2e_v080_sealed_boot.py."""
-    target = Path(iso_path or disk_path or "")
+def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") -> str:
+    """Build guest VT verification script for v0.9.0 runtime UX, Control Center, AI, Distrobox & bootc."""
+    pw_quoted = shlex.quote(oobe_pass)
+    return f"""
+        set +e
+        exec >/dev/ttyS0 2>&1
+        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        if [ -z "${{DBUS_SESSION_BUS_ADDRESS:-}}" ] && [ -S "${{XDG_RUNTIME_DIR}}/bus" ]; then
+            export DBUS_SESSION_BUS_ADDRESS="unix:path=${{XDG_RUNTIME_DIR}}/bus"
+        fi
+        eval "$(systemctl --user show-environment 2>/dev/null | grep -E '^(WAYLAND_DISPLAY|DISPLAY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR)=')" || true
+        export WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR
+        echo "==V090_GUEST_VERIFY_START=="
+        S() {{
+            if [ "$(id -u)" -eq 0 ]; then
+                "$@"
+            else
+                sudo -n "$@" 2>/dev/null || printf '%s\\n' {pw_quoted} | sudo -S -p '' "$@"
+            fi
+        }}
+        su_run() {{
+            if [ "$(id -u)" -eq 0 ]; then
+                su - {oobe_user} -c "$*"
+            else
+                "$@"
+            fi
+        }}
+
+        echo "# V090_OS_RELEASE_START"
+        cat /etc/os-release
+        echo ""
+        echo "# V090_OS_RELEASE_END"
+
+        echo "V090_PROC_CMDLINE=$(cat /proc/cmdline 2>/dev/null || true)"
+        echo "V090_DOLPHIN_FILES=$(grep -c '^Name=Files$' /usr/share/applications/org.kde.dolphin.desktop 2>/dev/null || echo 0)"
+        echo "V090_DOCK_LAUNCHERS=$(grep -h '^launchers=' ~/.config/plasma-org.kde.plasma.desktop-appletsrc 2>/dev/null | tr '\\n' ' ' || true)"
+        echo "V090_COLORIZER_SO=$([ -f /usr/lib64/qt6/qml/org/kde/plasma/panelcolorizer/libpanelcolorizerplugin.so ] && echo 1 || echo 0)"
+        echo "V090_COLORIZER_BACKEND=$(tr '\\n' ' ' < /etc/kushagra-panel-colorizer-backend 2>/dev/null || true)"
+        echo "V090_LLAMA_BENCH_BIN=$([ -x /usr/bin/llama-bench ] && echo 1 || echo 0)"
+        echo "V090_LLAMA_BENCH_VER=$(/usr/bin/llama-bench --version 2>&1 | head -n 1 || true)"
+
+        echo "# V090_UI_DEFAULT_START"
+        su_run kushagra-ui-mode status --json </dev/null 2>&1
+        V090_UI_DEFAULT_RC=$?
+        echo ""
+        echo "# V090_UI_DEFAULT_END"
+        echo "V090_UI_DEFAULT_RC=${{V090_UI_DEFAULT_RC}}"
+
+        # Switch briefly to active GUI session VT1 so KWin Wayland outputs remain active during Plasma scripting
+        S chvt 1
+        sleep 2
+
+        echo "# V090_UI_SWITCH_WIN11_START"
+        su_run kushagra-ui-mode windows-11 --mica light --tint clear --json </dev/null 2>&1
+        V090_UI_SWITCH_WIN11_RC=$?
+        echo ""
+        echo "# V090_UI_SWITCH_WIN11_END"
+        echo "V090_UI_SWITCH_WIN11_RC=${{V090_UI_SWITCH_WIN11_RC}}"
+        sleep 2
+
+        echo "# V090_UI_RESTORE_MAC_START"
+        su_run kushagra-ui-mode mac-glass --mica dark --tint tinted --wallpaper aurora --json </dev/null 2>&1
+        V090_UI_RESTORE_MAC_RC=$?
+        echo ""
+        echo "# V090_UI_RESTORE_MAC_END"
+        echo "V090_UI_RESTORE_MAC_RC=${{V090_UI_RESTORE_MAC_RC}}"
+        sleep 2
+
+        S chvt 3
+        sleep 1
+
+        echo "# V090_COREDUMPS_START"
+        S coredumpctl list --no-pager 2>&1 || true
+        echo ""
+        echo "# V090_COREDUMPS_END"
+
+        echo "# V090_GLASS_JSON_START"
+        su_run kushagra-glass-toggle status --json </dev/null 2>&1
+        V090_GLASS_RC=$?
+        echo ""
+        echo "# V090_GLASS_JSON_END"
+        echo "V090_GLASS_RC=${{V090_GLASS_RC}}"
+
+        echo "# V090_CC_STRICT_START"
+        su_run kushagra-control-center --check --json --strict </dev/null 2>&1
+        V090_CC_STRICT_RC=$?
+        echo ""
+        echo "# V090_CC_STRICT_END"
+        echo "V090_CC_STRICT_RC=${{V090_CC_STRICT_RC}}"
+
+        echo "# V090_GPU_PROFILE_START"
+        /usr/libexec/k-ai-gpu-profile status --json </dev/null 2>&1
+        V090_GPU_PROFILE_RC=$?
+        echo ""
+        echo "# V090_GPU_PROFILE_END"
+        echo "V090_GPU_PROFILE_RC=${{V090_GPU_PROFILE_RC}}"
+
+        echo "# V090_AI_BENCH_START"
+        su_run kushagra-ai-bench --synthetic --json </dev/null 2>&1
+        V090_AI_BENCH_RC=$?
+        echo ""
+        echo "# V090_AI_BENCH_END"
+        echo "V090_AI_BENCH_RC=${{V090_AI_BENCH_RC}}"
+
+        echo "# V090_PODMAN_COMPAT_START"
+        /usr/libexec/kushagra-podman-compat --self-test --json </dev/null 2>&1
+        V090_PODMAN_COMPAT_RC=$?
+        echo ""
+        echo "# V090_PODMAN_COMPAT_END"
+        echo "V090_PODMAN_COMPAT_RC=${{V090_PODMAN_COMPAT_RC}}"
+
+        echo "# V090_BOOTC_STATUS_START"
+        S bootc status --json </dev/null 2>&1
+        V090_BOOTC_STATUS_RC=$?
+        echo ""
+        echo "# V090_BOOTC_STATUS_END"
+        echo "V090_BOOTC_STATUS_RC=${{V090_BOOTC_STATUS_RC}}"
+        S bootc rollback --help >/dev/null 2>&1
+        echo "V090_BOOTC_ROLLBACK_HELP_RC=$?"
+        S touch /usr/.kushagra_ro_probe 2>/dev/null
+        echo "V090_IMMUTABLE_USR_RO_RC=$?"
+
+        echo "# V090_HEALTH_START"
+        S kushagra-health-check </dev/null 2>&1
+        V090_HC_RC=$?
+        echo ""
+        echo "# V090_HEALTH_END"
+        echo "V090_HC_RC=${{V090_HC_RC}}"
+        echo "==V090_GUEST_VERIFY_DONE=="
+    """
+
+
+def _assert_v090_guest_telemetry(body: str, extract_block: Any, extract_kv: Any) -> None:
+    """Assert v0.9.0 runtime telemetry parsed from live KVM guest."""
+    os_rel = extract_block(body, "# V090_OS_RELEASE_START", "# V090_OS_RELEASE_END")
+    assert "v0.9.0" in os_rel, f"Expected v0.9.0 in /etc/os-release:\n{os_rel}"
+    assert "VERSION_ID=45" in os_rel or 'VERSION_ID="45"' in os_rel, f"Missing VERSION_ID=45:\n{os_rel}"
+
+    assert extract_kv(body, "V090_DOLPHIN_FILES") == "1", "org.kde.dolphin.desktop missing Name=Files"
+    assert extract_kv(body, "V090_COLORIZER_SO") == "1", "libpanelcolorizerplugin.so missing in image"
+    assert "plasma-panel-colorizer" in extract_kv(body, "V090_COLORIZER_BACKEND"), (
+        f"Unexpected colorizer backend: {extract_kv(body, 'V090_COLORIZER_BACKEND')!r}"
+    )
+    assert extract_kv(body, "V090_LLAMA_BENCH_BIN") == "1", "/usr/bin/llama-bench missing"
+    assert extract_kv(body, "V090_UI_DEFAULT_RC") == "0", "kushagra-ui-mode status failed"
+    assert extract_kv(body, "V090_UI_SWITCH_WIN11_RC") == "0", "kushagra-ui-mode windows-11 switch failed"
+    assert extract_kv(body, "V090_UI_RESTORE_MAC_RC") == "0", "kushagra-ui-mode mac-glass restore failed"
+    assert extract_kv(body, "V090_GLASS_RC") == "0", "kushagra-glass-toggle status failed"
+    assert extract_kv(body, "V090_CC_STRICT_RC") == "0", "kushagra-control-center --strict failed in live VM"
+    assert extract_kv(body, "V090_GPU_PROFILE_RC") == "0", "k-ai-gpu-profile status failed"
+    assert extract_kv(body, "V090_AI_BENCH_RC") == "0", "kushagra-ai-bench --synthetic failed"
+    assert extract_kv(body, "V090_PODMAN_COMPAT_RC") == "0", "kushagra-podman-compat --self-test failed"
+    assert extract_kv(body, "V090_BOOTC_STATUS_RC") == "0", "bootc status --json failed"
+    assert extract_kv(body, "V090_BOOTC_ROLLBACK_HELP_RC") == "0", "bootc rollback --help failed"
+    assert extract_kv(body, "V090_IMMUTABLE_USR_RO_RC") != "0", "/usr must be read-only immutable!"
+    assert extract_kv(body, "V090_HC_RC") == "0", "kushagra-health-check returned non-zero"
+
+    ui_def = json.loads(extract_block(body, "# V090_UI_DEFAULT_START", "# V090_UI_DEFAULT_END"))
+    assert ui_def["mode"] == "mac-glass", ui_def
+    assert ui_def["single_click"] is False, ui_def
+    assert str(ui_def["panel_colorizer_backend"]).startswith("plasma-panel-colorizer"), ui_def
+
+    ui_win = json.loads(extract_block(body, "# V090_UI_SWITCH_WIN11_START", "# V090_UI_SWITCH_WIN11_END"))
+    assert ui_win["mode"] == "windows-11" and ui_win["color_scheme"] == "KushagraMicaLight", ui_win
+
+    ui_mac = json.loads(extract_block(body, "# V090_UI_RESTORE_MAC_START", "# V090_UI_RESTORE_MAC_END"))
+    assert ui_mac["mode"] == "mac-glass" and ui_mac["color_scheme"] == "KushagraMicaDark", ui_mac
+
+    glass_d = json.loads(extract_block(body, "# V090_GLASS_JSON_START", "# V090_GLASS_JSON_END"))
+    assert glass_d["blur_strength"] == 6 and glass_d["noise_strength"] == 2 and glass_d["blur_decorations"] is True, glass_d
+
+    cc_d = json.loads(extract_block(body, "# V090_CC_STRICT_START", "# V090_CC_STRICT_END"))
+    assert cc_d["status"] in ("ok", "ready") and cc_d.get("ready") is True and cc_d["pyqt6_available"] and cc_d["kirigami_available"], cc_d
+
+    bench_d = json.loads(extract_block(body, "# V090_AI_BENCH_START", "# V090_AI_BENCH_END"))
+    assert bench_d["ok"] is True, bench_d
+
+    compat_d = json.loads(extract_block(body, "# V090_PODMAN_COMPAT_START", "# V090_PODMAN_COMPAT_END"))
+    assert compat_d["failed"] == 0, compat_d
+
+    hc_txt = extract_block(body, "# V090_HEALTH_START", "# V090_HEALTH_END")
+    assert "FAIL: 0" in hc_txt, hc_txt
+
+    cd_txt = extract_block(body, "# V090_COREDUMPS_START", "# V090_COREDUMPS_END")
+    assert "No coredumps found" in cd_txt, f"Unexpected core dumps during v0.9.0 verify:\n{cd_txt}"
+
+
+def run_kvm_e2e(args: argparse.Namespace) -> int:
+    """Run live QEMU/KVM + swtpm Sealed Boot E2E followed by v0.9.0 RC runtime verification."""
+    target = Path(args.iso or args.disk or "")
     if not target.is_file():
         print(f"[FAIL] KVM artifact not found: {target}", file=sys.stderr)
         return 1
-    sealed_harness = REPO_ROOT / "tests" / "e2e_v080_sealed_boot.py"
+    tests_dir = REPO_ROOT / "tests"
+    if str(tests_dir) not in sys.path:
+        sys.path.insert(0, str(tests_dir))
+
+    sealed_harness = tests_dir / "e2e_v080_sealed_boot.py"
     if not sealed_harness.is_file():
         print(f"[FAIL] Missing sealed-boot KVM harness: {sealed_harness}", file=sys.stderr)
         return 1
 
-    work_dir = REPO_ROOT / "build" / "v0.9.0_qemu"
-    cmd = [
-        sys.executable,
-        str(sealed_harness),
-        "--work-dir",
-        str(work_dir),
-        "--ram-mb",
-        str(ram_mb),
-    ]
-    if iso_path:
-        cmd.extend(["--iso", str(Path(iso_path).resolve()), "--track", "both"])
-    elif disk_path:
-        cmd.extend(["--disk", str(Path(disk_path).resolve())])
+    work_dir = Path(args.work_dir).resolve()
+    arts_dir = work_dir / "artifacts"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    arts_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"[INFO] Launching KVM/swtpm verification: {' '.join(cmd)}", flush=True)
-    proc = subprocess.run(cmd, check=False)
-    return proc.returncode
+    # Stage 1: Execute v0.8.0 Sealed Verified Boot + OOBE + Health Check E2E (unless skipped)
+    if not args.skip_base_e2e:
+        cmd = [
+            sys.executable,
+            str(sealed_harness),
+            "--work-dir",
+            str(work_dir),
+            "--artifacts-dir",
+            str(arts_dir),
+            "--ram-mb",
+            str(args.ram),
+            "--smp",
+            str(args.smp),
+            "--accel",
+            args.accel,
+        ]
+        if args.iso:
+            cmd.extend(["--iso", str(Path(args.iso).resolve()), "--track", args.track])
+            if args.skip_install:
+                cmd.append("--skip-install")
+            if args.skip_oobe:
+                cmd.append("--skip-oobe")
+        elif args.disk:
+            cmd.extend(["--disk", str(Path(args.disk).resolve())])
+
+        print(f"[INFO] Stage 1 KVM/swtpm verification: {' '.join(cmd)}", flush=True)
+        proc = subprocess.run(cmd, check=False)
+        if proc.returncode != 0:
+            return proc.returncode
+
+    # Stage 2: Dedicated v0.9.0 RC deep verification pass on CoW overlay + cloned swtpm
+    import e2e_v060_f45 as harness  # type: ignore[import-not-found]
+    import e2e_v080_sealed_boot as sealed_e2e  # type: ignore[import-not-found]
+
+    if args.disk:
+        base_disk = Path(args.disk).resolve()
+        base_vars = sealed_e2e.resolve_vars_for_disk(base_disk, "")
+        src_tpm = base_disk.parent / f"swtpm_{args.track}_oobe"
+        if not src_tpm.is_dir():
+            src_tpm = base_disk.parent / "swtpm_sealed_oobe"
+    else:
+        track_dir = work_dir / "sealed_track"
+        base_disk = track_dir / "v080_sealed_oobe.qcow2"
+        if not base_disk.is_file():
+            track_dir = work_dir / "grub_track"
+            base_disk = track_dir / "v080_grub_oobe.qcow2"
+        base_vars = sealed_e2e.resolve_vars_for_disk(base_disk, "")
+        src_tpm = track_dir / "swtpm_sealed_oobe"
+
+    rc_work = work_dir / "v090_rc_verify"
+    rc_disk = rc_work / "v090_rc_verify.qcow2"
+    rc_vars = rc_work / "ovmf_vars_v090_rc.fd"
+    rc_tpm = rc_work / "swtpm_v090_rc"
+    harness.create_cow_overlay(base_disk, rc_disk, base_vars, rc_vars)
+    sealed_e2e.copy_tpm_state_dir(src_tpm, rc_tpm)
+
+    ser = rc_work / "v090_rc_serial.log"
+    err = rc_work / "v090_rc_err.log"
+    qproc, qport = sealed_e2e.start_qemu_with_swtpm(
+        rc_work, "disk", rc_disk, rc_vars, ser, err,
+        tpm_state_dir=rc_tpm, tpm_log_name="v090_rc_swtpm.log",
+        accel=args.accel, ram_mb=args.ram, smp=args.smp, offline=True,
+    )
+    try:
+        frame = rc_work / "v090_rc_desktop.png"
+        harness.wait_plasma_desktop(rc_work, qport, frame, timeout_sec=360)
+        shutil.copy2(frame, arts_dir / "v090_rc_desktop.png")
+        q = harness.QMP(rc_work, qport)
+        try:
+            harness.vt_login(q, ser, sealed_e2e.OOBE_USER, sealed_e2e.OOBE_PASS, vt=3)
+            out = harness.run_vt_script(
+                q, ser, _build_v090_guest_script(sealed_e2e.OOBE_USER, sealed_e2e.OOBE_PASS), "==V090_GUEST_VERIFY_DONE==", timeout_sec=240,
+            )
+            (arts_dir / "v090_rc_telemetry.txt").write_text(out, encoding="utf-8")
+            print(out, flush=True)
+            harness.poweroff_vm(q, qproc)
+        finally:
+            q.close()
+    finally:
+        sealed_e2e.stop_qemu_with_swtpm(qproc)
+
+    _assert_v090_guest_telemetry(out, harness.extract_block, harness.extract_kv)
+    print("V090_KVM_E2E_PASS", flush=True)
+    return 0
 
 
 def main() -> int:
+    default_accel = "whpx" if sys.platform.startswith("win") else ("kvm" if os.path.exists("/dev/kvm") else "tcg")
     parser = argparse.ArgumentParser(description="Kushagra OS v0.9.0 (v1.0-RC) Verification Suite")
     parser.add_argument("--unit-only", action="store_true", help="Run all offline sandboxed unit tests only")
     parser.add_argument("--iso", help="Optional path to Kushagra OS v0.9.0 ISO for KVM E2E")
     parser.add_argument("--disk", help="Optional path to Kushagra OS qcow2 disk for KVM/bootc verification")
+    parser.add_argument("--work-dir", default=str(REPO_ROOT / "build" / "v0.9.0_qemu"), help="Working directory for QEMU E2E")
+    parser.add_argument("--accel", default=default_accel, choices=["kvm", "tcg", "whpx"], help="QEMU accelerator")
+    parser.add_argument("--track", default="sealed", choices=["sealed", "grub", "both"], help="Boot track for ISO install")
+    parser.add_argument("--smp", type=int, default=8, help="QEMU vCPU count (default: 8)")
     parser.add_argument("--ram", type=int, default=8192, help="QEMU RAM size in MiB (default: 8192)")
+    parser.add_argument("--skip-install", action="store_true", help="Reuse existing post-install disk in work-dir")
+    parser.add_argument("--skip-oobe", action="store_true", help="Reuse existing OOBE-completed disk in work-dir")
+    parser.add_argument("--skip-base-e2e", action="store_true", help="Run only Stage 2 v0.9.0 RC verification on existing OOBE disk")
     args = parser.parse_args()
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(V090OfflineUnitTests)
@@ -473,7 +745,7 @@ def main() -> int:
     if args.unit_only or (not args.iso and not args.disk):
         return 0
 
-    return run_kvm_e2e(args.iso, args.disk, args.ram)
+    return run_kvm_e2e(args)
 
 
 if __name__ == "__main__":

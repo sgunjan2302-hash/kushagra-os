@@ -687,22 +687,34 @@ def analyze_desktop_or_oobe(img_path: pathlib.Path) -> dict[str, Any]:
         w, h = img.size
         px = img.load()
         sx, sy = w / 1280.0, h / 800.0
-        blue_wp, panel_dark, clock_px = 0, 0, 0
+        blue_wp, top_dark, top_clock, bot_dark, bot_clock = 0, 0, 0, 0, 0
         pill_green, pill_orange_xs = 0, []
         for y in range(0, h, 8):
             for x in range(0, w, 8):
                 r, g, b = px[x, y]
                 if b > r + 25 and b > 70:
                     blue_wp += 1
+        # Check v0.9.0 Mac-Glass top HUD bar + top-right clock (y=4..38) AND legacy/win11 bottom panel (y=756..798)
+        for y in range(int(4 * sy), min(h, int(38 * sy)), 2):
+            for x in range(int(200 * sx), int(900 * sx), 8):
+                r, g, b = px[x, y]
+                if r < 65 and g < 70 and b < 85:
+                    top_dark += 1
+            for x in range(int(1170 * sx), min(w, int(1275 * sx)), 2):
+                r, g, b = px[x, y]
+                if r > 155 and g > 155 and b > 155:
+                    top_clock += 1
         for y in range(int(756 * sy), min(h, int(798 * sy)), 2):
             for x in range(int(200 * sx), int(900 * sx), 8):
                 r, g, b = px[x, y]
                 if r < 55 and g < 60 and b < 75:
-                    panel_dark += 1
+                    bot_dark += 1
             for x in range(int(1180 * sx), min(w, int(1272 * sx)), 2):
                 r, g, b = px[x, y]
-                if r > 170 and g > 170 and b > 170:
-                    clock_px += 1
+                if r > 155 and g > 155 and b > 155:
+                    bot_clock += 1
+        panel_dark = max(top_dark, bot_dark)
+        clock_px = max(top_clock, bot_clock)
         for y in range(int(90 * sy), min(h, int(175 * sy)), 2):
             for x in range(int(920 * sx), min(w, int(1055 * sx)), 2):
                 r, g, b = px[x, y]
@@ -713,7 +725,7 @@ def analyze_desktop_or_oobe(img_path: pathlib.Path) -> dict[str, Any]:
         orange_btn = find_orange_box(
             img_path,
             int(860 * sx),
-            int(615 * sy),
+            int(655 * sy),
             min(w, int(1125 * sx)),
             min(h, int(725 * sy)),
             min_pixels=250,
@@ -729,7 +741,7 @@ def analyze_desktop_or_oobe(img_path: pathlib.Path) -> dict[str, Any]:
                 oobe_step = 2
             elif cx >= 1010 * sx and pill_green >= 40:
                 oobe_step = 3
-        is_plasma = oobe_step is None and blue_wp >= 2500 and (panel_dark >= 400 or clock_px >= 25)
+        is_plasma = oobe_step is None and blue_wp >= 2500 and panel_dark >= 400 and clock_px >= 25
     return {
         "size": (w, h),
         "green_ok_pixels": ts["green_ok_pixels"],
@@ -1173,6 +1185,8 @@ def run_boot1_oobe(
             if analyze_desktop_or_oobe(acct_png)["oobe_step"] == 3:
                 break
             time.sleep(1.5)
+        else:
+            raise RuntimeError("OOBE Step 3 (Create Your Account) did not appear")
 
         fields = find_account_fields(acct_png)
         fn_x, fn_y = fields["full_name"]
