@@ -499,8 +499,15 @@ if [ -x "/usr/bin/kushagra-glass-toggle" ] \
     && [ -f "/usr/share/color-schemes/KushagraMicaLight.colors" ] \
     && [ -f "/usr/share/color-schemes/KushagraMicaDarkHC.colors" ] \
     && [ -f "/usr/share/color-schemes/KushagraMicaLightHC.colors" ] \
+    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json" ] \
     && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json" ] \
     && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json" ] \
+    && [ -x "/usr/libexec/kushagra-ux-migrate" ] \
+    && [ -f "/etc/xdg/autostart/kushagra-ux-migrate.desktop" ] \
+    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml" ] \
+    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.statuspill/contents/ui/main.qml" ] \
+    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.searchpill/contents/ui/main.qml" ] \
+    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.welcome/contents/ui/main.qml" ] \
     && grep -q '\[kushagra-mica-apps\]' /etc/xdg/kwinrulesrc 2>/dev/null \
     && /usr/bin/kushagra-glass-toggle status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("blur_strength")==6 and d.get("noise_strength")==2 and float(d.get("contrast",0)) in (1.02, 1.15) and d.get("blur_decorations") is True' 2>/dev/null; then
     record_pass "Mica schemes, kwinrulesrc, BlurStrength=6/Noise=2/BlurDecorations=true glass & Panel Colorizer presets verified"

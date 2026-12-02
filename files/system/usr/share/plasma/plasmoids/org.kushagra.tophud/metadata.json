@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS Project"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Top translucent HUD bar brand mark, active app title, and virtual Spaces switcher for Kushagra OS",
+        "EnabledByDefault": true,
+        "Icon": "kushagra-logo",
+        "Id": "org.kushagra.tophud",
+        "License": "GPL-3.0-or-later",
+        "Name": "Kushagra Top HUD",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

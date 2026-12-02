@@ -1,29 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
   <defs>
-    <linearGradient id="sunriseBase" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#1B1633"/>
-      <stop offset="52%" stop-color="#352042"/>
-      <stop offset="100%" stop-color="#22172E"/>
+    <linearGradient id="sunriseBase" x1="8%" y1="0%" x2="92%" y2="100%">
+      <stop offset="0%" stop-color="#3B2845"/>
+      <stop offset="45%" stop-color="#79516B"/>
+      <stop offset="72%" stop-color="#9B6471"/>
+      <stop offset="100%" stop-color="#39445B"/>
     </linearGradient>
-    <radialGradient id="saffronSun" cx="62%" cy="68%" r="58%">
-      <stop offset="0%" stop-color="#FB923C" stop-opacity="0.56"/>
-      <stop offset="44%" stop-color="#EA580C" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#1B1633" stop-opacity="0"/>
+    <radialGradient id="orbPeach" cx="18%" cy="18%" r="44%">
+      <stop offset="0%" stop-color="#FFC39B" stop-opacity="0.58"/>
+      <stop offset="52%" stop-color="#F59E6C" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#3B2845" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="roseDawn" cx="28%" cy="30%" r="56%">
-      <stop offset="0%" stop-color="#A855F7" stop-opacity="0.28"/>
-      <stop offset="55%" stop-color="#C084FC" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#1B1633" stop-opacity="0"/>
+    <radialGradient id="orbRose" cx="78%" cy="24%" r="42%">
+      <stop offset="0%" stop-color="#FF99BA" stop-opacity="0.38"/>
+      <stop offset="56%" stop-color="#E8799D" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#79516B" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="dawnRibbon" x1="0%" y1="75%" x2="100%" y2="35%">
-      <stop offset="0%" stop-color="#7C2D12" stop-opacity="0.10"/>
-      <stop offset="48%" stop-color="#F59E0B" stop-opacity="0.26"/>
-      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0.14"/>
+    <radialGradient id="orbAmber" cx="53%" cy="92%" r="44%">
+      <stop offset="0%" stop-color="#FFD79C" stop-opacity="0.30"/>
+      <stop offset="56%" stop-color="#E8A468" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#39445B" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="glassBlobSunrise" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFDCC8" stop-opacity="0.22"/>
+      <stop offset="48%" stop-color="#F09BBE" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#FFD7AA" stop-opacity="0.08"/>
     </linearGradient>
   </defs>
   <rect width="3840" height="2160" fill="url(#sunriseBase)"/>
-  <rect width="3840" height="2160" fill="url(#saffronSun)"/>
-  <rect width="3840" height="2160" fill="url(#roseDawn)"/>
-  <path d="M-120,1620 C680,1260 1540,1440 2320,1040 C2960,720 3440,900 3960,640 L3960,2160 L-120,2160 Z" fill="url(#dawnRibbon)"/>
+  <rect width="3840" height="2160" fill="url(#orbPeach)"/>
+  <rect width="3840" height="2160" fill="url(#orbRose)"/>
+  <rect width="3840" height="2160" fill="url(#orbAmber)"/>
+  <path d="M1380,480 C1620,60 2480,30 2840,360 C3220,710 3180,1440 2640,1680 C2100,1920 1440,1580 1290,1180 C1160,840 1200,790 1380,480 Z"
+        fill="url(#glassBlobSunrise)" stroke="#FFE6D6" stroke-opacity="0.10" stroke-width="4"/>
+  <path d="M-120,1620 C680,1260 1540,1440 2320,1040 C2960,720 3440,900 3960,640 L3960,2160 L-120,2160 Z"
+        fill="#FFDCC8" fill-opacity="0.09"/>
 </svg>

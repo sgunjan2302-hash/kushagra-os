@@ -1,43 +1,50 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160" width="3840" height="2160">
   <defs>
-    <linearGradient id="auroraBase" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#07122E"/>
-      <stop offset="45%" stop-color="#0C2356"/>
-      <stop offset="100%" stop-color="#091B42"/>
+    <linearGradient id="auroraBase" x1="8%" y1="0%" x2="92%" y2="100%">
+      <stop offset="0%" stop-color="#132248"/>
+      <stop offset="44%" stop-color="#20315C"/>
+      <stop offset="72%" stop-color="#1C244F"/>
+      <stop offset="100%" stop-color="#12314C"/>
     </linearGradient>
-    <radialGradient id="indigoGlow" cx="24%" cy="22%" r="62%">
-      <stop offset="0%" stop-color="#3754C8" stop-opacity="0.58"/>
-      <stop offset="55%" stop-color="#1E3A8A" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#0A193D" stop-opacity="0"/>
+    <radialGradient id="orbBlue" cx="16%" cy="18%" r="44%">
+      <stop offset="0%" stop-color="#6997FF" stop-opacity="0.46"/>
+      <stop offset="52%" stop-color="#5B88F5" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#132248" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="cyanGlow" cx="72%" cy="32%" r="58%">
-      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.46"/>
-      <stop offset="48%" stop-color="#0EA5E9" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#0C2356" stop-opacity="0"/>
+    <radialGradient id="orbViolet" cx="78%" cy="24%" r="42%">
+      <stop offset="0%" stop-color="#AD82FF" stop-opacity="0.42"/>
+      <stop offset="52%" stop-color="#8B68E8" stop-opacity="0.19"/>
+      <stop offset="100%" stop-color="#1C244F" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="azureSweep" cx="52%" cy="68%" r="64%">
-      <stop offset="0%" stop-color="#2563EB" stop-opacity="0.44"/>
-      <stop offset="60%" stop-color="#1D4ED8" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#07122E" stop-opacity="0"/>
+    <radialGradient id="orbTeal" cx="53%" cy="92%" r="44%">
+      <stop offset="0%" stop-color="#1FC4CB" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#229EB6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#12314C" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="ribbonOne" x1="0%" y1="65%" x2="100%" y2="25%">
-      <stop offset="0%" stop-color="#1E40AF" stop-opacity="0.06"/>
-      <stop offset="38%" stop-color="#38BDF8" stop-opacity="0.26"/>
-      <stop offset="72%" stop-color="#4F46E5" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#0EA5E9" stop-opacity="0.05"/>
+    <linearGradient id="glassBlobRight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#82BAFF" stop-opacity="0.22"/>
+      <stop offset="48%" stop-color="#9C6FFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#36DFD7" stop-opacity="0.08"/>
     </linearGradient>
-    <linearGradient id="ribbonTwo" x1="10%" y1="90%" x2="90%" y2="10%">
-      <stop offset="0%" stop-color="#0F2A6B" stop-opacity="0.04"/>
-      <stop offset="45%" stop-color="#06B6D4" stop-opacity="0.20"/>
-      <stop offset="80%" stop-color="#3B82F6" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#1E3A8A" stop-opacity="0.02"/>
+    <linearGradient id="glassBlobLeft" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#44C5DA" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#708CFF" stop-opacity="0.09"/>
+    </linearGradient>
+    <linearGradient id="auroraRibbon" x1="0%" y1="65%" x2="100%" y2="35%">
+      <stop offset="0%" stop-color="#6997FF" stop-opacity="0.06"/>
+      <stop offset="45%" stop-color="#82BAFF" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#36DFD7" stop-opacity="0.09"/>
     </linearGradient>
   </defs>
   <rect width="3840" height="2160" fill="url(#auroraBase)"/>
-  <rect width="3840" height="2160" fill="url(#indigoGlow)"/>
-  <rect width="3840" height="2160" fill="url(#cyanGlow)"/>
-  <rect width="3840" height="2160" fill="url(#azureSweep)"/>
-  <path d="M-120,1480 C560,1040 1240,1260 1980,860 C2640,500 3220,760 3960,420 L3960,2160 L-120,2160 Z" fill="url(#ribbonOne)"/>
-  <path d="M-120,1740 C720,1360 1440,1520 2180,1140 C2860,790 3420,980 3960,680 L3960,2160 L-120,2160 Z" fill="url(#ribbonTwo)"/>
+  <rect width="3840" height="2160" fill="url(#orbBlue)"/>
+  <rect width="3840" height="2160" fill="url(#orbViolet)"/>
+  <rect width="3840" height="2160" fill="url(#orbTeal)"/>
+  <path d="M1380,480 C1620,60 2480,30 2840,360 C3220,710 3180,1440 2640,1680 C2100,1920 1440,1580 1290,1180 C1160,840 1200,790 1380,480 Z"
+        fill="url(#glassBlobRight)" stroke="#C5E6FF" stroke-opacity="0.10" stroke-width="4"/>
+  <path d="M80,1040 C420,760 1120,830 1360,1180 C1610,1550 1380,2040 820,2140 C340,2220 -120,1860 -60,1440 C-20,1220 -100,1180 80,1040 Z"
+        fill="url(#glassBlobLeft)" stroke="#9AE8F5" stroke-opacity="0.08" stroke-width="3"/>
+  <path d="M-120,1520 C720,1180 1420,1560 2220,1180 C2920,850 3380,1080 3960,820 L3960,2160 L-120,2160 Z"
+        fill="url(#auroraRibbon)"/>
 </svg>

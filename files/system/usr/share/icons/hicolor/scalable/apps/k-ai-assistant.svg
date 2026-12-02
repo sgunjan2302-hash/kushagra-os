@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="aiBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C9BEFF"/>
+      <stop offset="52%" stop-color="#8A9CF8"/>
+      <stop offset="100%" stop-color="#5377D6"/>
+    </linearGradient>
+    <radialGradient id="aiGlow" cx="35%" cy="30%" r="65%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#aiBg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#aiGlow)" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="2.5"/>
+  <path d="M64 26 L73 55 L102 64 L73 73 L64 102 L55 73 L26 64 L55 55 Z" fill="#FFFFFF"/>
+  <circle cx="91" cy="37" r="6" fill="#FFE0A3"/>
+</svg>

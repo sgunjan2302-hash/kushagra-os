@@ -106,7 +106,7 @@ class V090OfflineUnitTests(unittest.TestCase):
 
             # 1) Default status & mac-glass switch
             res = subprocess.run(
-                [ui_mode, "mac-glass", "--json"],
+                [ui_mode, "mac-glass", "--seed-desktop", "--json"],
                 env=env, capture_output=True, text=True, check=False,
             )
             self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
@@ -115,9 +115,14 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertTrue(status.get("presets_seeded"))
 
             home = Path(env["HOME"])
+            self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json").is_file())
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-DockedBar/settings.json").is_file())
             self.assertTrue((home / ".config/kushagra-ui-mode.json").is_file())
+            self.assertTrue((home / "Desktop/Files.desktop").is_file())
+            self.assertTrue((home / "Desktop/Trash.desktop").is_file())
+            kwinrc_user = (home / ".config/kwinrc").read_text(encoding="utf-8")
+            self.assertIn("Number=3", kwinrc_user)
 
             # Verify enforced desktop UX defaults
             kdeglobals_user = (home / ".config/kdeglobals").read_text(encoding="utf-8")
@@ -200,6 +205,11 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertIn("opacityactive=95", kwinrules)
             self.assertIn("opacityactive=100", kwinrules)
 
+            kwinrc_user = (Path(env["HOME"]) / ".config/kwinrc").read_text(encoding="utf-8")
+            self.assertIn("DockCornerRadius=19", kwinrc_user)
+            self.assertIn("MenuCornerRadius=12", kwinrc_user)
+            self.assertIn("UseDeclaredCornerRadius=true", kwinrc_user)
+
             mac_js = (SYSTEM_DIR / "usr/share/kushagra-os/layouts/mac-glass.js").read_text(encoding="utf-8")
             mac_non_comment = "\n".join(
                 ln for ln in mac_js.splitlines() if not ln.lstrip().startswith("//")
@@ -208,6 +218,25 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertNotIn("org.kde.plasma.appmenu", mac_non_comment)
             self.assertIn("kushagra-control-center.desktop", mac_js)
             self.assertIn("kushagra-control-center.desktop", win11_js)
+            self.assertIn("org.kushagra.tophud", mac_js)
+            self.assertIn("org.kushagra.statuspill", mac_js)
+            self.assertIn("org.kushagra.searchpill", mac_js)
+            self.assertIn("org.kushagra.welcome", mac_js)
+            self.assertIn("Kushagra-TopHud", mac_js)
+            self.assertIn("dateDisplayFormat", mac_js)
+
+            for pl_id in ("org.kushagra.tophud", "org.kushagra.statuspill", "org.kushagra.searchpill", "org.kushagra.welcome"):
+                pl_root = SYSTEM_DIR / "usr/share/plasma/plasmoids" / pl_id
+                meta = json.loads((pl_root / "metadata.json").read_text(encoding="utf-8"))
+                self.assertEqual(meta["KPackageStructure"], "Plasma/Applet")
+                self.assertTrue((pl_root / "contents/ui/main.qml").is_file())
+
+            for icon_name in ("kushagra-control-center.svg", "k-ai-assistant.svg", "k-ai-followalong.svg", "k-ai-ocr.svg", "io.github.kolunmi.Bazaar.svg"):
+                icon_path = SYSTEM_DIR / "usr/share/icons/hicolor/scalable/apps" / icon_name
+                ET.fromstring(icon_path.read_text(encoding="utf-8"))
+
+            self.assertTrue((LIBEXEC_DIR / "kushagra-ux-migrate").is_file())
+            self.assertTrue((SYSTEM_DIR / "etc/xdg/autostart/kushagra-ux-migrate.desktop").is_file())
 
     def test_03_control_center_backend_and_qml(self) -> None:
         cc_dir = SYSTEM_DIR / "usr/share/kushagra-os/control-center"
@@ -424,6 +453,91 @@ class V090OfflineUnitTests(unittest.TestCase):
                 sealed.subprocess.run = orig_run
                 sealed.os.path.isdir = orig_isdir
                 sealed.os.listdir = orig_listdir
+
+    def test_06_preview02_upgrade_migration_and_icons(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            env = self._base_ux_env(tmp)
+            home = Path(env["HOME"])
+            cfg = Path(env["XDG_CONFIG_HOME"])
+
+            # Provide a mock qdbus6 executable on PATH that logs evaluateScript calls
+            fake_bin = tmp / "fakebin"
+            fake_bin.mkdir(parents=True, exist_ok=True)
+            qdbus_log = tmp / "qdbus_calls.log"
+            qdbus_stub = fake_bin / "qdbus6"
+            qdbus_stub.write_text(
+                "#!/usr/bin/env bash\n"
+                f"printf '%s\\n' \"$*\" >> '{qdbus_log}'\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            qdbus_stub.chmod(0o755)
+
+            env["PATH"] = f"{fake_bin}:{env['PATH']}"
+            env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/tmp/kushagra-mock-bus"
+            env["KUSHAGRA_UI_FORCE_SCRIPT"] = "1"
+            env["KUSHAGRA_UI_MODE_BIN"] = str(BIN_DIR / "kushagra-ui-mode")
+            env["KUSHAGRA_OOBE_PENDING_FILE"] = str(tmp / "no-oobe-pending")
+
+            migrate_bin = str(LIBEXEC_DIR / "kushagra-ux-migrate")
+
+            # 1) Race guard: while firstboot autostart hook exists, ux-migrate must exit 0 without running
+            firstboot_dir = cfg / "autostart"
+            firstboot_dir.mkdir(parents=True, exist_ok=True)
+            firstboot_hook = firstboot_dir / "kushagra-firstboot-layout.desktop"
+            firstboot_hook.write_text("[Desktop Entry]\nType=Application\n", encoding="utf-8")
+            r_guard = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(r_guard.returncode, 0, r_guard.stderr + r_guard.stdout)
+            self.assertFalse(qdbus_log.exists(), "ux-migrate must skip while firstboot layout hook exists")
+            self.assertFalse((cfg / "kushagra/ux-version").exists())
+            firstboot_hook.unlink()
+
+            # 2) Simulate an upgraded v0.9.0 user who chose windows-11 + light + clear + sunrise
+            kcfg_dir = cfg / "kushagra"
+            kcfg_dir.mkdir(parents=True, exist_ok=True)
+            (kcfg_dir / "ui-mode").write_text("windows-11\n", encoding="utf-8")
+            (kcfg_dir / "ui-appearance.conf").write_text(
+                "[Appearance]\nUiMode=windows-11\nWallpaper=sunrise\nMicaTheme=light\nGlassTint=clear\n",
+                encoding="utf-8",
+            )
+            (cfg / "kdeglobals").write_text("[General]\nColorScheme=KushagraGlassLight\n", encoding="utf-8")
+
+            r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
+
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "0.9.1")
+            self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
+            self.assertTrue((home / "Desktop/Files.desktop").is_file())
+            self.assertTrue((home / "Desktop/Trash.desktop").is_file())
+            self.assertIn("Number=3", (cfg / "kwinrc").read_text(encoding="utf-8"))
+            self.assertIn("KushagraMicaLight", (cfg / "kdeglobals").read_text(encoding="utf-8"))
+
+            state_after = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
+            self.assertEqual(state_after["mode"], "windows-11")
+            self.assertEqual(state_after["wallpaper"], "sunrise")
+            self.assertEqual(state_after["mica"], "light")
+            self.assertEqual(state_after["tint"], "clear")
+
+            calls_first = qdbus_log.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any("evaluateScript" in ln for ln in calls_first), calls_first)
+
+            # 3) Second invocation must be a fast no-op without calling qdbus6 again
+            qdbus_log.unlink()
+            r2 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
+            self.assertFalse(qdbus_log.exists(), "Second run of kushagra-ux-migrate should be idempotent")
+
+        apply_txt = (LIBEXEC_DIR / "kushagra-apply-user-layout").read_text(encoding="utf-8")
+        self.assertIn("--mica dark --tint tinted --wallpaper aurora --seed-desktop", apply_txt)
+
+        desktop_icons = {}
+        for name in ("kushagra-control-center.desktop", "k-ai-drawer.desktop", "k-ai-followalong.desktop", "k-ai-ocr.desktop"):
+            raw = (SYSTEM_DIR / "usr/share/applications" / name).read_text(encoding="utf-8")
+            m = re.search(r"^Icon=(.+)$", raw, re.MULTILINE)
+            self.assertIsNotNone(m, name)
+            desktop_icons[name] = m.group(1).strip()
+        self.assertEqual(len(set(desktop_icons.values())), 4, desktop_icons)
 
 
 def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") -> str:

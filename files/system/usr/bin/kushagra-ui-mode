@@ -82,6 +82,14 @@ plasmashell_dbus_ready() {
     local qdbus_bin="$1"
     [ -n "${qdbus_bin}" ] || return 1
     [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || return 1
+    # Guard against Plasma 6.8.3 evaluateScript crash when the active TTY differs from the session VT
+    if [ "${KUSHAGRA_UI_FORCE_SCRIPT:-0}" != "1" ] && [ -n "${XDG_VTNR:-}" ] && [ -r /sys/class/tty/tty0/active ]; then
+        local active_vt=""
+        active_vt="$(tr -d '[:space:]' < /sys/class/tty/tty0/active 2>/dev/null || true)"
+        if [ -n "${active_vt}" ] && [ "${active_vt}" != "tty${XDG_VTNR}" ]; then
+            return 1
+        fi
+    fi
     timeout 2 "${qdbus_bin}" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1
 }
 
@@ -153,11 +161,11 @@ PYEOF
 seed_panel_colorizer_presets() {
     mkdir -p "${USER_PRESETS_DIR}"
     local preset_name src_file dst_dir dst_file
-    for preset_name in Kushagra-FloatingDock Kushagra-DockedBar; do
+    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar; do
         src_file="${SKEL_PRESETS_DIR}/${preset_name}/settings.json"
         dst_dir="${USER_PRESETS_DIR}/${preset_name}"
         dst_file="${dst_dir}/settings.json"
-        if [ -f "${src_file}" ] && [ ! -f "${dst_file}" ]; then
+        if [ -f "${src_file}" ] && { [ ! -f "${dst_file}" ] || [ "${KUSHAGRA_REFRESH_PRESETS:-0}" = "1" ]; }; then
             mkdir -p "${dst_dir}"
             cp -f "${src_file}" "${dst_file}"
             chmod 0644 "${dst_file}" || true
@@ -166,7 +174,7 @@ seed_panel_colorizer_presets() {
 }
 
 enforce_desktop_defaults() {
-    # SingleClick=false, Inter + Noto Sans Devanagari typography, Breeze widget style (zero Union), KWin Meta+T
+    # SingleClick=false, Inter + Noto Sans Devanagari typography, Breeze widget style (zero Union), KWin Meta+T & 3 Spaces
     ini_set "${KDEGLOBALS}" "KDE" "SingleClick" "false"
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
     ini_set "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,50,0,0,0,0,0"
@@ -177,8 +185,47 @@ enforce_desktop_defaults() {
     ini_set "${KDEGLOBALS}" "General" "AccentColor" "255,153,51"
     ini_set "${KDEGLOBALS}" "General" "accentColorFromWallpaper" "false"
 
+    ini_set "${CONFIG_DIR}/kwinrc" "Desktops" "Number" "3"
+    ini_set "${CONFIG_DIR}/kwinrc" "Desktops" "Rows" "1"
     ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor"
     ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Show Desktop" "Meta+D,Meta+D,Peek at Desktop"
+}
+
+seed_desktop_shortcuts() {
+    local stamp_dir="${CONFIG_DIR}/kushagra"
+    local stamp_file="${stamp_dir}/desktop-seeded"
+    [ -f "${stamp_file}" ] && return 0
+    if grep -qw 'rd.live.image' /proc/cmdline 2>/dev/null || [ -f /etc/kushagra-live ]; then
+        return 0
+    fi
+    local desktop_dir="${HOME}/Desktop"
+    mkdir -p "${desktop_dir}" "${stamp_dir}"
+    if [ ! -e "${desktop_dir}/Files.desktop" ]; then
+        cat <<'EOF' > "${desktop_dir}/Files.desktop"
+[Desktop Entry]
+Type=Application
+Name=Files
+GenericName=File Manager
+Comment=Browse local files and folders
+Exec=dolphin %u
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileTools;FileManager;
+EOF
+        chmod 0755 "${desktop_dir}/Files.desktop"
+    fi
+    if [ ! -e "${desktop_dir}/Trash.desktop" ]; then
+        cat <<'EOF' > "${desktop_dir}/Trash.desktop"
+[Desktop Entry]
+Type=Link
+Name=Trash
+Comment=Open Trash folder
+URL=trash:/
+Icon=user-trash
+EOF
+        chmod 0755 "${desktop_dir}/Trash.desktop"
+    fi
+    printf '0.9.1\n' > "${stamp_file}"
 }
 
 apply_layout_mode() {
@@ -194,6 +241,7 @@ apply_layout_mode() {
     local qdbus_bin=""
     qdbus_bin="$(find_qdbus || true)"
     if plasmashell_dbus_ready "${qdbus_bin}"; then
+        "${qdbus_bin}" org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1 || true
         local script_body
         script_body="$(sed "s|\\\$HOME|${HOME}|g" "${script_file}")"
         "${qdbus_bin}" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "${script_body}"
@@ -399,7 +447,7 @@ collect_and_emit_status() {
 
     color_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
     if [ -z "${color_scheme}" ] && [ -f /etc/xdg/kdeglobals ]; then
-        color_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGlassDark")"
+        color_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraMicaDark")"
     fi
 
     mica="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
@@ -438,7 +486,7 @@ PYEOF
     fi
 
     presets_seeded="false"
-    if [ -f "${USER_PRESETS_DIR}/Kushagra-FloatingDock/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ]; then
+    if [ -f "${USER_PRESETS_DIR}/Kushagra-TopHud/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-FloatingDock/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ]; then
         presets_seeded="true"
     fi
 
@@ -525,6 +573,7 @@ REDUCE_TRANS_ARG=""
 HIGH_CONTRAST_ARG=""
 JSON_OUTPUT=0
 STATUS_ONLY=0
+SEED_DESKTOP=0
 
 while [ $# -gt 0 ]; do
     arg="$1"
@@ -596,6 +645,10 @@ while [ $# -gt 0 ]; do
             HIGH_CONTRAST_ARG="$(normalize_on_off "${arg#*=}")"
             shift
             ;;
+        --seed-desktop)
+            SEED_DESKTOP=1
+            shift
+            ;;
         --json)
             JSON_OUTPUT=1
             shift
@@ -612,18 +665,21 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ "${STATUS_ONLY}" -eq 1 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
+if [ "${STATUS_ONLY}" -eq 1 ] && [ "${SEED_DESKTOP}" -eq 0 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
     collect_and_emit_status "${JSON_OUTPUT}"
     exit 0
 fi
 
-if [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
+if [ "${SEED_DESKTOP}" -eq 0 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
     collect_and_emit_status "${JSON_OUTPUT}"
     exit 0
 fi
 
 seed_panel_colorizer_presets
 enforce_desktop_defaults
+if [ "${SEED_DESKTOP}" -eq 1 ]; then
+    seed_desktop_shortcuts
+fi
 
 if [ -x "${GLASS_TOGGLE_BIN}" ]; then
     glass_args=()
@@ -652,7 +708,7 @@ CUR_MODE="$(ini_get "${APPEARANCE_CONF}" "Appearance" "UiMode" "")"
 [ -z "${CUR_MODE}" ] && CUR_MODE="$(read_state_json_field "mode" "mac-glass")"
 CUR_WP="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
 [ -z "${CUR_WP}" ] && CUR_WP="$(read_state_json_field "wallpaper" "aurora")"
-CUR_SCHEME="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraGlassDark")"
+CUR_SCHEME="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraMicaDark")"
 CUR_MICA="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
 [ -z "${CUR_MICA}" ] && CUR_MICA=$([[ "${CUR_SCHEME}" == *Light* ]] && echo "light" || echo "dark")
 CUR_TINT="tinted"

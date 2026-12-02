@@ -1,116 +1,144 @@
-// Kushagra OS - Mac-Glass Layout (v0.9.0 Default Studio / Liquid Glass Mode)
-// Plasma 6 Wayland Desktop Script
-// Top global bar (38px, opaque/clean) + Centered floating bottom dock (56px, dodgewindows)
-// Note: Global Menu (org.kde.plasma.appmenu) is intentionally omitted due to Wayland
-// GTK3/4, Electron, and Firefox menubar caveats; org.kde.plasma.windowlist provides HUD context.
-
-function resolveLauncher(primary, fallbackDesktop, fallbackUri) {
-    if (typeof applicationExists === "function") {
-        if (applicationExists(primary)) {
-            return "applications:" + primary;
-        }
-        if (fallbackDesktop && applicationExists(fallbackDesktop)) {
-            return "applications:" + fallbackDesktop;
-        }
-    }
-    return fallbackUri || ("applications:" + primary);
-}
+// Kushagra OS - Mac Glass / Preview 02 Layout (Default)
+// Plasma 6.8 Wayland Desktop Script
+// Frosted 39px Top HUD + Centered 54px Floating Dock (auto-morph via Panel Colorizer) + Welcome Card
+// Note: Global Menu (org.kde.plasma.appmenu) is intentionally omitted due to Wayland GTK/Electron caveats.
 
 var allPanels = panels();
 for (var i = 0; i < allPanels.length; i++) {
     allPanels[i].remove();
 }
 
-// 1. Top Global Bar: Kickoff launcher, pager, window list HUD, spacer, tray, tabular clock
+var presetDir = "";
+if (typeof userDataPath === "function") {
+    presetDir = userDataPath(".config/panel-colorizer/presets/");
+}
+var topHudPreset = presetDir ? (presetDir + "Kushagra-TopHud") : "";
+var floatingPreset = presetDir ? (presetDir + "Kushagra-FloatingDock") : "";
+var dockedPreset = presetDir ? (presetDir + "Kushagra-DockedBar") : "";
+
+// 1. Frosted Top HUD Bar (Preview 02 .menubar)
 var topBar = new Panel();
 topBar.location = "top";
-topBar.height = 38;
+topBar.height = 39;
 topBar.lengthMode = "fill";
 topBar.floating = false;
 topBar.hiding = "none";
 
-var kickoff = topBar.addWidget("org.kde.plasma.kickoff");
-if (kickoff) {
-    kickoff.currentConfigGroup = ["General"];
-    kickoff.writeConfig("icon", "kushagra-logo");
-}
-topBar.addWidget("org.kde.plasma.pager");
-topBar.addWidget("org.kde.plasma.windowlist");
+topBar.addWidget("org.kushagra.tophud");
 topBar.addWidget("org.kde.plasma.panelspacer");
-topBar.addWidget("org.kde.plasma.systemtray");
+topBar.addWidget("org.kushagra.statuspill");
+
+var tray = topBar.addWidget("org.kde.plasma.systemtray");
+tray.currentConfigGroup = ["General"];
+tray.writeConfig("showAllItems", false);
 
 var clock = topBar.addWidget("org.kde.plasma.digitalclock");
-if (clock) {
-    clock.currentConfigGroup = ["Appearance"];
-    // showSeconds=0 disables seconds display for calm tabular clarity
-    clock.writeConfig("showSeconds", 0);
-    clock.writeConfig("showDate", true);
-    clock.writeConfig("dateFormat", "shortDate");
-}
+clock.currentConfigGroup = ["Appearance"];
+clock.writeConfig("showDate", true);
+clock.writeConfig("dateDisplayFormat", 1); // 1 = BesideTime (single-line HUD clock)
+clock.writeConfig("dateFormat", "custom");
+clock.writeConfig("customDateFormat", "ddd, MMM d ·");
+clock.writeConfig("showSeconds", 0);
 
-// 2. Bottom Floating Dock: Centered fit-width pill with dodgewindows + Panel Colorizer autoloading
+var topColorizer = topBar.addWidget("luisbocanegra.panel.colorizer");
+topColorizer.currentConfigGroup = ["General"];
+topColorizer.writeConfig("isEnabled", true);
+topColorizer.writeConfig("hideWidget", true);
+topColorizer.writeConfig("lastPreset", "");
+topColorizer.writeConfig(
+    "presetAutoloading",
+    JSON.stringify({
+        enabled: Boolean(topHudPreset),
+        filterByScreen: true,
+        filterByActive: false,
+        trackLastActive: false,
+        fullscreenWindow: topHudPreset,
+        maximized: topHudPreset,
+        touchingWindow: topHudPreset,
+        activeWindow: topHudPreset,
+        visibleWindows: topHudPreset,
+        floating: topHudPreset,
+        normal: topHudPreset
+    })
+);
+
+// 2. Centered Floating Dock (Preview 02 .taskbar)
 var dock = new Panel();
 dock.location = "bottom";
-dock.height = 56;
+dock.height = 54;
 dock.lengthMode = "fit";
 dock.alignment = "center";
 dock.floating = true;
 dock.hiding = "dodgewindows";
 
-var homeDir = (typeof userDataPath === "function" && userDataPath()) ? userDataPath() : "$HOME";
-var presetBase = homeDir + "/.config/panel-colorizer/presets";
-var floatingPreset = presetBase + "/Kushagra-FloatingDock";
-var dockedPreset = presetBase + "/Kushagra-DockedBar";
+var launcher = dock.addWidget("org.kde.plasma.kickerdash");
+launcher.currentConfigGroup = ["General"];
+launcher.writeConfig("icon", "kushagra-logo");
+launcher.writeConfig("useExtraRunners", true);
 
-var colorizer = dock.addWidget("luisbocanegra.panel.colorizer");
-if (colorizer) {
-    colorizer.currentConfigGroup = ["General"];
-    colorizer.writeConfig("isEnabled", true);
-    colorizer.writeConfig("hideWidget", true);
-    colorizer.writeConfig("lastPreset", floatingPreset);
-    colorizer.writeConfig(
-        "presetAutoloading",
-        JSON.stringify({
-            enabled: true,
-            filterByActive: false,
-            filterByScreen: true,
-            trackLastActive: false,
-            fullscreenWindow: dockedPreset,
-            maximized: dockedPreset,
-            floating: floatingPreset,
-            normal: floatingPreset
-        })
-    );
-    if (typeof colorizer.reloadConfig === "function") {
-        colorizer.reloadConfig();
-    }
-}
+dock.addWidget("org.kushagra.searchpill");
+dock.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = dock.addWidget("org.kde.plasma.icontasks");
-if (tasks) {
-    tasks.currentConfigGroup = ["General"];
-    var launchers = [
-        resolveLauncher("org.kde.dolphin.desktop", "", "preferred://filemanager"),
-        resolveLauncher("org.mozilla.firefox.desktop", "firefox.desktop", "preferred://browser"),
-        "applications:org.kde.konsole.desktop",
-        "applications:io.github.kolunmi.Bazaar.desktop",
-        "applications:kushagra-control-center.desktop",
-        "applications:k-ai-drawer.desktop"
-    ];
-    tasks.writeConfig("launchers", launchers.join(","));
-    if (typeof tasks.reloadConfig === "function") {
-        tasks.reloadConfig();
-    }
-}
+tasks.currentConfigGroup = ["General"];
+var launchers = [
+    "applications:org.mozilla.firefox.desktop",
+    "applications:org.kde.dolphin.desktop",
+    "applications:org.kde.konsole.desktop",
+    "applications:systemsettings.desktop",
+    "applications:io.github.kolunmi.Bazaar.desktop",
+    "applications:k-ai-drawer.desktop",
+    "applications:kushagra-control-center.desktop"
+];
+tasks.writeConfig("launchers", launchers.join(","));
+tasks.writeConfig("indicateActiveTasks", true);
+tasks.writeConfig("showOnlyCurrentDesktop", true);
 
-// 3. Apply KushagraAurora default wallpaper if currently unset or stock upstream default
-var allDesktops = desktops();
-for (var dIdx = 0; dIdx < allDesktops.length; dIdx++) {
-    var d = allDesktops[dIdx];
-    d.wallpaperPlugin = "org.kde.image";
-    d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
-    var curImage = String(d.readConfig("Image", "") || "");
-    if (!curImage || curImage.indexOf("/usr/share/wallpapers/Next") !== -1 || curImage.indexOf("breeze") !== -1 || curImage.indexOf("fedora") !== -1) {
-        d.writeConfig("Image", "/usr/share/wallpapers/KushagraAurora/");
+var dockColorizer = dock.addWidget("luisbocanegra.panel.colorizer");
+dockColorizer.currentConfigGroup = ["General"];
+dockColorizer.writeConfig("isEnabled", true);
+dockColorizer.writeConfig("hideWidget", true);
+dockColorizer.writeConfig("lastPreset", "");
+dockColorizer.writeConfig(
+    "presetAutoloading",
+    JSON.stringify({
+        enabled: Boolean(floatingPreset && dockedPreset),
+        filterByScreen: true,
+        filterByActive: false,
+        trackLastActive: false,
+        fullscreenWindow: dockedPreset,
+        maximized: dockedPreset,
+        touchingWindow: dockedPreset,
+        normal: floatingPreset
+    })
+);
+
+// 3. Configure Desktop Folder View proportions + dismissible Welcome Card
+var desktopList = desktopsForActivity(currentActivity());
+for (var dIdx = 0; dIdx < desktopList.length; dIdx++) {
+    var d = desktopList[dIdx];
+    d.currentConfigGroup = ["General"];
+    d.writeConfig("arrangement", 1); // Columns on left side
+    d.writeConfig("alignment", 0);   // Left aligned
+    d.writeConfig("iconSize", 2);    // 48px icons
+    d.writeConfig("labelWidth", 1);  // Medium labels
+    d.writeConfig("textColor", "white");
+
+    if (dIdx === 0) {
+        var hasWelcome = false;
+        var existingWidgets = d.widgets();
+        for (var wIdx = 0; wIdx < existingWidgets.length; wIdx++) {
+            if (existingWidgets[wIdx].type === "org.kushagra.welcome") {
+                hasWelcome = true;
+                break;
+            }
+        }
+        if (!hasWelcome) {
+            var scr = (typeof d.screen === "number" && d.screen >= 0) ? d.screen : 0;
+            var sg = screenGeometry(scr);
+            var rightEdge = (sg && sg.width > 0) ? (sg.x + sg.width) : 1280;
+            var topEdge = (sg && sg.height > 0) ? sg.y : 0;
+            d.addWidget("org.kushagra.welcome", Math.max(40, rightEdge - 394), topEdge + 66, 352, 228);
+        }
     }
 }

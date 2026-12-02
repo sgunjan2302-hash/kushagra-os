@@ -1022,7 +1022,7 @@ try:
     has_palette_and_rules = (
         os.path.exists('files/system/usr/share/color-schemes/KushagraGlassDark.colors')
         and os.path.exists('files/system/usr/share/color-schemes/KushagraGlassLight.colors')
-        and 'ColorScheme=KushagraGlassDark' in kdeglobals_txt
+        and 'ColorScheme=KushagraMicaDark' in kdeglobals_txt
         and 'union' not in kdeglobals_txt.lower()
         and 'opacityactive=100' in kwinrules_txt
         and 'opacityactiverule=2' in kwinrules_txt
@@ -1937,7 +1937,7 @@ try:
             ET.fromstring(open(f'files/system/usr/share/wallpapers/{w}/contents/images/3840x2160.svg', 'r', encoding='utf-8').read())
 
     ET.fromstring(font_conf)
-    for preset in ['Kushagra-FloatingDock', 'Kushagra-DockedBar']:
+    for preset in ['Kushagra-TopHud', 'Kushagra-FloatingDock', 'Kushagra-DockedBar']:
         pj = _json_v9.loads(open(f'files/system/etc/skel/.config/panel-colorizer/presets/{preset}/settings.json', 'r', encoding='utf-8').read())
         gs = pj.get('globalSettings', {})
         assert 'nativePanel' in gs and 'stockPanelSettings' in gs, f'{preset} missing nativePanel/stockPanelSettings in globalSettings'

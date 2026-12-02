@@ -29,7 +29,7 @@ seed_user_defaults() {
         cp -f /etc/skel/.config/plasma-welcomerc "${HOME}/.config/plasma-welcomerc" || true
     fi
 
-    for preset_name in Kushagra-FloatingDock Kushagra-DockedBar; do
+    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar; do
         if [ -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" ] && \
            [ ! -f "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" ]; then
             mkdir -p "${HOME}/.config/panel-colorizer/presets/${preset_name}" || true
@@ -102,7 +102,7 @@ fi
 reinforce_shortcuts_and_welcome || true
 
 if [ -x /usr/bin/kushagra-ui-mode ]; then
-    if ! /usr/bin/kushagra-ui-mode "${STYLE}"; then
+    if ! KUSHAGRA_REFRESH_PRESETS=1 /usr/bin/kushagra-ui-mode "${STYLE}" --mica dark --tint tinted --wallpaper aurora --seed-desktop; then
         echo "ERROR: Failed to apply UI mode '${STYLE}'; keeping ${AUTOSTART_HOOK} for retry." >&2
         exit 1
     fi
@@ -115,6 +115,10 @@ else
     echo "ERROR: Neither /usr/bin/kushagra-ui-mode nor /usr/bin/kushagra-layout-switch is executable." >&2
     exit 1
 fi
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
+mkdir -p "${CONFIG_DIR}/kushagra"
+printf '0.9.1\n' > "${CONFIG_DIR}/kushagra/ux-version"
 
 # Remove one-shot autostart entry only after layout succeeds
 rm -f "${AUTOSTART_HOOK}"

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kushagra OS UX Migration
+Comment=Applies updated Plasma 6 desktop layout and presets once after OS upgrade
+Exec=/usr/libexec/kushagra-ux-migrate
+OnlyShowIn=KDE;
+NoDisplay=true
+X-KDE-autostart-after=panel
+X-KDE-StartupNotify=false

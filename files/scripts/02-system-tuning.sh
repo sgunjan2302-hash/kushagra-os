@@ -122,8 +122,15 @@ for cfg in \
     /usr/share/color-schemes/KushagraMicaLightHC.colors \
     /etc/fonts/conf.d/65-kushagra-typography.conf \
     /etc/xdg/kwinrulesrc \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json \
+    /etc/xdg/autostart/kushagra-ux-migrate.desktop \
+    /usr/share/icons/hicolor/scalable/apps/kushagra-control-center.svg \
+    /usr/share/icons/hicolor/scalable/apps/k-ai-assistant.svg \
+    /usr/share/icons/hicolor/scalable/apps/k-ai-followalong.svg \
+    /usr/share/icons/hicolor/scalable/apps/k-ai-ocr.svg \
+    /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg \
     /usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml \
     /usr/lib/systemd/user/k-ai.slice \
     /usr/lib/systemd/user/k-ai-engine.service \
@@ -132,7 +139,9 @@ for cfg in \
     /usr/share/applications/kushagra-control-center.desktop \
     /usr/share/kushagra-os/control-center/Main.qml \
     /usr/share/kushagra-os/layouts/mac-glass.js \
-    /usr/share/kushagra-os/layouts/windows-11.js; do
+    /usr/share/kushagra-os/layouts/modern-floating.js \
+    /usr/share/kushagra-os/layouts/windows-11.js \
+    /usr/share/kushagra-os/layouts/windows-classic.js; do
     if [ -f "$cfg" ]; then
         chmod 0644 "$cfg"
     fi
@@ -150,6 +159,7 @@ for shared_dir in \
     /etc/distrobox \
     /etc/skel/.config/panel-colorizer \
     /etc/skel/.config/panel-colorizer/presets \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar \
     /usr/share/wallpapers/KushagraAurora \
@@ -166,6 +176,14 @@ for wp_name in KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
     if [ -d "${wp_dir}" ]; then
         find "${wp_dir}" -type d -exec chmod 0755 {} +
         find "${wp_dir}" -type f -exec chmod 0644 {} +
+    fi
+done
+
+for pl_id in org.kushagra.tophud org.kushagra.statuspill org.kushagra.searchpill org.kushagra.welcome; do
+    pl_dir="/usr/share/plasma/plasmoids/${pl_id}"
+    if [ -d "${pl_dir}" ]; then
+        find "${pl_dir}" -type d -exec chmod 0755 {} +
+        find "${pl_dir}" -type f -exec chmod 0644 {} +
     fi
 done
 
@@ -195,6 +213,7 @@ for bin in \
     /usr/libexec/kushagra-setup-bootutil \
     /usr/libexec/kushagra-oobe-apply \
     /usr/libexec/kushagra-apply-user-layout \
+    /usr/libexec/kushagra-ux-migrate \
     /usr/libexec/kushagra-installer-autostart \
     /usr/libexec/kushagra-installer-backend \
     /usr/libexec/kushagra-kavach-dns \
@@ -325,6 +344,9 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v update-mime-database >/dev/null 2>&1; then
     update-mime-database /usr/share/mime || true
+fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
 fi
 
 # 4. Security & LiveCD Isolation (Strictly activated ONLY under rd.live.image)

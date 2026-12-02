@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="ccBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D5DEED"/>
+      <stop offset="50%" stop-color="#90A0BD"/>
+      <stop offset="100%" stop-color="#5B6C8C"/>
+    </linearGradient>
+    <linearGradient id="ccCore" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#28354E"/>
+      <stop offset="100%" stop-color="#172033"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#ccBg)"/>
+  <rect x="13" y="13" width="102" height="102" rx="24" fill="url(#ccCore)" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="2"/>
+  <rect x="28" y="37" width="72" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.20"/>
+  <rect x="28" y="37" width="44" height="12" rx="6" fill="#91C8FF"/>
+  <circle cx="72" cy="43" r="10" fill="#F8FAFC" stroke="#172033" stroke-width="2.5"/>
+  <rect x="28" y="79" width="72" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.20"/>
+  <rect x="52" y="79" width="48" height="12" rx="6" fill="#FF9933"/>
+  <circle cx="52" cy="85" r="10" fill="#F8FAFC" stroke="#172033" stroke-width="2.5"/>
+</svg>

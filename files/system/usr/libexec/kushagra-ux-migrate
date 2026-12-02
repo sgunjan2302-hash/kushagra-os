@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v0.9.1)
+# Automatically updates existing users' Plasma panels, Panel Colorizer presets,
+# KWin BlurEffect/Spaces defaults, and Preview 02 desktop shortcuts after bootc upgrade,
+# while preserving the user's chosen UI mode, wallpaper, Mica theme, and glass tint.
+
+TARGET_UX_VERSION="0.9.1"
+CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
+STATE_DIR="${CONFIG_DIR}/kushagra"
+STAMP_FILE="${STATE_DIR}/ux-version"
+UI_MODE_BIN="${KUSHAGRA_UI_MODE_BIN:-/usr/bin/kushagra-ui-mode}"
+OOBE_PENDING_FILE="${KUSHAGRA_OOBE_PENDING_FILE:-/var/lib/kushagra-oobe-pending}"
+
+# Skip on LiveCD, during pending OOBE, or while first-boot Boot 1 autostart is about to run
+if grep -qw 'rd.live.image' /proc/cmdline 2>/dev/null || [ -f /etc/kushagra-live ]; then
+    exit 0
+fi
+if [ -f "${OOBE_PENDING_FILE}" ] || [ -f "${CONFIG_DIR}/autostart/kushagra-firstboot-layout.desktop" ]; then
+    exit 0
+fi
+
+# Already migrated to target UX version
+if [ -f "${STAMP_FILE}" ] && [ "$(tr -d '[:space:]' < "${STAMP_FILE}" 2>/dev/null || true)" = "${TARGET_UX_VERSION}" ]; then
+    exit 0
+fi
+
+# Guard against running off inactive VT (Plasma 6.8.3 evaluateScript crash safety)
+if [ -n "${XDG_VTNR:-}" ] && [ -r /sys/class/tty/tty0/active ]; then
+    active_vt="$(tr -d '[:space:]' < /sys/class/tty/tty0/active 2>/dev/null || true)"
+    if [ -n "${active_vt}" ] && [ "${active_vt}" != "tty${XDG_VTNR}" ]; then
+        exit 0
+    fi
+fi
+
+find_qdbus() {
+    for candidate in qdbus6 qdbus-qt6 qdbus; do
+        if command -v "${candidate}" >/dev/null 2>&1; then
+            printf '%s' "${candidate}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+QDBUS_BIN="$(find_qdbus || true)"
+if [ -z "${QDBUS_BIN}" ]; then
+    exit 0
+fi
+
+# Wait up to 15 seconds for org.kde.plasmashell /PlasmaShell
+PLASMA_READY=0
+for _ in $(seq 1 60); do
+    if "${QDBUS_BIN}" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; then
+        PLASMA_READY=1
+        break
+    fi
+    sleep 0.25
+done
+
+if [ "${PLASMA_READY}" -ne 1 ]; then
+    # Retry cleanly on next graphical login
+    exit 0
+fi
+
+# Resolve existing user preferences from canonical kushagra-ui-mode / Control Center config paths
+APPEARANCE_CONF="${CONFIG_DIR}/kushagra/ui-appearance.conf"
+LEGACY_APPEARANCE_CONF="${CONFIG_DIR}/kushagra-appearance.conf"
+MODE_FLAG="${CONFIG_DIR}/kushagra/ui-mode"
+LEGACY_MODE_FLAG="${CONFIG_DIR}/kushagra-ui-mode"
+STATE_JSON="${CONFIG_DIR}/kushagra-ui-mode.json"
+KDEGLOBALS="${CONFIG_DIR}/kdeglobals"
+
+ini_val() {
+    local fpath="$1" key="$2"
+    [ -f "${fpath}" ] || return 0
+    awk -F= -v k="${key}" '$1 == k {print $2; exit}' "${fpath}" 2>/dev/null | tr -d '\r' || true
+}
+
+json_val() {
+    local fpath="$1" key="$2"
+    [ -f "${fpath}" ] && command -v python3 >/dev/null 2>&1 || return 0
+    python3 - "${fpath}" "${key}" <<'PYEOF' 2>/dev/null || true
+import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8"))
+    v = d.get(sys.argv[2], "")
+    if v:
+        print(v)
+except Exception:
+    pass
+PYEOF
+}
+
+CUR_MODE="$(ini_val "${APPEARANCE_CONF}" "UiMode")"
+[ -z "${CUR_MODE}" ] && CUR_MODE="$(ini_val "${LEGACY_APPEARANCE_CONF}" "UiMode")"
+if [ -z "${CUR_MODE}" ] && [ -f "${MODE_FLAG}" ]; then
+    CUR_MODE="$(tr -d '[:space:]' < "${MODE_FLAG}" 2>/dev/null || true)"
+fi
+if [ -z "${CUR_MODE}" ] && [ -f "${LEGACY_MODE_FLAG}" ]; then
+    CUR_MODE="$(tr -d '[:space:]' < "${LEGACY_MODE_FLAG}" 2>/dev/null || true)"
+fi
+[ -z "${CUR_MODE}" ] && CUR_MODE="$(json_val "${STATE_JSON}" "mode")"
+case "${CUR_MODE}" in
+    windows-11|windows-classic|familiar|windows) CUR_MODE="windows-11" ;;
+    *) CUR_MODE="mac-glass" ;;
+esac
+
+CUR_WP="$(ini_val "${APPEARANCE_CONF}" "Wallpaper")"
+[ -z "${CUR_WP}" ] && CUR_WP="$(ini_val "${LEGACY_APPEARANCE_CONF}" "Wallpaper")"
+[ -z "${CUR_WP}" ] && CUR_WP="$(json_val "${STATE_JSON}" "wallpaper")"
+case "${CUR_WP}" in
+    aurora|sunrise|forest|silver) ;;
+    *) CUR_WP="aurora" ;;
+esac
+
+CUR_MICA="$(ini_val "${APPEARANCE_CONF}" "MicaTheme")"
+[ -z "${CUR_MICA}" ] && CUR_MICA="$(ini_val "${LEGACY_APPEARANCE_CONF}" "MicaTheme")"
+[ -z "${CUR_MICA}" ] && CUR_MICA="$(json_val "${STATE_JSON}" "mica")"
+if [ -z "${CUR_MICA}" ] && [ -f "${KDEGLOBALS}" ]; then
+    cur_scheme="$(ini_val "${KDEGLOBALS}" "ColorScheme")"
+    if [[ "${cur_scheme}" == *Light* ]]; then
+        CUR_MICA="light"
+    fi
+fi
+case "${CUR_MICA}" in
+    light|dark) ;;
+    *) CUR_MICA="dark" ;;
+esac
+
+CUR_TINT="$(ini_val "${APPEARANCE_CONF}" "GlassTint")"
+[ -z "${CUR_TINT}" ] && CUR_TINT="$(ini_val "${LEGACY_APPEARANCE_CONF}" "GlassTint")"
+[ -z "${CUR_TINT}" ] && CUR_TINT="$(json_val "${STATE_JSON}" "tint")"
+case "${CUR_TINT}" in
+    tinted|clear) ;;
+    *) CUR_TINT="tinted" ;;
+esac
+
+if [ -x "${UI_MODE_BIN}" ]; then
+    if KUSHAGRA_REFRESH_PRESETS=1 "${UI_MODE_BIN}" "${CUR_MODE}" \
+        --mica "${CUR_MICA}" \
+        --tint "${CUR_TINT}" \
+        --wallpaper "${CUR_WP}" \
+        --seed-desktop >/dev/null 2>&1; then
+        mkdir -p "${STATE_DIR}"
+        printf '%s\n' "${TARGET_UX_VERSION}" > "${STAMP_FILE}"
+    fi
+fi
+
+exit 0

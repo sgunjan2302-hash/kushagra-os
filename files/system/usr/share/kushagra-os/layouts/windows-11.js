@@ -1,77 +1,84 @@
-// Kushagra OS - Windows 11 Centered Taskbar Layout (Familiar Mode)
-// Plasma 6 Wayland Desktop Script
-// Removes all panels (zero left vertical bar) and creates a centered bottom taskbar
-
-function resolveLauncher(primary, fallbackDesktop, fallbackUri) {
-    if (typeof applicationExists === "function") {
-        if (applicationExists(primary)) {
-            return "applications:" + primary;
-        }
-        if (fallbackDesktop && applicationExists(fallbackDesktop)) {
-            return "applications:" + fallbackDesktop;
-        }
-    }
-    return fallbackUri || ("applications:" + primary);
-}
+// Kushagra OS - Windows 11 Familiar Layout (Desktop Mode)
+// Plasma 6.8 Wayland Desktop Script
+// Full-width docked bottom taskbar, centered launcher/search/tasks, system tray, and single-line clock
 
 var allPanels = panels();
 for (var i = 0; i < allPanels.length; i++) {
     allPanels[i].remove();
 }
 
+var presetDir = "";
+if (typeof userDataPath === "function") {
+    presetDir = userDataPath(".config/panel-colorizer/presets/");
+}
+var dockedPreset = presetDir ? (presetDir + "Kushagra-DockedBar") : "";
+
 var panel = new Panel();
 panel.location = "bottom";
-panel.height = 48;
+panel.height = 50;
 panel.lengthMode = "fill";
 panel.alignment = "center";
-panel.hiding = "none";
 panel.floating = false;
+panel.hiding = "none";
+
+var colorizer = panel.addWidget("luisbocanegra.panel.colorizer");
+colorizer.currentConfigGroup = ["General"];
+colorizer.writeConfig("isEnabled", true);
+colorizer.writeConfig("hideWidget", true);
+colorizer.writeConfig("lastPreset", "");
+colorizer.writeConfig(
+    "presetAutoloading",
+    JSON.stringify({
+        enabled: Boolean(dockedPreset),
+        filterByScreen: true,
+        filterByActive: false,
+        trackLastActive: false,
+        fullscreenWindow: dockedPreset,
+        maximized: dockedPreset,
+        touchingWindow: dockedPreset,
+        normal: dockedPreset
+    })
+);
 
 panel.addWidget("org.kde.plasma.panelspacer");
 
-var kickoff = panel.addWidget("org.kde.plasma.kickoff");
-if (kickoff) {
-    kickoff.currentConfigGroup = ["General"];
-    kickoff.writeConfig("icon", "kushagra-logo");
-}
+var kickoff = panel.addWidget("org.kde.plasma.kickerdash");
+kickoff.currentConfigGroup = ["General"];
+kickoff.writeConfig("icon", "kushagra-logo");
+kickoff.writeConfig("useExtraRunners", true);
+
+panel.addWidget("org.kushagra.searchpill");
+panel.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = panel.addWidget("org.kde.plasma.icontasks");
-if (tasks) {
-    tasks.currentConfigGroup = ["General"];
-    var launchers = [
-        resolveLauncher("org.kde.dolphin.desktop", "", "preferred://filemanager"),
-        resolveLauncher("org.mozilla.firefox.desktop", "firefox.desktop", "preferred://browser"),
-        "applications:org.kde.konsole.desktop",
-        "applications:io.github.kolunmi.Bazaar.desktop",
-        "applications:kushagra-control-center.desktop",
-        "applications:k-ai-drawer.desktop"
-    ];
-    tasks.writeConfig("launchers", launchers.join(","));
-    if (typeof tasks.reloadConfig === "function") {
-        tasks.reloadConfig();
-    }
-}
+tasks.currentConfigGroup = ["General"];
+var launchers = [
+    "applications:org.mozilla.firefox.desktop",
+    "applications:org.kde.dolphin.desktop",
+    "applications:org.kde.konsole.desktop",
+    "applications:systemsettings.desktop",
+    "applications:io.github.kolunmi.Bazaar.desktop",
+    "applications:k-ai-drawer.desktop",
+    "applications:kushagra-control-center.desktop"
+];
+tasks.writeConfig("launchers", launchers.join(","));
+tasks.writeConfig("indicateActiveTasks", true);
 
 panel.addWidget("org.kde.plasma.panelspacer");
-panel.addWidget("org.kde.plasma.pager");
-panel.addWidget("org.kde.plasma.systemtray");
+panel.addWidget("org.kushagra.statuspill");
+
+var pager = panel.addWidget("org.kde.plasma.pager");
+pager.currentConfigGroup = ["General"];
+pager.writeConfig("displayedText", "Number");
+
+var tray = panel.addWidget("org.kde.plasma.systemtray");
+tray.currentConfigGroup = ["General"];
+tray.writeConfig("showAllItems", false);
 
 var clock = panel.addWidget("org.kde.plasma.digitalclock");
-if (clock) {
-    clock.currentConfigGroup = ["Appearance"];
-    clock.writeConfig("showSeconds", 0);
-    clock.writeConfig("showDate", true);
-    clock.writeConfig("dateFormat", "shortDate");
-}
-
-// Apply KushagraAurora default wallpaper if currently unset or stock upstream default
-var allDesktops = desktops();
-for (var dIdx = 0; dIdx < allDesktops.length; dIdx++) {
-    var d = allDesktops[dIdx];
-    d.wallpaperPlugin = "org.kde.image";
-    d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
-    var curImage = String(d.readConfig("Image", "") || "");
-    if (!curImage || curImage.indexOf("/usr/share/wallpapers/Next") !== -1 || curImage.indexOf("breeze") !== -1 || curImage.indexOf("fedora") !== -1) {
-        d.writeConfig("Image", "/usr/share/wallpapers/KushagraAurora/");
-    }
-}
+clock.currentConfigGroup = ["Appearance"];
+clock.writeConfig("showDate", true);
+clock.writeConfig("dateDisplayFormat", 1);
+clock.writeConfig("dateFormat", "custom");
+clock.writeConfig("customDateFormat", "ddd, MMM d ·");
+clock.writeConfig("showSeconds", 0);

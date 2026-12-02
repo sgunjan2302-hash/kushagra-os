@@ -8,6 +8,7 @@ for s in \
     files/system/usr/libexec/kushagra-setup-bootutil \
     files/system/usr/libexec/kushagra-oobe-apply \
     files/system/usr/libexec/kushagra-apply-user-layout \
+    files/system/usr/libexec/kushagra-ux-migrate \
     files/system/usr/libexec/kushagra-installer-autostart \
     files/system/usr/libexec/kushagra-dualboot-grub \
     files/system/usr/libexec/kushagra-flatpak-verified-init \
