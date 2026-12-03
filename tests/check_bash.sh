@@ -71,6 +71,7 @@ for py in \
     files/system/usr/libexec/kushagra-installer-backend \
     files/system/usr/bin/kushagra-voice-bench \
     files/system/usr/bin/kushagra-ai-bench \
+    files/system/usr/bin/kushagra-sealed-upgrade \
     files/system/usr/libexec/k-ai-gpu-profile \
     files/system/usr/share/kushagra-os/control-center/*.py \
     tests/audit_repo.py \

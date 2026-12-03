@@ -189,6 +189,20 @@ enforce_desktop_defaults() {
     ini_set "${CONFIG_DIR}/kwinrc" "Desktops" "Rows" "1"
     ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor"
     ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Show Desktop" "Meta+D,Meta+D,Peek at Desktop"
+
+    # KWin 6 Wayland ignores [Desktops] Number=3 on live reconfigure unless desktops are created via DBus
+    local qdbus_bin=""
+    qdbus_bin="$(find_qdbus || true)"
+    if [ -n "${qdbus_bin}" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        local cur_desktops=""
+        cur_desktops="$(timeout 2 "${qdbus_bin}" org.kde.KWin /VirtualDesktopManager org.freedesktop.DBus.Properties.Get org.kde.KWin.VirtualDesktopManager count 2>/dev/null || true)"
+        if [[ "${cur_desktops}" =~ ^[0-9]+$ ]] && [ "${cur_desktops}" -lt 3 ]; then
+            local d_idx
+            for d_idx in $(seq $((cur_desktops + 1)) 3); do
+                timeout 2 "${qdbus_bin}" org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager.createDesktop $((d_idx - 1)) "Desktop ${d_idx}" >/dev/null 2>&1 || true
+            done
+        fi
+    fi
 }
 
 seed_desktop_shortcuts() {
@@ -283,18 +297,20 @@ apply_wallpaper() {
     fi
 
     local apply_target="${pkg_dir}"
-    if [ ! -f "${pkg_dir}/metadata.json" ] && [ -f "${svg_path}" ]; then
+    local appletsrc_target="${pkg_dir}/"
+    if [ -f "${svg_path}" ]; then
         apply_target="${svg_path}"
+        appletsrc_target="file://${svg_path}"
     fi
 
     local qdbus_bin=""
     qdbus_bin="$(find_qdbus || true)"
-    if plasmashell_dbus_ready "${qdbus_bin}" && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
+    if [ -n "${qdbus_bin}" ] && { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; } && timeout 2 "${qdbus_bin}" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1 && command -v plasma-apply-wallpaperimage >/dev/null 2>&1; then
         timeout 8 plasma-apply-wallpaperimage "${apply_target}" >/dev/null 2>&1 || true
     else
         local appletsrc="${CONFIG_DIR}/plasma-org.kde.plasma.desktop-appletsrc"
         if [ -f "${appletsrc}" ] && command -v python3 >/dev/null 2>&1; then
-            python3 - "${appletsrc}" "${apply_target}/" <<'PYEOF'
+            python3 - "${appletsrc}" "${appletsrc_target}" <<'PYEOF'
 import configparser
 import sys
 

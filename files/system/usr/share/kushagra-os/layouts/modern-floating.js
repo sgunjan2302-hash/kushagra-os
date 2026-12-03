@@ -37,6 +37,10 @@ clock.writeConfig("dateDisplayFormat", 1);
 clock.writeConfig("dateFormat", "custom");
 clock.writeConfig("customDateFormat", "ddd, MMM d ·");
 clock.writeConfig("showSeconds", 0);
+clock.writeConfig("autoFontAndSize", false);
+clock.writeConfig("fontFamily", "Inter");
+clock.writeConfig("fontSize", 10);
+clock.writeConfig("fontWeight", 600);
 
 var topColorizer = topBar.addWidget("luisbocanegra.panel.colorizer");
 topColorizer.currentConfigGroup = ["General"];

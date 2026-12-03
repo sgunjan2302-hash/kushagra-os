@@ -475,3 +475,7 @@ ai-bench *ARGS:
 # Verify Distrobox + Podman 6.2 composefs (:ro:rslave -> :ro,rslave) compatibility shim
 containers-compat-check *ARGS:
     @/usr/libexec/kushagra-podman-compat --self-test {{ARGS}}
+
+# Safe OS upgrade helper (handles Sealed Verified Boot XBOOTLDR + UKI rebuild or standard bootc)
+sealed-upgrade *ARGS:
+    @sudo /usr/bin/kushagra-sealed-upgrade {{ARGS}}

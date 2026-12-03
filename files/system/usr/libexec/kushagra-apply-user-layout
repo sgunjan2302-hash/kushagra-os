@@ -118,7 +118,7 @@ fi
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 mkdir -p "${CONFIG_DIR}/kushagra"
-printf '0.9.1\n' > "${CONFIG_DIR}/kushagra/ux-version"
+printf '0.9.2\n' > "${CONFIG_DIR}/kushagra/ux-version"
 
 # Remove one-shot autostart entry only after layout succeeds
 rm -f "${AUTOSTART_HOOK}"

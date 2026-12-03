@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v0.9.1)
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v0.9.2)
 # Automatically updates existing users' Plasma panels, Panel Colorizer presets,
 # KWin BlurEffect/Spaces defaults, and Preview 02 desktop shortcuts after bootc upgrade,
 # while preserving the user's chosen UI mode, wallpaper, Mica theme, and glass tint.
 
-TARGET_UX_VERSION="0.9.1"
+TARGET_UX_VERSION="0.9.2"
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 STATE_DIR="${CONFIG_DIR}/kushagra"
 STAMP_FILE="${STATE_DIR}/ux-version"

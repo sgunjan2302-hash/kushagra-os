@@ -506,7 +506,7 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "0.9.1")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "0.9.2")
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
             self.assertTrue((home / "Desktop/Files.desktop").is_file())
             self.assertTrue((home / "Desktop/Trash.desktop").is_file())
@@ -538,6 +538,15 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertIsNotNone(m, name)
             desktop_icons[name] = m.group(1).strip()
         self.assertEqual(len(set(desktop_icons.values())), 4, desktop_icons)
+
+        for layout_name in ("mac-glass.js", "modern-floating.js", "windows-11.js", "windows-classic.js"):
+            js_txt = (SYSTEM_DIR / "usr/share/kushagra-os/layouts" / layout_name).read_text(encoding="utf-8")
+            self.assertIn('autoFontAndSize", false', js_txt, layout_name)
+            self.assertIn('fontSize", 10', js_txt, layout_name)
+
+        sealed_upg = _load_py_module("kushagra_sealed_upg_test", BIN_DIR / "kushagra-sealed-upgrade")
+        self.assertEqual(sealed_upg.ESP_GUID, "C12A7328-F81F-11D2-BA4B-00A0C93EC93B")
+        self.assertEqual(sealed_upg.XBOOTLDR_GUID, "bc13c2ff-59e6-4262-a352-b275fd6f7172")
 
 
 def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") -> str:
