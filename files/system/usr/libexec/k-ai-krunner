@@ -117,18 +117,18 @@ def build_matches(query: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
         matches.append(
             {
                 "id": mid,
-                "text": f"Ask K-AI: {preview}",
+                "text": f"Ask Ai साथी: {preview}",
                 "icon": icon_logo,
                 "type": 70 if is_direct_shortcut else 100,
                 "relevance": 0.75 if is_direct_shortcut else 1.0,
-                "properties": {"subtext": "Open K-AI Side Drawer with this prompt"},
+                "properties": {"subtext": "Open Ai साथी Drawer with this prompt"},
             }
         )
     else:
         matches.append(
             {
                 "id": "kai_open_drawer",
-                "text": "Open K-AI Assistant Drawer",
+                "text": "Open Ai साथी",
                 "icon": icon_logo,
                 "type": 100,
                 "relevance": 0.95,
@@ -140,7 +140,7 @@ def build_matches(query: str) -> tuple[list[dict[str, Any]], dict[str, str]]:
         matches.append(
             {
                 "id": "kai_run_ocr",
-                "text": "K-AI Read Screen (OCR)",
+                "text": "Ai साथी Read Screen (OCR)",
                 "icon": "scanner",
                 "type": 100 if prompt_lower in ("ocr", "screen", "read screen") else 70,
                 "relevance": 1.0 if prompt_lower in ("ocr", "screen", "read screen") else 0.75,

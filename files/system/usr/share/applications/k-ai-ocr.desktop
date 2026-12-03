@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=K-AI Screen OCR
+Name=Ai साथी Screen OCR
 GenericName=On-Demand Screen Text Reader
 Comment=Read English and Hindi text from screen once and copy to clipboard (zero storage)
 Exec=/usr/bin/k-ai-ocr

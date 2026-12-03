@@ -120,6 +120,60 @@ try_build_panel_colorizer() {
         done
     fi
 
+    # Patch upstream Panel Colorizer QML binding loop, dropArea null return, and compact main.xml JSON
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "${PLASMOID_DIR}" <<'PYPATCH'
+import re, sys
+from pathlib import Path
+
+pdir = Path(sys.argv[1])
+main_qml = pdir / "contents/ui/main.qml"
+main_xml = pdir / "contents/config/main.xml"
+
+if main_qml.is_file():
+    src = main_qml.read_text(encoding="utf-8")
+    # 1. Break binding loop in property var configurationOverrides
+    loop_re = re.compile(
+        r"(if\s*\(\s*Plasmoid\.configuration\.configurationOverrides\s*!==\s*configStr\s*\)\s*\{\n"
+        r"([ \t]*))(Plasmoid\.configuration\.configurationOverrides\s*=\s*configStr;\n"
+        r"\2Plasmoid\.configuration\.writeConfig\(\);)"
+    )
+    if loop_re.search(src):
+        src = loop_re.sub(
+            lambda m: (
+                f"{m.group(1)}Qt.callLater(() => {{\n"
+                f"{m.group(2)}    Plasmoid.configuration.configurationOverrides = configStr;\n"
+                f"{m.group(2)}    Plasmoid.configuration.writeConfig();\n"
+                f"{m.group(2)}}});"
+            ),
+            src,
+            count=1,
+        )
+    else:
+        print("Notice: configurationOverrides patch pattern not found cleanly", file=sys.stderr)
+
+    # 2. Ensure dropArea returns null when no DropArea ancestor exists
+    drop_re = re.compile(
+        r"(property var dropArea:\s*\{[\s\S]*?while\s*\(candidate\)\s*\{[\s\S]*?candidate\s*=\s*candidate\.parent;\n"
+        r"([ \t]*)\}\n)([ \t]*\})"
+    )
+    if drop_re.search(src) and "return null;" not in (drop_re.search(src).group(1)):
+        src = drop_re.sub(lambda m: f"{m.group(1)}{m.group(2)}return null;\n{m.group(3)}", src, count=1)
+    else:
+        print("Notice: dropArea return-null patch pattern not matched or already patched", file=sys.stderr)
+
+    main_qml.write_text(src, encoding="utf-8")
+
+if main_xml.is_file():
+    xml_src = main_xml.read_text(encoding="utf-8")
+    xml_src = xml_src.replace(
+        '<default>{"overrides": {}, "associations":[]}</default>',
+        '<default>{"overrides":{},"associations":[]}</default>',
+    )
+    main_xml.write_text(xml_src, encoding="utf-8")
+PYPATCH
+    fi
+
     INSTALLED_SO="$(find_installed_plugin_so || true)"
     if [ -f "${PLASMOID_DIR}/metadata.json" ] && [ -n "${INSTALLED_SO}" ] && [ -f "${INSTALLED_SO}" ]; then
         if command -v strip >/dev/null 2>&1; then

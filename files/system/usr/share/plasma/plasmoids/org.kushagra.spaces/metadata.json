@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS Project"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Bottom-left floating virtual desktop Spaces switcher for Kushagra OS",
+        "EnabledByDefault": true,
+        "Icon": "preferences-desktop-virtual",
+        "Id": "org.kushagra.spaces",
+        "License": "GPL-3.0-or-later",
+        "Name": "Kushagra Spaces",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

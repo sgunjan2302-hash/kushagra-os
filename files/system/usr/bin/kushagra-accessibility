@@ -20,7 +20,8 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/kushagra-accessibility"
 ENV_D_DIR="${CONFIG_DIR}/environment.d"
 ENV_A11Y_FILE="${ENV_D_DIR}/90-kushagra-accessibility.conf"
-A11Y_STATE_FILE="${CONFIG_DIR}/kushagra-accessibility.conf"
+A11Y_STATE_FILE="${CONFIG_DIR}/kushagra/accessibility.conf"
+LEGACY_A11Y_STATE_FILE="${CONFIG_DIR}/kushagra-accessibility.conf"
 PREV_SCHEME_FILE="${STATE_DIR}/prev-colorscheme"
 KACCESSRC="${CONFIG_DIR}/kaccessrc"
 KWINRC="${CONFIG_DIR}/kwinrc"
@@ -141,7 +142,7 @@ ini_set() {
     mkdir -p "$(dirname "$file")"
 
     if command -v kwriteconfig6 >/dev/null 2>&1; then
-        kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value"
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file "$file" --group "$group" --key "$key" "$value"
     elif command -v python3 >/dev/null 2>&1; then
         python3 - "$file" "$group" "$key" "$value" <<'PYEOF'
 import configparser
@@ -179,7 +180,7 @@ ini_get() {
 
     if command -v kreadconfig6 >/dev/null 2>&1; then
         local val=""
-        val="$(kreadconfig6 --file "$file" --group "$group" --key "$key" --default "$default_val" 2>/dev/null || true)"
+        val="$(XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file "$file" --group "$group" --key "$key" --default "$default_val" 2>/dev/null || true)"
         printf '%s' "$val"
     elif command -v python3 >/dev/null 2>&1; then
         python3 - "$file" "$group" "$key" "$default_val" <<'PYEOF'
@@ -343,13 +344,18 @@ collect_state() {
     MAGNIFIER_ENABLED="false"
     [ "$MAGNIFIER_RAW" = "true" ] && MAGNIFIER_ENABLED="true"
 
-    HC_STATE_RAW="$(ini_get "$A11Y_STATE_FILE" "Accessibility" "HighContrast" "false")"
+    HC_STATE_RAW="$(ini_get "$A11Y_STATE_FILE" "Accessibility" "HighContrast" "")"
+    if [ -z "$HC_STATE_RAW" ] && [ -f "$LEGACY_A11Y_STATE_FILE" ]; then
+        HC_STATE_RAW="$(ini_get "$LEGACY_A11Y_STATE_FILE" "Accessibility" "HighContrast" "false")"
+    fi
+    [ -z "$HC_STATE_RAW" ] && HC_STATE_RAW="false"
     COLOR_SCHEME="$(ini_get "$KDEGLOBALS" "General" "ColorScheme" "")"
     if [ -z "$COLOR_SCHEME" ] && [ -f /etc/xdg/kdeglobals ]; then
-        COLOR_SCHEME="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "BreezeDark")"
+        COLOR_SCHEME="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraMicaDark")"
     fi
+    [ -z "$COLOR_SCHEME" ] && COLOR_SCHEME="KushagraMicaDark"
     HIGH_CONTRAST_ENABLED="false"
-    if [ "$HC_STATE_RAW" = "true" ] || [ "$COLOR_SCHEME" = "HighContrast" ]; then
+    if [ "$HC_STATE_RAW" = "true" ] || [[ "$COLOR_SCHEME" == *HC ]] || [ "$COLOR_SCHEME" = "HighContrast" ]; then
         HIGH_CONTRAST_ENABLED="true"
     fi
 
@@ -564,56 +570,65 @@ cmd_high_contrast() {
     local mode
     mode="$(normalize_on_off "$ARG_VAL")"
 
-    if [ "$mode" = "on" ]; then
+    local glass_bin="${KUSHAGRA_GLASS_TOGGLE_BIN:-$(dirname "$0")/kushagra-glass-toggle}"
+    [ -x "$glass_bin" ] || glass_bin="/usr/bin/kushagra-glass-toggle"
+
+    if [ -x "$glass_bin" ]; then
+        if [ "$mode" = "on" ]; then
+            "$glass_bin" off --high-contrast on >/dev/null 2>&1 || true
+        else
+            "$glass_bin" auto --high-contrast off >/dev/null 2>&1 || true
+        fi
+        rm -f "$LEGACY_A11Y_STATE_FILE" 2>/dev/null || true
+    elif [ "$mode" = "on" ]; then
         local cur_scheme=""
         cur_scheme="$(ini_get "$KDEGLOBALS" "General" "ColorScheme" "")"
         if [ -z "$cur_scheme" ] && [ -f /etc/xdg/kdeglobals ]; then
-            cur_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGlassDark")"
+            cur_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraMicaDark")"
         fi
+        [ -z "$cur_scheme" ] && cur_scheme="KushagraMicaDark"
         mkdir -p "$STATE_DIR"
-        if [ -n "$cur_scheme" ] && [ "$cur_scheme" != "BreezeDark" ] && [ "$cur_scheme" != "HighContrast" ]; then
+        if [ -n "$cur_scheme" ] && [[ "$cur_scheme" != *HC ]] && [ "$cur_scheme" != "HighContrast" ]; then
             printf '%s\n' "$cur_scheme" > "$PREV_SCHEME_FILE"
         fi
 
-        local target_scheme="BreezeDark"
-        if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-            if timeout 2 plasma-apply-colorscheme --list-schemes 2>/dev/null | grep -qw "HighContrast"; then
-                target_scheme="HighContrast"
-            fi
+        local target_scheme="KushagraMicaDarkHC"
+        local gtk_scheme="prefer-dark"
+        if [[ "$cur_scheme" == *Light* ]]; then
+            target_scheme="KushagraMicaLightHC"
+            gtk_scheme="prefer-light"
+        fi
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && has_graphical_session; then
             timeout 2 plasma-apply-colorscheme "$target_scheme" >/dev/null 2>&1 || true
         fi
         ini_set "$KDEGLOBALS" "General" "ColorScheme" "$target_scheme"
+        ini_set "$KDEGLOBALS" "KDE" "contrast" "7"
         ini_set "$A11Y_STATE_FILE" "Accessibility" "HighContrast" "true"
         ini_set "$KWINRC" "Plugins" "blurEnabled" "false"
         ini_set "$KWINRC" "Plugins" "kwin4_effect_translucencyEnabled" "false"
 
-        if [ -x /usr/bin/kushagra-glass-toggle ]; then
-            /usr/bin/kushagra-glass-toggle off >/dev/null 2>&1 || true
-        fi
-        if command -v gsettings >/dev/null 2>&1; then
+        if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
             timeout 2 gsettings set org.gnome.desktop.interface high-contrast true >/dev/null 2>&1 || true
-            timeout 2 gsettings set org.gnome.desktop.interface color-scheme "prefer-dark" >/dev/null 2>&1 || true
+            timeout 2 gsettings set org.gnome.desktop.interface color-scheme "$gtk_scheme" >/dev/null 2>&1 || true
         fi
         reconfigure_kwin
     else
-        local restore_scheme="KushagraGlassDark"
+        local restore_scheme="KushagraMicaDark"
         if [ -f "$PREV_SCHEME_FILE" ]; then
             local saved=""
             saved="$(tr -d '\r\n' < "$PREV_SCHEME_FILE" 2>/dev/null || true)"
             [ -n "$saved" ] && restore_scheme="$saved"
         elif [ -f /etc/xdg/kdeglobals ]; then
-            restore_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGlassDark")"
+            restore_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraMicaDark")"
         fi
 
-        if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && has_graphical_session; then
             timeout 2 plasma-apply-colorscheme "$restore_scheme" >/dev/null 2>&1 || true
         fi
         ini_set "$KDEGLOBALS" "General" "ColorScheme" "$restore_scheme"
+        ini_set "$KDEGLOBALS" "KDE" "contrast" "4"
         ini_set "$A11Y_STATE_FILE" "Accessibility" "HighContrast" "false"
-        if [ -x /usr/bin/kushagra-glass-toggle ]; then
-            /usr/bin/kushagra-glass-toggle auto >/dev/null 2>&1 || true
-        fi
-        if command -v gsettings >/dev/null 2>&1; then
+        if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
             timeout 2 gsettings set org.gnome.desktop.interface high-contrast false >/dev/null 2>&1 || true
         fi
         reconfigure_kwin

@@ -1,4 +1,5 @@
 [General]
+Order=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps
 count=4
 rules=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps
 

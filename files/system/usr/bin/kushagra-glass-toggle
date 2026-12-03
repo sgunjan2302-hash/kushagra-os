@@ -72,7 +72,7 @@ ini_set() {
     mkdir -p "$(dirname "${file}")"
 
     if command -v kwriteconfig6 >/dev/null 2>&1; then
-        kwriteconfig6 --file "${file}" --group "${group}" --key "${key}" "${value}"
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file "${file}" --group "${group}" --key "${key}" "${value}"
     elif command -v python3 >/dev/null 2>&1; then
         python3 - "${file}" "${group}" "${key}" "${value}" <<'PYEOF'
 import configparser
@@ -110,7 +110,7 @@ ini_get() {
 
     if command -v kreadconfig6 >/dev/null 2>&1; then
         local val
-        val="$(kreadconfig6 --file "${file}" --group "${group}" --key "${key}" --default "${default_val}" 2>/dev/null || true)"
+        val="$(XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file "${file}" --group "${group}" --key "${key}" --default "${default_val}" 2>/dev/null || true)"
         printf '%s' "${val}"
     elif command -v python3 >/dev/null 2>&1; then
         python3 - "${file}" "${group}" "${key}" "${default_val}" <<'PYEOF'
@@ -220,7 +220,7 @@ reconfigure_kwin() {
     local qdbus_bin=""
     local candidate
     for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
-        if command -v "${candidate}" >/dev/null 2>&1; then
+        if [ -x "${candidate}" ] || command -v "${candidate}" >/dev/null 2>&1; then
             qdbus_bin="${candidate}"
             break
         fi
@@ -253,6 +253,9 @@ apply_tint_settings() {
     kwinrc_set "Effect-blurplus" "BlurDecorations" "true"
     kwinrc_set "Effect-blurplus" "BlurDocks" "true"
     kwinrc_set "Effect-blurplus" "BlurMenus" "true"
+    kwinrc_set "Effect-blurplus" "ExcludeDecorations" "false"
+    kwinrc_set "Effect-blurplus" "ExcludeDocks" "false"
+    kwinrc_set "Effect-blurplus" "ExcludeMenus" "false"
     kwinrc_set "Effect-blurplus" "BlurStrength" "6"
     kwinrc_set "Effect-blurplus" "NoiseStrength" "2"
     kwinrc_set "Effect-blurplus" "DecorationBlurStrength" "6"
@@ -284,26 +287,81 @@ ensure_user_kwinrulesrc() {
     fi
 }
 
+repair_kwinrulesrc() {
+    ensure_user_kwinrulesrc
+    if ! command -v python3 >/dev/null 2>&1; then
+        return 0
+    fi
+    python3 - "${KWINRULESRC}" "${SYSTEM_KWINRULESRC}" <<'PYEOF'
+import configparser
+import os
+import sys
+
+user_path, sys_path = sys.argv[1:3]
+os.makedirs(os.path.dirname(user_path), exist_ok=True)
+
+ucp = configparser.ConfigParser(interpolation=None, strict=False)
+ucp.optionxform = str
+if os.path.exists(user_path):
+    with open(user_path, "r", encoding="utf-8", errors="replace") as fp:
+        ucp.read_file(fp)
+
+scp = configparser.ConfigParser(interpolation=None, strict=False)
+scp.optionxform = str
+if os.path.exists(sys_path):
+    with open(sys_path, "r", encoding="utf-8", errors="replace") as fp:
+        scp.read_file(fp)
+
+for sec in scp.sections():
+    if sec == "General":
+        continue
+    if not ucp.has_section(sec):
+        ucp.add_section(sec)
+        for k, v in scp.items(sec):
+            ucp.set(sec, k, v)
+
+if not ucp.has_section("General"):
+    ucp.add_section("General")
+
+ordered = []
+seen = set()
+
+def add_names(csv_text):
+    for item in csv_text.split(","):
+        name = item.strip()
+        if name and name not in seen and ucp.has_section(name):
+            seen.add(name)
+            ordered.append(name)
+
+for key_name in ("Order", "rules"):
+    if ucp.has_option("General", key_name):
+        add_names(ucp.get("General", key_name))
+
+for sec in scp.sections():
+    if sec != "General" and sec not in seen and ucp.has_section(sec):
+        seen.add(sec)
+        ordered.append(sec)
+
+for sec in ucp.sections():
+    if sec != "General" and sec not in seen and len(ucp.items(sec)) > 0:
+        seen.add(sec)
+        ordered.append(sec)
+
+csv = ",".join(ordered)
+ucp.set("General", "Order", csv)
+ucp.set("General", "rules", csv)
+ucp.set("General", "count", str(len(ordered)))
+
+with open(user_path, "w", encoding="utf-8", newline="\n") as fp:
+    ucp.write(fp, space_around_delimiters=False)
+PYEOF
+}
+
 apply_mica_opacity_rules() {
     local active_op="$1"
     local inactive_op="$2"
 
     ensure_user_kwinrulesrc
-    local cur_rules
-    cur_rules="$(ini_get "${KWINRULESRC}" "General" "rules" "")"
-    if [ -z "${cur_rules}" ]; then
-        ini_set "${KWINRULESRC}" "General" "count" "1"
-        ini_set "${KWINRULESRC}" "General" "rules" "kushagra-mica-apps"
-    elif [[ ",${cur_rules}," != *",kushagra-mica-apps,"* ]]; then
-        local next_rules="${cur_rules},kushagra-mica-apps"
-        local cur_count
-        cur_count="$(ini_get "${KWINRULESRC}" "General" "count" "0")"
-        if [[ "${cur_count}" =~ ^[0-9]+$ ]]; then
-            ini_set "${KWINRULESRC}" "General" "count" "$((cur_count + 1))"
-        fi
-        ini_set "${KWINRULESRC}" "General" "rules" "${next_rules}"
-    fi
-
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "Description" "Kushagra Mica: Native Qt and KDE workspace translucency"
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "blockcompositing" "false"
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "blockcompositingrule" "2"
@@ -315,6 +373,7 @@ apply_mica_opacity_rules() {
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclass" "^(dolphin|org\\\\.kde\\\\.dolphin|org\\\\.kde\\\\.konsole|systemsettings|kushagra-control-center)$"
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclasscomplete" "false"
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclassmatch" "3"
+    repair_kwinrulesrc
 }
 
 apply_glass_state() {
@@ -355,9 +414,9 @@ current_color_scheme() {
     local scheme=""
     scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
     if [ -z "${scheme}" ] && [ -f "${SYSTEM_KDEGLOBALS}" ]; then
-        scheme="$(ini_get "${SYSTEM_KDEGLOBALS}" "General" "ColorScheme" "KushagraGlassDark")"
+        scheme="$(ini_get "${SYSTEM_KDEGLOBALS}" "General" "ColorScheme" "KushagraMicaDark")"
     fi
-    printf '%s' "${scheme:-KushagraGlassDark}"
+    printf '%s' "${scheme:-KushagraMicaDark}"
 }
 
 apply_color_scheme_safe() {
@@ -367,17 +426,17 @@ apply_color_scheme_safe() {
         is_light=1
     fi
 
-    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; } && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
         timeout 3 plasma-apply-colorscheme "${scheme}" >/dev/null 2>&1 || true
     fi
 
     # Never write Union anywhere in kdeglobals; preserve Breeze LookAndFeelPackage + widgetStyle
     ini_set "${KDEGLOBALS}" "General" "ColorScheme" "${scheme}"
     if [ "${is_light}" -eq 1 ]; then
-        ini_set "${KDEGLOBALS}" "Icons" "Theme" "breeze"
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "$([ -d /usr/share/icons/Papirus-Light ] && echo Papirus-Light || echo breeze)"
         ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "org.kde.breeze.desktop"
     else
-        ini_set "${KDEGLOBALS}" "Icons" "Theme" "breeze-dark"
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "$([ -d /usr/share/icons/Papirus-Dark ] && echo Papirus-Dark || echo breeze-dark)"
         ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "org.kde.breezedark.desktop"
     fi
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
@@ -474,9 +533,13 @@ print_status() {
     contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.15")")"
     brightness="$(kwinrc_get "Effect-blurplus" "Brightness" "$([ "${tint}" = "clear" ] && echo "1.0" || echo "0.96")")"
     saturation="$(kwinrc_get "Effect-blurplus" "Saturation" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.15")")"
-    blur_decorations="$(kwinrc_get "Effect-blurplus" "BlurDecorations" "true")"
-    blur_docks="$(kwinrc_get "Effect-blurplus" "BlurDocks" "true")"
-    blur_menus="$(kwinrc_get "Effect-blurplus" "BlurMenus" "true")"
+    local excl_deco excl_dock excl_menu
+    excl_deco="$(kwinrc_get "Effect-blurplus" "ExcludeDecorations" "false")"
+    excl_dock="$(kwinrc_get "Effect-blurplus" "ExcludeDocks" "false")"
+    excl_menu="$(kwinrc_get "Effect-blurplus" "ExcludeMenus" "false")"
+    blur_decorations=$([ "${excl_deco}" = "true" ] && echo "false" || echo "true")
+    blur_docks=$([ "${excl_dock}" = "true" ] && echo "false" || echo "true")
+    blur_menus=$([ "${excl_menu}" = "true" ] && echo "false" || echo "true")
     reduce_transparency="$(read_reduce_transparency_pref)"
     high_contrast="$(read_high_contrast_pref)"
     color_scheme="$(current_color_scheme)"
@@ -610,9 +673,10 @@ Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--tint tinted|clear]
 Commands:
   on        Enable Liquid Glass blur (Contrast=1.15, BlurStrength=6, NoiseStrength=2, Translucency=off)
   off       Disable Liquid Glass blur (performance / low-RAM safe mode)
-  auto      Evaluate hardware guard (disables on < 3.5 GiB emergency RAM or sw-GPU)
-  force-on  Enable Liquid Glass blur and override hardware guard
-  status    Show current Liquid Glass state (add --json for machine-readable output)
+  auto         Evaluate hardware guard (disables on < 3.5 GiB emergency RAM or sw-GPU)
+  force-on     Enable Liquid Glass blur and override hardware guard
+  repair-rules Synchronize kwinrulesrc Order/rules/count & baseline Kushagra rules
+  status       Show current Liquid Glass state (add --json for machine-readable output)
 
 Options:
   --tint [tinted|clear]                  Switch blur contrast/saturation between tinted (1.15) and clear (1.02)
@@ -648,7 +712,7 @@ HIGH_CONTRAST_ARG=""
 while [ $# -gt 0 ]; do
     arg="$1"
     case "${arg}" in
-        on|off|auto|force-on|status)
+        on|off|auto|force-on|repair-rules|status)
             if [ -n "${ACTION}" ]; then
                 echo "ERROR: Multiple actions specified ('${ACTION}' and '${arg}')." >&2
                 usage >&2
@@ -737,6 +801,15 @@ if [ -z "${ACTION}" ]; then
 fi
 
 case "${ACTION}" in
+    repair-rules)
+        repair_kwinrulesrc
+        reconfigure_kwin
+        if [ "${JSON_OUTPUT}" -eq 1 ]; then
+            print_status 1
+        else
+            echo "[PASS] Synchronized kwinrulesrc Order, rules, count and baseline rules (${KWINRULESRC})."
+        fi
+        ;;
     on)
         if [ "${FORCE_FLAG}" -eq 1 ]; then
             write_mode_pref "force-on"

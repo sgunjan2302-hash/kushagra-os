@@ -61,17 +61,55 @@ def _bootc_status_json() -> dict:
     return json.loads(res.stdout)
 
 
+def _read_cmdline() -> str:
+    try:
+        return open("/proc/cmdline", "r", encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+
+
+def _read_os_release_version() -> str:
+    try:
+        for line in open("/etc/os-release", "r", encoding="utf-8", errors="replace"):
+            if line.startswith("OSTREE_VERSION="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
 def detect_layout() -> dict[str, object]:
     """Inspect active boot track, /boot and /efi mountpoints, and GPT partition info."""
     status = _bootc_status_json()
     booted = ((status.get("status") or {}).get("booted")) or {}
     composefs = booted.get("composefs")
+    cmdline = _read_cmdline()
+    cmdline_verity = _current_composefs_hex()
+    root_src = _findmnt_source("/")
+    is_livecd = bool(re.search(r"(?:^|\s)rd\.live\.image(?:\s|$)", cmdline))
+    has_composefs_runtime = bool(composefs) or (
+        not is_livecd
+        and os.path.isdir("/sysroot/composefs")
+        and (bool(cmdline_verity) or root_src.startswith("composefs:"))
+    )
     boot_src = _findmnt_source("/boot")
     efi_src = _findmnt_source("/efi")
     boot_fs = _findmnt_fstype("/boot")
     efi_fs = _findmnt_fstype("/efi")
 
-    is_sealed = bool(composefs) and bool(boot_src) and bool(efi_src) and boot_src != efi_src and boot_fs == "vfat" and efi_fs == "vfat"
+    is_sealed = (
+        has_composefs_runtime
+        and bool(boot_src)
+        and bool(efi_src)
+        and boot_src != efi_src
+        and boot_fs == "vfat"
+        and efi_fs == "vfat"
+    )
+    verity_val = (composefs or {}).get("verity", "") if isinstance(composefs, dict) else ""
+    if not verity_val and is_sealed:
+        verity_val = cmdline_verity
+    version_val = ((booted.get("image") or {}).get("version", "")) or (_read_os_release_version() if is_sealed else "")
+
     info: dict[str, object] = {
         "track": "sealed-xbootldr" if is_sealed else "standard-ostree",
         "sealed_handoff_needed": is_sealed,
@@ -79,9 +117,9 @@ def detect_layout() -> dict[str, object]:
         "efi_dev": efi_src,
         "boot_fs": boot_fs,
         "efi_fs": efi_fs,
-        "booted_verity": (composefs or {}).get("verity", "") if isinstance(composefs, dict) else "",
+        "booted_verity": verity_val,
         "booted_digest": ((booted.get("image") or {}).get("imageDigest", "")),
-        "booted_version": ((booted.get("image") or {}).get("version", "")),
+        "booted_version": version_val,
     }
     if is_sealed and boot_src and efi_src:
         b_disk, b_num, b_type = _lsblk_parent_and_part(boot_src)
@@ -97,27 +135,44 @@ def detect_layout() -> dict[str, object]:
     return info
 
 
-def _current_composefs_hex() -> str:
-    try:
-        cmdline = open("/proc/cmdline", "r", encoding="utf-8", errors="replace").read()
-    except OSError:
-        return ""
-    m = re.search(r"composefs(?:\.digest)?=(\S+)", cmdline)
+def _extract_composefs_hex(text: str) -> str:
+    m = re.search(r"composefs(?:\.digest)?=(\S+)", text)
     if not m:
         return ""
     val = m.group(1).strip()
     return val.split(":")[-1] if ":" in val else val
 
 
-def _pick_new_bls_entry(mount_root: str, cur_hex: str) -> tuple[str, str]:
-    candidates = sorted(glob.glob(os.path.join(mount_root, "loader", "entries.staged", "*.conf"))) + sorted(
-        glob.glob(os.path.join(mount_root, "loader", "entries", "*.conf"))
+def _current_composefs_hex() -> str:
+    return _extract_composefs_hex(_read_cmdline())
+
+
+def _collect_bls_hexes(mount_root: str) -> set[str]:
+    found: set[str] = set()
+    for conf_path in glob.glob(os.path.join(mount_root, "loader", "entries", "*.conf")):
+        try:
+            txt = open(conf_path, "r", encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        hx = _extract_composefs_hex(txt)
+        if hx:
+            found.add(hx)
+    return found
+
+
+def _pick_new_bls_entry(mount_root: str, known_hexes: set[str]) -> tuple[str, str]:
+    staged = sorted(glob.glob(os.path.join(mount_root, "loader", "entries.staged", "*.conf")))
+    entries = sorted(
+        glob.glob(os.path.join(mount_root, "loader", "entries", "*.conf")),
+        key=lambda p: os.path.getmtime(p),
+        reverse=True,
     )
-    for conf_path in candidates:
+    for conf_path in staged + entries:
         txt = open(conf_path, "r", encoding="utf-8", errors="replace").read()
-        if ("composefs=" in txt or "composefs.digest=" in txt) and (not cur_hex or cur_hex not in txt):
+        hx = _extract_composefs_hex(txt)
+        if hx and hx not in known_hexes:
             return conf_path, txt
-    raise RuntimeError(f"Could not find newly staged composefs BLS entry under {mount_root}/loader (cur_hex={cur_hex!r}).")
+    raise RuntimeError(f"Could not find newly staged composefs BLS entry under {mount_root}/loader (known_hexes={sorted(known_hexes)!r}).")
 
 
 def _rebuild_uki_from_bls(mount_root: str, conf_txt: str) -> str:
@@ -258,6 +313,7 @@ def run_sealed_upgrade(args: argparse.Namespace) -> int:
         env["SYSTEMD_RELAX_ESP_CHECKS"] = "1"
 
         cur_hex = _current_composefs_hex()
+        known_hexes: set[str] = {cur_hex} if cur_hex else set()
         swapped = False
         try:
             _run(["umount", "/efi"], check=True)
@@ -265,6 +321,7 @@ def run_sealed_upgrade(args: argparse.Namespace) -> int:
             swapped = True
             _set_gpt_types(efi_disk, efi_part, False, boot_disk, boot_part, ESP_GUID)
             _run(["mount", boot_dev, "/efi"], check=True)
+            known_hexes.update(_collect_bls_hexes("/efi"))
 
             print(f"[sealed-upgrade] Running: {' '.join(bootc_no_apply)}", flush=True)
             rc = subprocess.run(bootc_no_apply, env=env, check=False).returncode
@@ -277,7 +334,7 @@ def run_sealed_upgrade(args: argparse.Namespace) -> int:
             if os.path.isdir(staged_dir) and os.listdir(staged_dir):
                 subprocess.run(["bootc", "composefs-finalize-staged"], env=env, check=False)
 
-            conf_path, conf_txt = _pick_new_bls_entry("/efi", cur_hex)
+            conf_path, conf_txt = _pick_new_bls_entry("/efi", known_hexes)
             uki_out = _rebuild_uki_from_bls("/efi", conf_txt)
             print(f"[sealed-upgrade] Rebuilt Sealed UKI from {os.path.basename(conf_path)}: {uki_out}", flush=True)
 

@@ -30,10 +30,24 @@ record_fail() {
 # 1. bootc deployment status
 echo -n "Checking bootc deployment status... "
 if command -v bootc >/dev/null 2>&1; then
-    if bootc status >/dev/null 2>&1; then
+    bootc_out=""
+    if bootc_out="$(bootc status 2>&1)"; then
         record_pass "bootc is active and healthy"
     else
-        record_warn "bootc is installed but not currently running in an active deployment (likely LiveCD)"
+        bootc_err="$(printf '%s\n' "${bootc_out}" | sed -n '1p')"
+        if grep -qw "rd.live.image" /proc/cmdline 2>/dev/null; then
+            record_warn "bootc is installed (LiveCD session active; deployment inactive until install)"
+        elif grep -qE '(^| )composefs\.digest=' /proc/cmdline 2>/dev/null && [ -d /sysroot/composefs ]; then
+            if [ "$(id -u)" -ne 0 ]; then
+                record_warn "Sealed composefs deployment active; run with sudo for 'bootc status' inspection"
+            else
+                record_warn "Sealed composefs deployment active, but 'bootc status' returned an error (${bootc_err:-unknown}; XBOOTLDR requires bootc >= 1.17.5)"
+            fi
+        elif [ -f /run/ostree-booted ]; then
+            record_warn "OSTree deployment active, but 'bootc status' returned an error (${bootc_err:-unknown})"
+        else
+            record_warn "bootc is installed but not currently running in an active deployment (likely LiveCD)"
+        fi
     fi
 else
     record_fail "bootc command not found"
@@ -502,12 +516,14 @@ if [ -x "/usr/bin/kushagra-glass-toggle" ] \
     && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json" ] \
     && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json" ] \
     && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json" ] \
+    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces/settings.json" ] \
     && [ -x "/usr/libexec/kushagra-ux-migrate" ] \
     && [ -f "/etc/xdg/autostart/kushagra-ux-migrate.desktop" ] \
     && [ -f "/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml" ] \
     && [ -f "/usr/share/plasma/plasmoids/org.kushagra.statuspill/contents/ui/main.qml" ] \
     && [ -f "/usr/share/plasma/plasmoids/org.kushagra.searchpill/contents/ui/main.qml" ] \
     && [ -f "/usr/share/plasma/plasmoids/org.kushagra.welcome/contents/ui/main.qml" ] \
+    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.spaces/contents/ui/main.qml" ] \
     && grep -q '\[kushagra-mica-apps\]' /etc/xdg/kwinrulesrc 2>/dev/null \
     && /usr/bin/kushagra-glass-toggle status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("blur_strength")==6 and d.get("noise_strength")==2 and float(d.get("contrast",0)) in (1.02, 1.15) and d.get("blur_decorations") is True' 2>/dev/null; then
     record_pass "Mica schemes, kwinrulesrc, BlurStrength=6/Noise=2/BlurDecorations=true glass & Panel Colorizer presets verified"
@@ -517,16 +533,25 @@ fi
 
 # 33. v0.9.0: Option 5 Local AI Tuning (kargs, k-ai.slice, k-ai-gpu-profile & polkit)
 echo -n "Checking Option 5 AI tuning (kargs.d, k-ai.slice, k-ai-gpu-profile)... "
+polkit_rule_ok=0
+polkit_unreadable=0
+if [ -f "/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules" ]; then
+    polkit_rule_ok=1
+elif [ "$(id -u)" -ne 0 ] && [ -d "/etc/polkit-1/rules.d" ] && [ ! -r "/etc/polkit-1/rules.d" ]; then
+    polkit_unreadable=1
+fi
 if [ -f "/usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml" ] \
     && grep -q 'transparent_hugepage=madvise' /usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml 2>/dev/null \
     && grep -q 'amdgpu.lockup_timeout=600000' /usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml 2>/dev/null \
     && [ -f "/usr/lib/systemd/user/k-ai.slice" ] \
     && grep -q 'MemoryHigh=85%' /usr/lib/systemd/user/k-ai.slice 2>/dev/null \
     && grep -q 'Slice=k-ai.slice' /usr/lib/systemd/user/k-ai-engine.service 2>/dev/null \
-    && [ -f "/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules" ] \
+    && { [ "${polkit_rule_ok}" -eq 1 ] || [ "${polkit_unreadable}" -eq 1 ]; } \
     && [ -x "/usr/libexec/k-ai-gpu-profile" ] \
     && /usr/libexec/k-ai-gpu-profile status --json >/dev/null 2>&1; then
-    if grep -q 'transparent_hugepage=madvise' /proc/cmdline 2>/dev/null && grep -q 'amdgpu.lockup_timeout=600000' /proc/cmdline 2>/dev/null; then
+    if [ "${polkit_unreadable}" -eq 1 ]; then
+        record_warn "Option 5 AI kargs & slice ready; run with sudo to inspect root-only /etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules"
+    elif grep -q 'transparent_hugepage=madvise' /proc/cmdline 2>/dev/null && grep -q 'amdgpu.lockup_timeout=600000' /proc/cmdline 2>/dev/null; then
         record_pass "Option 5 AI kargs active on running kernel; k-ai.slice & k-ai-gpu-profile ready"
     else
         record_warn "Option 5 AI kargs staged in 20-kushagra-ai-tuning.toml (not active in current /proc/cmdline; reboot/bootc upgrade needed)"

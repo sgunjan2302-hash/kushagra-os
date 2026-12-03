@@ -7,33 +7,45 @@
       <stop offset="72%" stop-color="#53627D"/>
       <stop offset="100%" stop-color="#263D50"/>
     </linearGradient>
-    <radialGradient id="orbIce" cx="16%" cy="18%" r="44%">
-      <stop offset="0%" stop-color="#CBE0FF" stop-opacity="0.46"/>
-      <stop offset="54%" stop-color="#A8C5F0" stop-opacity="0.22"/>
+    <radialGradient id="orbIce" cx="16%" cy="18%" r="42%">
+      <stop offset="0%" stop-color="#CBE0FF" stop-opacity="0.43"/>
+      <stop offset="50%" stop-color="#A8C5F0" stop-opacity="0.20"/>
       <stop offset="100%" stop-color="#27344A" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="orbPeriwinkle" cx="78%" cy="24%" r="42%">
-      <stop offset="0%" stop-color="#C7CCFF" stop-opacity="0.36"/>
-      <stop offset="56%" stop-color="#9CA6DF" stop-opacity="0.16"/>
+    <radialGradient id="orbPeriwinkle" cx="78%" cy="24%" r="40%">
+      <stop offset="0%" stop-color="#C7CCFF" stop-opacity="0.34"/>
+      <stop offset="52%" stop-color="#9CA6DF" stop-opacity="0.15"/>
       <stop offset="100%" stop-color="#53627D" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="orbMist" cx="53%" cy="92%" r="44%">
-      <stop offset="0%" stop-color="#B4E0E6" stop-opacity="0.26"/>
-      <stop offset="56%" stop-color="#8BBBC4" stop-opacity="0.12"/>
+    <radialGradient id="orbMist" cx="53%" cy="92%" r="42%">
+      <stop offset="0%" stop-color="#B4E0E6" stop-opacity="0.24"/>
+      <stop offset="54%" stop-color="#8BBBC4" stop-opacity="0.10"/>
       <stop offset="100%" stop-color="#263D50" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="glassBlobSilver" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#DCEBFF" stop-opacity="0.22"/>
-      <stop offset="48%" stop-color="#AABEFF" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#BEE6EB" stop-opacity="0.08"/>
-    </linearGradient>
+    <radialGradient id="softBlobRight" cx="56%" cy="44%" r="50%">
+      <stop offset="0%" stop-color="#DCEBFF" stop-opacity="0.20"/>
+      <stop offset="48%" stop-color="#AABEFF" stop-opacity="0.12"/>
+      <stop offset="84%" stop-color="#BEE6EB" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#53627D" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="softBlobLeft" cx="46%" cy="54%" r="50%">
+      <stop offset="0%" stop-color="#CBE0FF" stop-opacity="0.12"/>
+      <stop offset="58%" stop-color="#9CB4E6" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#27344A" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="subtleGrain" width="48" height="48" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="11" r="0.9" fill="#FFFFFF" fill-opacity="0.022"/>
+      <circle cx="29" cy="6" r="0.8" fill="#E3EFFF" fill-opacity="0.018"/>
+      <circle cx="41" cy="24" r="1.0" fill="#FFFFFF" fill-opacity="0.020"/>
+      <circle cx="17" cy="36" r="0.8" fill="#CBE0FF" fill-opacity="0.018"/>
+      <circle cx="34" cy="42" r="0.9" fill="#FFFFFF" fill-opacity="0.016"/>
+    </pattern>
   </defs>
   <rect width="3840" height="2160" fill="url(#silverBase)"/>
   <rect width="3840" height="2160" fill="url(#orbIce)"/>
   <rect width="3840" height="2160" fill="url(#orbPeriwinkle)"/>
   <rect width="3840" height="2160" fill="url(#orbMist)"/>
-  <path d="M1380,480 C1620,60 2480,30 2840,360 C3220,710 3180,1440 2640,1680 C2100,1920 1440,1580 1290,1180 C1160,840 1200,790 1380,480 Z"
-        fill="url(#glassBlobSilver)" stroke="#E3EFFF" stroke-opacity="0.12" stroke-width="4"/>
-  <path d="M-120,1520 C700,1180 1480,1400 2220,1000 C2920,630 3420,860 3960,560 L3960,2160 L-120,2160 Z"
-        fill="#DCEBFF" fill-opacity="0.10"/>
+  <ellipse cx="2420" cy="960" rx="1160" ry="960" transform="rotate(-24 2420 960)" fill="url(#softBlobRight)"/>
+  <ellipse cx="640" cy="1660" rx="980" ry="780" transform="rotate(31 640 1660)" fill="url(#softBlobLeft)"/>
+  <rect width="3840" height="2160" fill="url(#subtleGrain)"/>
 </svg>

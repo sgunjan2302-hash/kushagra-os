@@ -203,6 +203,9 @@ lf_targets = (
         'files/system/etc/systemd/system/system-flatpak-setup.timer.d/10-skip-livecd.conf',
         'files/system/etc/systemd/system/bootloader-update.service.d/10-kushagra-live-guard.conf',
         'files/system/usr/share/ublue-os/just/60-custom.just',
+        'files/system/etc/xdg/breezerc',
+        'files/system/etc/xdg/kscreenlockerrc',
+        'files/system/etc/plasmalogin.conf.d/20-kushagra-branding.conf',
     ]
 )
 crlf_files = []
@@ -485,7 +488,7 @@ try:
     oobe_apply_txt = open('files/system/usr/share/kushagra-os/oobe/apply.py', 'r', encoding='utf-8').read()
     layout_sh_txt = open('files/system/usr/libexec/kushagra-apply-user-layout', 'r', encoding='utf-8').read()
     has_v021_oobe = (
-        'QQuickStyle.setStyle("Basic")' in oobe_main_txt
+        ('"QT_QUICK_CONTROLS_STYLE", "Basic"' in oobe_main_txt or 'QQuickStyle.setStyle("Basic")' in oobe_main_txt)
         and 'parent=engine' in oobe_main_txt
         and 'sync_fullscreen' in oobe_main_txt
         and '_is_real_screen' in oobe_main_txt
@@ -1907,7 +1910,7 @@ try:
     just_v9 = open('files/system/usr/share/ublue-os/just/60-custom.just', 'r', encoding='utf-8').read()
 
     has_v9_recipes = (
-        all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style'])
+        all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style', 'papirus-icon-theme', 'papirus-icon-theme-dark', 'papirus-icon-theme-light'])
         and '10-build-panel-colorizer.sh' in recipe_v9
         and '11-fix-distrobox-podman6.sh' in recipe_v9
         and 'PRETTY_NAME: "Kushagra OS 45 (v0.9.0)"' in recipe_v9
@@ -1937,7 +1940,7 @@ try:
             ET.fromstring(open(f'files/system/usr/share/wallpapers/{w}/contents/images/3840x2160.svg', 'r', encoding='utf-8').read())
 
     ET.fromstring(font_conf)
-    for preset in ['Kushagra-TopHud', 'Kushagra-FloatingDock', 'Kushagra-DockedBar']:
+    for preset in ['Kushagra-TopHud', 'Kushagra-FloatingDock', 'Kushagra-DockedBar', 'Kushagra-Spaces']:
         pj = _json_v9.loads(open(f'files/system/etc/skel/.config/panel-colorizer/presets/{preset}/settings.json', 'r', encoding='utf-8').read())
         gs = pj.get('globalSettings', {})
         assert 'nativePanel' in gs and 'stockPanelSettings' in gs, f'{preset} missing nativePanel/stockPanelSettings in globalSettings'
@@ -1947,6 +1950,13 @@ try:
         for s in ['KushagraMicaDark', 'KushagraMicaLight', 'KushagraMicaDarkHC', 'KushagraMicaLightHC']
     )
 
+    kwin_xdg = open('files/system/etc/xdg/kwinrc', 'r', encoding='utf-8').read()
+    breezerc_v9 = open('files/system/etc/xdg/breezerc', 'r', encoding='utf-8').read()
+    lock_v9 = open('files/system/etc/xdg/kscreenlockerrc', 'r', encoding='utf-8').read()
+    greeter_v9 = open('files/system/etc/plasmalogin.conf.d/20-kushagra-branding.conf', 'r', encoding='utf-8').read()
+    tophud_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    statuspill_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.statuspill/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    welcome_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.welcome/contents/ui/main.qml', 'r', encoding='utf-8').read()
     mac_non_comment = "\n".join(
         ln for ln in mac_js.splitlines() if not ln.lstrip().startswith("//")
     )
@@ -1958,12 +1968,21 @@ try:
     has_v9_ux = (
         wp_ok and mica_schemes_ok
         and 'v8.2.0' in colorizer_hook and 'luisbocanegra.panel.colorizer' in colorizer_hook
+        and 'Qt.callLater' in colorizer_hook and 'return null;' in colorizer_hook
         and 'copr' not in colorizer_non_comment.lower()
         and 'Inter' in font_conf and 'Noto Sans Devanagari' in font_conf
-        and 'SingleClick=false' in kdeglobals_v9 and 'union' not in kdeglobals_v9.lower()
+        and 'SingleClick=false' in kdeglobals_v9 and 'Papirus-Dark' in kdeglobals_v9 and 'union' not in kdeglobals_v9.lower()
+        and 'OutlineEnabled=true' in breezerc_v9 and 'OutlineIntensity' not in breezerc_v9
+        and 'KushagraAurora' in lock_v9 and 'KushagraAurora' in greeter_v9 and 'autologin' not in greeter_v9.lower()
         and '[kushagra-mica-apps]' in rules_v9 and 'opacityactive=100' in rules_v9
+        and 'ExcludeDocks=false' in kwin_xdg and 'scaleEnabled=true' in kwin_xdg and 'AnimationDurationFactor=0.9' in kwin_xdg
+        and 'org.kde.plasma.private.mpris' in tophud_qml and 'PlayPause()' in tophud_qml
+        and 'systemctl --user is-active' in statuspill_qml and '11435' not in statuspill_qml and 'k-ai-engine status' not in statuspill_qml
+        and '/usr/bin/k-ai-drawer' in welcome_qml and '/usr/bin/kushagra-control-center' in welcome_qml
         and 'org.kde.plasma.appmenu' not in mac_non_comment
         and 'luisbocanegra.panel.colorizer' in mac_js
+        and 'org.kushagra.spaces' in mac_js
+        and os.path.exists('files/system/usr/share/plasma/plasmoids/org.kushagra.spaces/contents/ui/main.qml')
         and 'kushagra-control-center.desktop' in mac_js
         and 'kushagra-control-center.desktop' in win11_js
         and 'mac-glass' in ui_mode_raw and 'windows-11' in ui_mode_raw
@@ -2012,20 +2031,28 @@ try:
     compat_shim = open('files/system/usr/libexec/kushagra-podman-compat-bin/podman', 'r', encoding='utf-8').read()
     compat_hook = open('files/scripts/11-fix-distrobox-podman6.sh', 'r', encoding='utf-8').read()
     sealed_v9 = open('files/system/usr/share/kushagra-os/installer/sealed_deploy.py', 'r', encoding='utf-8').read()
+    sealed_upg_v9 = open('files/system/usr/bin/kushagra-sealed-upgrade', 'r', encoding='utf-8').read()
     has_v9_compat = (
         'container_manager="podman"' in dbx_conf
         and ':ro,rslave' in compat_sh and 'strip_compat_bin_from_path' in compat_sh
         and '/usr/libexec/kushagra-podman-compat' in compat_shim
         and 'KUSHAGRA_DISTROBOX_COMPAT_WRAPPER' in compat_hook
+        and 'distrobox_path="' in compat_hook
         and 'efibootmgr' in sealed_v9 and '_resolve_esp_disk_and_part' in sealed_v9
+        and '_collect_bls_hexes' in sealed_upg_v9
+        and os.path.exists('files/system/usr/lib/systemd/user/grub-boot-success.service.d/10-sealed-boot-guard.conf')
+        and os.path.exists('files/system/usr/lib/systemd/system-preset/80-kushagra-desktop.preset')
     )
 
     has_v9_gates = (
         'kushagra-ui-mode' in tuning_v9 and 'kushagra-control-center' in tuning_v9
         and 'kushagra-ai-bench' in tuning_v9 and 'kushagra-podman-compat' in tuning_v9
+        and 'Kushagra-Spaces' in tuning_v9 and 'org.kushagra.spaces' in tuning_v9
+        and 'NetworkManager-wait-online.service' in tuning_v9
         and 'org.kde.dolphin.desktop' in tuning_v9 and 'Name=Files' in tuning_v9
         and 'kushagra-ui-mode' in hc_v9 and 'kushagra-control-center' in hc_v9
         and 'kushagra-ai-bench' in hc_v9 and 'kushagra-podman-compat' in hc_v9
+        and 'composefs\\.digest=' in hc_v9 and 'Kushagra-Spaces' in hc_v9
         and all(r in just_v9 for r in ['ui-mode *ARGS:', 'control-center *ARGS:', 'ai-bench *ARGS:', 'containers-compat-check *ARGS:'])
         and os.path.exists('tests/e2e_v090_rc.py')
         and os.path.exists('CHANGELOG.md')
@@ -2035,6 +2062,7 @@ try:
     v9_shell_true = []
     for vp in [
         'files/system/usr/share/kushagra-os/control-center/main.py',
+        'files/system/usr/share/kushagra-os/kai/main.py',
         'files/system/usr/libexec/k-ai-gpu-profile',
         'files/system/usr/bin/kushagra-ai-bench',
         'files/system/usr/share/kushagra-os/installer/sealed_deploy.py',

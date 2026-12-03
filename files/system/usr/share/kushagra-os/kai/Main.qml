@@ -12,16 +12,40 @@ Window {
     minimumHeight: 440
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
-    title: "K-AI Assistant"
+    title: "Ai साथी"
 
     property bool isHindi: kaiBackend.isHindi
+    property bool isLight: kaiBackend.isLightTheme
     property bool showKeyModal: false
     property bool showApiKeyText: false
+    property string suggestMode: ""
+    property var suggestItems: []
+    property int suggestIndex: 0
+
+    readonly property color textPrimary: isLight ? "#0F172A" : "#FFFFFF"
+    readonly property color textSecondary: isLight ? "#334155" : "#CBD5E1"
+    readonly property color textMuted: isLight ? "#475569" : "#94A3B8"
+    readonly property color frameBg: isLight ? "#F2F4F7FC" : "#E80B1120"
+    readonly property color frameBorder: isLight ? "#330F172A" : "#38FFFFFF"
+    readonly property color panelBg: isLight ? "#E6FFFFFF" : "#D90F172A"
+    readonly property color cardSurface: isLight ? "#0C0F172A" : "#14FFFFFF"
+    readonly property color cardBorder: isLight ? "#220F172A" : "#2DFFFFFF"
+    readonly property color modalBg: isLight ? "#FAFFFFFF" : "#F50B1120"
+    readonly property color accentColor: isLight ? "#C2410C" : "#FF9933"
+
+    onVisibleChanged: {
+        if (visible) {
+            enterAnim.restart()
+        }
+    }
 
     Shortcut {
         sequence: "Escape"
         onActivated: {
-            if (root.showKeyModal) {
+            if (root.suggestMode.length > 0) {
+                root.suggestMode = ""
+                root.suggestItems = []
+            } else if (root.showKeyModal) {
                 root.showKeyModal = false
             } else {
                 Qt.quit()
@@ -29,10 +53,78 @@ Window {
         }
     }
 
-    palette.windowText: "#FFFFFF"
-    palette.text: "#FFFFFF"
-    palette.buttonText: "#FFFFFF"
-    palette.button: "#1E293B"
+    palette.windowText: root.textPrimary
+    palette.text: root.textPrimary
+    palette.buttonText: root.textPrimary
+    palette.button: root.isLight ? "#E2E8F0" : "#1E293B"
+    palette.base: root.isLight ? "#FFFFFF" : "#0F172A"
+
+    readonly property var slashCatalog: [
+        { "insert": "/health", "label": "/health", "desc": "System health diagnostics" },
+        { "insert": "/glass ", "label": "/glass [status|on|off]", "desc": "Toggle or inspect Liquid Glass" },
+        { "insert": "/win11", "label": "/win11", "desc": "Switch desktop to Windows 11 layout" },
+        { "insert": "/macglass", "label": "/macglass", "desc": "Switch desktop to Mac Glass layout" },
+        { "insert": "/docs", "label": "/docs", "desc": "Enable Ask My Docs & list ~/Documents" },
+        { "insert": "/rag_reindex incremental", "label": "/rag_reindex incremental", "desc": "Update local RAG document index" },
+        { "insert": "/voice_model_pull recommended", "label": "/voice_model_pull recommended", "desc": "Install offline Hindi/English voice" },
+        { "insert": "/dns status", "label": "/dns status", "desc": "Inspect Quad9 encrypted DNS" }
+    ]
+
+    function updateSuggestPopup(txt) {
+        var beforeCursor = (txt || "").slice(0, promptInput.cursorPosition);
+        if (beforeCursor.indexOf("/") === 0 && beforeCursor.indexOf(" ") === -1) {
+            var q = beforeCursor.toLowerCase();
+            var hits = [];
+            for (var i = 0; i < root.slashCatalog.length; i++) {
+                var item = root.slashCatalog[i];
+                if (item.insert.toLowerCase().indexOf(q) === 0 || item.label.toLowerCase().indexOf(q) !== -1) {
+                    hits.push({ "kind": "slash", "insert": item.insert, "label": item.label, "desc": item.desc, "path": "" });
+                }
+            }
+            root.suggestMode = hits.length > 0 ? "slash" : "";
+            root.suggestItems = hits;
+            root.suggestIndex = 0;
+            return;
+        }
+        var atMatch = beforeCursor.match(/(?:^|\s)@([^\s]*)$/);
+        if (atMatch) {
+            var dq = atMatch[1] || "";
+            var docs = kaiBackend.listLocalDocs(dq);
+            var out = [];
+            for (var j = 0; j < docs.length; j++) {
+                out.push({ "kind": "at", "insert": "", "label": "📄 " + docs[j].name, "desc": docs[j].rel, "path": docs[j].path });
+            }
+            root.suggestMode = out.length > 0 ? "at" : "";
+            root.suggestItems = out;
+            root.suggestIndex = 0;
+            return;
+        }
+        root.suggestMode = "";
+        root.suggestItems = [];
+    }
+
+    function applySuggestion(idx) {
+        if (idx < 0 || idx >= root.suggestItems.length) return;
+        var item = root.suggestItems[idx];
+        var curPos = promptInput.cursorPosition;
+        var fullTxt = promptInput.text;
+        var before = fullTxt.slice(0, curPos);
+        var after = fullTxt.slice(curPos);
+        if (item.kind === "slash") {
+            promptInput.text = item.insert + after;
+            promptInput.cursorPosition = item.insert.length;
+        } else {
+            kaiBackend.attachDocument(item.path);
+            var replaced = before.replace(/(?:^|\s)@([^\s]*)$/, function(m) {
+                return m.charAt(0) === "@" ? "" : " ";
+            });
+            promptInput.text = replaced + after;
+            promptInput.cursorPosition = replaced.length;
+        }
+        root.suggestMode = "";
+        root.suggestItems = [];
+        promptInput.forceActiveFocus();
+    }
 
     component GlassButton: Button {
         id: btnControl
@@ -47,17 +139,20 @@ Window {
             radius: 9
             color: {
                 if (!btnControl.enabled) {
-                    return btnControl.highlighted ? "#33FF9933" : "#10FFFFFF"
+                    return btnControl.highlighted ? "#33FF9933" : (root.isLight ? "#0C0F172A" : "#10FFFFFF")
                 }
                 if (btnControl.highlighted) {
                     return btnControl.down ? "#D97706" : (btnControl.hovered ? "#FFA94D" : "#FF9933")
                 }
+                if (root.isLight) {
+                    return btnControl.down ? "#240F172A" : (btnControl.hovered ? "#180F172A" : "#0D0F172A")
+                }
                 return btnControl.down ? "#30FFFFFF" : (btnControl.hovered ? "#24FFFFFF" : "#15FFFFFF")
             }
             border.color: {
-                if (!btnControl.enabled) return "#20FFFFFF"
-                if (btnControl.highlighted) return btnControl.activeFocus ? "#FFFFFF" : "#FF9933"
-                return btnControl.activeFocus ? "#FF9933" : "#30FFFFFF"
+                if (!btnControl.enabled) return root.isLight ? "#180F172A" : "#20FFFFFF"
+                if (btnControl.highlighted) return btnControl.activeFocus ? root.textPrimary : "#FF9933"
+                return btnControl.activeFocus ? root.accentColor : (root.isLight ? "#280F172A" : "#30FFFFFF")
             }
             border.width: 1
         }
@@ -67,8 +162,8 @@ Window {
             font.pixelSize: 12
             font.weight: btnControl.highlighted ? Font.Bold : Font.Medium
             color: {
-                if (!btnControl.enabled) return "#64748B"
-                return btnControl.highlighted ? "#060913" : "#F8FAFC"
+                if (!btnControl.enabled) return root.textMuted
+                return btnControl.highlighted ? "#060913" : root.textPrimary
             }
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -171,6 +266,10 @@ Window {
                 promptInput.forceActiveFocus()
             }
         }
+
+        function onShowTriggered() {
+            enterAnim.restart()
+        }
     }
 
     // Main frosted-glass side drawer surface
@@ -178,19 +277,29 @@ Window {
         id: glassFrame
         anchors.fill: parent
         radius: 18
-        color: "#E80B1120"
-        border.color: "#38FFFFFF"
+        color: root.frameBg
+        border.color: root.frameBorder
         border.width: 1
         clip: true
+        transform: Translate {
+            id: drawerSlide
+            x: 0
+        }
 
-        // Subtle Kushagra dark-glass ambient glow
+        ParallelAnimation {
+            id: enterAnim
+            NumberAnimation { target: drawerSlide; property: "x"; from: 26; to: 0; duration: 200; easing.type: Easing.OutCubic }
+            NumberAnimation { target: glassFrame; property: "opacity"; from: 0.25; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
+        }
+
+        // Subtle Kushagra glass ambient glow
         Rectangle {
             anchors.fill: parent
             radius: 18
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#220F172A" }
-                GradientStop { position: 0.5; color: "#00060913" }
-                GradientStop { position: 1.0; color: "#33060913" }
+                GradientStop { position: 0.0; color: root.isLight ? "#2493C5FD" : "#220F172A" }
+                GradientStop { position: 0.5; color: root.isLight ? "#08FFFFFF" : "#00060913" }
+                GradientStop { position: 1.0; color: root.isLight ? "#18CBD5E1" : "#33060913" }
             }
         }
 
@@ -222,10 +331,9 @@ Window {
                     Layout.fillWidth: true
                     implicitHeight: 32
 
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton
-                        onPressed: root.startSystemMove()
+                    DragHandler {
+                        target: null
+                        onActiveChanged: if (active) root.startSystemMove()
                     }
 
                     RowLayout {
@@ -243,14 +351,14 @@ Window {
                         ColumnLayout {
                             spacing: 0
                             Text {
-                                text: root.isHindi ? "K-AI सहायक" : "K-AI Assistant"
-                                color: "#FFFFFF"
+                                text: "Ai साथी"
+                                color: root.textPrimary
                                 font.pixelSize: 15
                                 font.weight: Font.Bold
                             }
                             Text {
                                 text: isPreviewMode ? "Kushagra OS • Preview" : "Kushagra OS • Wayland"
-                                color: "#94A3B8"
+                                color: root.textMuted
                                 font.pixelSize: 10
                             }
                         }
@@ -290,8 +398,8 @@ Window {
                 Layout.fillWidth: true
                 implicitHeight: statusCol.implicitHeight + 16
                 radius: 12
-                color: "#D90F172A"
-                border.color: "#2EFFFFFF"
+                color: root.panelBg
+                border.color: root.cardBorder
                 border.width: 1
 
                 ColumnLayout {
@@ -315,7 +423,7 @@ Window {
                                 if (kaiBackend.tierNum === 1) return "#2238BDF8"
                                 if (kaiBackend.tierNum === 2) return "#22138808"
                                 if (kaiBackend.tierNum === 3) return "#22FF9933"
-                                return "#22FFFFFF"
+                                return root.cardSurface
                             }
                             border.color: {
                                 if (kaiBackend.tierNum === 1) return "#38BDF8"
@@ -329,7 +437,7 @@ Window {
                                 id: tierLbl
                                 anchors.centerIn: parent
                                 text: kaiBackend.tierBadge
-                                color: "#FFFFFF"
+                                color: root.textPrimary
                                 font.pixelSize: 11
                                 font.weight: Font.DemiBold
                             }
@@ -340,7 +448,7 @@ Window {
                             Layout.fillWidth: true
                             radius: 8
                             implicitHeight: 24
-                            color: "#14FFFFFF"
+                            color: root.cardSurface
                             border.color: kaiBackend.engineOnline ? "#4422C55E" : "#44F59E0B"
                             border.width: 1
 
@@ -360,7 +468,7 @@ Window {
                                 Text {
                                     Layout.fillWidth: true
                                     text: kaiBackend.engineStatusText
-                                    color: "#E2E8F0"
+                                    color: root.textSecondary
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
                                 }
@@ -386,8 +494,8 @@ Window {
                             Layout.fillWidth: true
                             radius: 7
                             implicitHeight: 22
-                            color: "#12FFFFFF"
-                            border.color: kaiBackend.voiceOnline ? (kaiBackend.voiceAsrReady ? "#4422C55E" : "#44F59E0B") : "#28FFFFFF"
+                            color: root.cardSurface
+                            border.color: kaiBackend.voiceOnline ? (kaiBackend.voiceAsrReady ? "#4422C55E" : "#44F59E0B") : root.cardBorder
                             border.width: 1
 
                             Text {
@@ -396,7 +504,7 @@ Window {
                                 anchors.rightMargin: 7
                                 verticalAlignment: Text.AlignVCenter
                                 text: kaiBackend.voiceStatusText
-                                color: kaiBackend.voiceOnline ? "#CBD5E1" : "#94A3B8"
+                                color: kaiBackend.voiceOnline ? root.textSecondary : root.textMuted
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                             }
@@ -406,8 +514,8 @@ Window {
                             Layout.fillWidth: true
                             radius: 7
                             implicitHeight: 22
-                            color: "#12FFFFFF"
-                            border.color: kaiBackend.ragOnline ? "#4438BDF8" : "#28FFFFFF"
+                            color: root.cardSurface
+                            border.color: kaiBackend.ragOnline ? "#4438BDF8" : root.cardBorder
                             border.width: 1
 
                             Text {
@@ -416,7 +524,7 @@ Window {
                                 anchors.rightMargin: 7
                                 verticalAlignment: Text.AlignVCenter
                                 text: kaiBackend.ragStatusText
-                                color: kaiBackend.ragOnline ? "#CBD5E1" : "#94A3B8"
+                                color: kaiBackend.ragOnline ? root.textSecondary : root.textMuted
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                             }
@@ -436,7 +544,7 @@ Window {
                                   : (root.isHindi
                                      ? "स्थानीय इंजन बंद है — 'Start' दबाएं या Cloud Key सेट करें"
                                      : "Local engine offline — start service or add Cloud API key")
-                            color: kaiBackend.engineOnline ? "#94A3B8" : "#FBBF24"
+                            color: kaiBackend.engineOnline ? root.textMuted : (root.isLight ? "#B45309" : "#FBBF24")
                             font.pixelSize: 10
                             elide: Text.ElideRight
                         }
@@ -458,8 +566,8 @@ Window {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 radius: 14
-                color: "#0CFFFFFF"
-                border.color: "#20FFFFFF"
+                color: root.isLight ? "#B8FFFFFF" : "#0CFFFFFF"
+                border.color: root.cardBorder
                 border.width: 1
                 clip: true
 
@@ -474,9 +582,9 @@ Window {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         text: root.isHindi
-                              ? "नमस्ते! मैं K-AI हूँ।"
-                              : "Namaste! I am K-AI."
-                        color: "#FFFFFF"
+                              ? "नमस्ते! मैं Ai साथी हूँ।"
+                              : "Namaste! I am Ai साथी."
+                        color: root.textPrimary
                         font.pixelSize: 17
                         font.weight: Font.Bold
                     }
@@ -486,10 +594,42 @@ Window {
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.WordWrap
                         text: root.isHindi
-                              ? "हिन्दी, Hinglish या English में लिखें या बोलें। 'Ask My Docs' चालू करके ~/Documents व ~/Notes से संदर्भ पाएं।"
-                              : "Ask or speak in English, Hindi, or Hinglish. Toggle 'Ask My Docs' for cited answers from ~/Documents & ~/Notes."
-                        color: "#94A3B8"
+                              ? "हिन्दी, Hinglish या English में लिखें। `@` से दस्तावेज़ जोड़ें या `/` से कमांड चुनें।"
+                              : "Ask in English, Hindi, or Hinglish. Type `@` to attach a doc or `/` for quick commands."
+                        color: root.textMuted
                         font.pixelSize: 12
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 6
+
+                        Repeater {
+                            model: root.isHindi
+                                   ? ["सिस्टम हेल्थ जांचें", "Mac Glass लेआउट लगाएं", "ऑफ़लाइन वॉइस मदद"]
+                                   : ["Run system health check", "Switch to Mac Glass layout", "How do Spaces work?"]
+                            delegate: Button {
+                                required property string modelData
+                                implicitHeight: 26
+                                leftPadding: 10
+                                rightPadding: 10
+                                hoverEnabled: true
+                                text: modelData
+                                onClicked: kaiBackend.submitMessage(modelData)
+                                background: Rectangle {
+                                    radius: 13
+                                    color: parent.hovered ? "#28FF9933" : root.cardSurface
+                                    border.color: parent.hovered ? root.accentColor : root.cardBorder
+                                }
+                                contentItem: Text {
+                                    text: parent.text
+                                    color: root.textSecondary
+                                    font.pixelSize: 11
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -520,13 +660,16 @@ Window {
                             id: bubbleRect
                             visible: model.msgType === "chat"
                             property var citedSources: root.parseCitations(model.citationsJson)
-                            width: Math.min(rowDelegate.width - 14, Math.max(165, Math.max(naturalWidthProbe.implicitWidth + 28, citedSources.length > 0 ? 290 : 0)))
+                            width: Math.min(rowDelegate.width - 24, Math.max(165, Math.max(naturalWidthProbe.implicitWidth + 28, citedSources.length > 0 ? 290 : 0)))
                             anchors.right: model.role === "user" ? parent.right : undefined
+                            anchors.rightMargin: model.role === "user" ? 10 : 0
                             anchors.left: model.role !== "user" ? parent.left : undefined
                             implicitHeight: msgCol.implicitHeight + 18
                             radius: 12
-                            color: model.role === "user" ? "#2BFF9933" : "#18FFFFFF"
-                            border.color: model.role === "user" ? "#66FF9933" : "#2DFFFFFF"
+                            color: model.role === "user"
+                                ? (root.isLight ? "#22FF9933" : "#2BFF9933")
+                                : (root.isLight ? "#EEFFFFFF" : "#18FFFFFF")
+                            border.color: model.role === "user" ? "#66FF9933" : root.cardBorder
                             border.width: 1
 
                             Text {
@@ -552,10 +695,36 @@ Window {
                                         Layout.fillWidth: true
                                         text: model.role === "user"
                                               ? (root.isHindi ? "आप" : "You")
-                                              : (model.streaming ? "K-AI • ..." : "K-AI")
-                                        color: model.role === "user" ? "#FFBD73" : "#34D399"
+                                              : (model.streaming ? "Ai साथी • ..." : "Ai साथी")
+                                        color: model.role === "user"
+                                            ? (root.isLight ? "#9A3412" : "#FFBD73")
+                                            : (root.isLight ? "#047857" : "#34D399")
                                         font.pixelSize: 10
                                         font.weight: Font.Bold
+                                    }
+
+                                    GlassButton {
+                                        id: copyMsgBtn
+                                        property bool copied: false
+                                        visible: !model.streaming && model.text.length > 0
+                                        text: copied ? "✓" : "📋"
+                                        implicitHeight: 20
+                                        implicitWidth: 28
+                                        leftPadding: 2
+                                        rightPadding: 2
+                                        topPadding: 0
+                                        bottomPadding: 0
+                                        onClicked: {
+                                            if (kaiBackend.copyToClipboard(model.text)) {
+                                                copyMsgBtn.copied = true
+                                                copyResetTimer.restart()
+                                            }
+                                        }
+                                        Timer {
+                                            id: copyResetTimer
+                                            interval: 1400
+                                            onTriggered: copyMsgBtn.copied = false
+                                        }
                                     }
 
                                     GlassButton {
@@ -576,10 +745,12 @@ Window {
                                     id: msgEdit
                                     Layout.fillWidth: true
                                     readOnly: true
+                                    cursorVisible: false
                                     selectByMouse: true
                                     wrapMode: TextEdit.Wrap
+                                    textFormat: (model.role === "assistant" && !model.streaming) ? TextEdit.MarkdownText : TextEdit.PlainText
                                     text: model.text
-                                    color: "#F8FAFC"
+                                    color: root.textPrimary
                                     selectionColor: "#66FF9933"
                                     font.pixelSize: 13
                                 }
@@ -629,7 +800,7 @@ Window {
                             width: rowDelegate.width
                             implicitHeight: noticeTxt.implicitHeight + 16
                             radius: 10
-                            color: model.cardOk ? "#1A138808" : "#22EF4444"
+                            color: model.cardOk ? (root.isLight ? "#1F16A34A" : "#1A138808") : (root.isLight ? "#20DC2626" : "#22EF4444")
                             border.color: model.cardOk ? "#5522C55E" : "#66EF4444"
                             border.width: 1
 
@@ -641,7 +812,7 @@ Window {
                                 anchors.margins: 8
                                 wrapMode: Text.WordWrap
                                 text: model.text
-                                color: model.cardOk ? "#BBF7D0" : "#FECACA"
+                                color: model.cardOk ? (root.isLight ? "#14532D" : "#BBF7D0") : (root.isLight ? "#7F1D1D" : "#FECACA")
                                 font.pixelSize: 11
                             }
                         }
@@ -653,7 +824,7 @@ Window {
                             width: rowDelegate.width
                             implicitHeight: cardCol.implicitHeight + 22
                             radius: 13
-                            color: "#EB0F172A"
+                            color: root.panelBg
                             border.color: {
                                 if (model.cardStatus === "completed") return "#22C55E"
                                 if (model.cardStatus === "failed") return "#EF4444"
@@ -686,7 +857,7 @@ Window {
                                             id: badgeLbl
                                             anchors.centerIn: parent
                                             text: root.isHindi ? "कार्रवाई पुष्टि" : "ACTION CONFIRMATION"
-                                            color: "#FFBD73"
+                                            color: root.isLight ? "#9A3412" : "#FFBD73"
                                             font.pixelSize: 10
                                             font.weight: Font.Bold
                                         }
@@ -716,7 +887,7 @@ Window {
                                                 if (model.cardStatus === "cancelled") return root.isHindi ? "रद्द" : "Cancelled"
                                                 return root.isHindi ? "अनुमति प्रतीक्षित" : "Needs Approval"
                                             }
-                                            color: "#F8FAFC"
+                                            color: root.textPrimary
                                             font.pixelSize: 10
                                             font.weight: Font.DemiBold
                                         }
@@ -726,7 +897,7 @@ Window {
                                 Text {
                                     Layout.fillWidth: true
                                     text: "/" + model.actionId + "  —  " + model.actionTitle
-                                    color: "#FFFFFF"
+                                    color: root.textPrimary
                                     font.pixelSize: 13
                                     font.weight: Font.Bold
                                     wrapMode: Text.WordWrap
@@ -735,7 +906,7 @@ Window {
                                 Text {
                                     Layout.fillWidth: true
                                     text: model.actionDesc
-                                    color: "#CBD5E1"
+                                    color: root.textSecondary
                                     font.pixelSize: 11
                                     wrapMode: Text.WordWrap
                                 }
@@ -744,8 +915,8 @@ Window {
                                     Layout.fillWidth: true
                                     implicitHeight: argsTxt.implicitHeight + 12
                                     radius: 8
-                                    color: "#14FFFFFF"
-                                    border.color: "#22FFFFFF"
+                                    color: root.cardSurface
+                                    border.color: root.cardBorder
 
                                     TextEdit {
                                         id: argsTxt
@@ -757,7 +928,7 @@ Window {
                                         selectByMouse: true
                                         wrapMode: TextEdit.Wrap
                                         text: model.argsPretty
-                                        color: "#E2E8F0"
+                                        color: root.textSecondary
                                         font.pixelSize: 11
                                         font.family: "monospace"
                                     }
@@ -769,7 +940,7 @@ Window {
                                     text: root.isHindi
                                           ? "सुरक्षा: यह क्रिया Polkit अनुमति मांग सकती है (k-ai-broker --approved)।"
                                           : "Security: May prompt via Polkit (executed via k-ai-broker --approved)."
-                                    color: "#FBBF24"
+                                    color: root.isLight ? "#B45309" : "#FBBF24"
                                     font.pixelSize: 10
                                     wrapMode: Text.WordWrap
                                 }
@@ -798,22 +969,46 @@ Window {
                                     Layout.fillWidth: true
                                     implicitHeight: outTxt.implicitHeight + 12
                                     radius: 8
-                                    color: model.cardOk ? "#1622C55E" : "#1CEF4444"
+                                    color: model.cardOk ? (root.isLight ? "#1816A34A" : "#1622C55E") : (root.isLight ? "#18DC2626" : "#1CEF4444")
                                     border.color: model.cardOk ? "#4422C55E" : "#55EF4444"
 
                                     TextEdit {
                                         id: outTxt
                                         anchors.left: parent.left
-                                        anchors.right: parent.right
+                                        anchors.right: cardCopyBtn.left
                                         anchors.top: parent.top
                                         anchors.margins: 6
                                         readOnly: true
                                         selectByMouse: true
                                         wrapMode: TextEdit.Wrap
                                         text: model.cardOutput
-                                        color: model.cardOk ? "#DCFCE7" : "#FEE2E2"
+                                        color: model.cardOk ? (root.isLight ? "#14532D" : "#DCFCE7") : (root.isLight ? "#7F1D1D" : "#FEE2E2")
                                         font.pixelSize: 11
                                         font.family: "monospace"
+                                    }
+
+                                    GlassButton {
+                                        id: cardCopyBtn
+                                        property bool copied: false
+                                        anchors.top: parent.top
+                                        anchors.right: parent.right
+                                        anchors.margins: 4
+                                        text: copied ? "✓" : "📋"
+                                        implicitWidth: 26
+                                        implicitHeight: 22
+                                        leftPadding: 0
+                                        rightPadding: 0
+                                        onClicked: {
+                                            if (kaiBackend.copyToClipboard(model.cardOutput)) {
+                                                cardCopyBtn.copied = true
+                                                cardCopyTimer.restart()
+                                            }
+                                        }
+                                        Timer {
+                                            id: cardCopyTimer
+                                            interval: 1400
+                                            onTriggered: cardCopyBtn.copied = false
+                                        }
                                     }
                                 }
                             }
@@ -837,13 +1032,13 @@ Window {
                     onClicked: kaiBackend.setAskMyDocs(!kaiBackend.askMyDocs)
                     background: Rectangle {
                         radius: 13
-                        color: kaiBackend.askMyDocs ? "#3338BDF8" : (askDocsBtn.hovered ? "#22FFFFFF" : "#14FFFFFF")
-                        border.color: kaiBackend.askMyDocs ? "#38BDF8" : "#2DFFFFFF"
+                        color: kaiBackend.askMyDocs ? "#3338BDF8" : (askDocsBtn.hovered ? (root.isLight ? "#180F172A" : "#22FFFFFF") : root.cardSurface)
+                        border.color: kaiBackend.askMyDocs ? "#38BDF8" : root.cardBorder
                         border.width: 1
                     }
                     contentItem: Text {
                         text: askDocsBtn.text
-                        color: kaiBackend.askMyDocs ? "#BAE6FD" : "#E2E8F0"
+                        color: kaiBackend.askMyDocs ? (root.isLight ? "#0369A1" : "#BAE6FD") : root.textSecondary
                         font.pixelSize: 11
                         font.weight: kaiBackend.askMyDocs ? Font.Bold : Font.Medium
                         verticalAlignment: Text.AlignVCenter
@@ -860,13 +1055,13 @@ Window {
                     onClicked: kaiBackend.setTtsAutoRead(!kaiBackend.ttsAutoRead)
                     background: Rectangle {
                         radius: 13
-                        color: kaiBackend.ttsAutoRead ? "#2E22C55E" : (ttsToggleBtn.hovered ? "#22FFFFFF" : "#14FFFFFF")
-                        border.color: kaiBackend.ttsAutoRead ? "#22C55E" : "#2DFFFFFF"
+                        color: kaiBackend.ttsAutoRead ? "#2E22C55E" : (ttsToggleBtn.hovered ? (root.isLight ? "#180F172A" : "#22FFFFFF") : root.cardSurface)
+                        border.color: kaiBackend.ttsAutoRead ? "#22C55E" : root.cardBorder
                         border.width: 1
                     }
                     contentItem: Text {
                         text: ttsToggleBtn.text
-                        color: kaiBackend.ttsAutoRead ? "#BBF7D0" : "#CBD5E1"
+                        color: kaiBackend.ttsAutoRead ? (root.isLight ? "#15803D" : "#BBF7D0") : root.textSecondary
                         font.pixelSize: 11
                         font.weight: kaiBackend.ttsAutoRead ? Font.Bold : Font.Medium
                         verticalAlignment: Text.AlignVCenter
@@ -885,13 +1080,13 @@ Window {
                     onClicked: kaiBackend.cycleVoiceLang()
                     background: Rectangle {
                         radius: 13
-                        color: voiceLangBtn.hovered ? "#22FFFFFF" : "#12FFFFFF"
-                        border.color: "#2DFFFFFF"
+                        color: voiceLangBtn.hovered ? (root.isLight ? "#180F172A" : "#22FFFFFF") : root.cardSurface
+                        border.color: root.cardBorder
                         border.width: 1
                     }
                     contentItem: Text {
                         text: voiceLangBtn.text
-                        color: "#CBD5E1"
+                        color: root.textSecondary
                         font.pixelSize: 10
                         font.weight: Font.Medium
                         verticalAlignment: Text.AlignVCenter
@@ -901,10 +1096,21 @@ Window {
 
             // Quick Slash Command Chips (including rag_reindex and voice_model_pull)
             Flickable {
+                id: chipsFlick
                 Layout.fillWidth: true
                 implicitHeight: 28
                 contentWidth: chipsRow.implicitWidth
                 clip: true
+
+                WheelHandler {
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                    onWheel: function(event) {
+                        var delta = Math.abs(event.angleDelta.x) > 0 ? event.angleDelta.x : event.angleDelta.y;
+                        var maxX = Math.max(0, chipsFlick.contentWidth - chipsFlick.width);
+                        chipsFlick.contentX = Math.max(0, Math.min(maxX, chipsFlick.contentX - delta));
+                        event.accepted = true;
+                    }
+                }
 
                 Row {
                     id: chipsRow
@@ -913,15 +1119,20 @@ Window {
                     Repeater {
                         model: [
                             "/health",
+                            "/glass status",
+                            "/win11",
+                            "/macglass",
+                            "/docs",
                             "/rag_reindex incremental",
                             "/rag_reindex status",
                             "/voice_model_pull recommended",
                             "/voice_model_pull status",
                             "/dns status",
                             "/dns on",
+                            "/layout mac-glass",
+                            "/layout windows-11",
                             "/layout classic",
                             "/layout floating",
-                            "/glass status",
                             "/scan",
                             "/convert",
                             "/windows --dry-run"
@@ -944,12 +1155,12 @@ Window {
                             }
                             background: Rectangle {
                                 radius: 13
-                                color: parent.hovered ? "#28FF9933" : "#14FFFFFF"
-                                border.color: parent.hovered ? "#FF9933" : "#2DFFFFFF"
+                                color: parent.hovered ? "#28FF9933" : root.cardSurface
+                                border.color: parent.hovered ? root.accentColor : root.cardBorder
                             }
                             contentItem: Text {
                                 text: parent.text
-                                color: "#E2E8F0"
+                                color: root.textSecondary
                                 font.pixelSize: 11
                                 verticalAlignment: Text.AlignVCenter
                             }
@@ -958,11 +1169,11 @@ Window {
                 }
             }
 
-            // Live Hindi/Hinglish Voice Recording / Transcript Preview Banner
+            // Live Hindi/Hinglish Voice Recording + Animated Equalizer Banner
             Rectangle {
                 visible: kaiBackend.voiceRecording || kaiBackend.voiceBusy || kaiBackend.voiceTranscriptPreview.length > 0
                 Layout.fillWidth: true
-                implicitHeight: 32
+                implicitHeight: 34
                 radius: 9
                 color: kaiBackend.voiceRecording ? "#2AEF4444" : "#22FF9933"
                 border.color: kaiBackend.voiceRecording ? "#EF4444" : "#66FF9933"
@@ -973,17 +1184,38 @@ Window {
                     anchors.rightMargin: 6
                     spacing: 8
 
+                    Row {
+                        id: voiceEqRow
+                        visible: kaiBackend.voiceRecording
+                        spacing: 2
+                        Layout.alignment: Qt.AlignVCenter
+
+                        Repeater {
+                            model: [0.55, 0.90, 1.0, 0.78, 0.48]
+                            delegate: Rectangle {
+                                required property real modelData
+                                anchors.bottom: parent.bottom
+                                width: 3
+                                radius: 1.5
+                                color: "#EF4444"
+                                height: 6 + Math.round(14 * Math.max(0.10, kaiBackend.voiceLevel * modelData))
+                                Behavior on height { NumberAnimation { duration: 90 } }
+                            }
+                        }
+                    }
+
                     Rectangle {
+                        visible: !kaiBackend.voiceRecording
                         width: 8
                         height: 8
                         radius: 4
-                        color: kaiBackend.voiceRecording ? "#EF4444" : "#FF9933"
+                        color: "#FF9933"
                     }
 
                     Text {
                         Layout.fillWidth: true
                         text: kaiBackend.voiceTranscriptPreview
-                        color: "#F8FAFC"
+                        color: root.textPrimary
                         font.pixelSize: 11
                         elide: Text.ElideRight
                     }
@@ -1000,13 +1232,57 @@ Window {
                 }
             }
 
+            // Attached @Documents Chips Row
+            Flow {
+                visible: kaiBackend.attachedDocs.length > 0
+                Layout.fillWidth: true
+                spacing: 6
+
+                Repeater {
+                    model: kaiBackend.attachedDocs
+                    delegate: Rectangle {
+                        required property var modelData
+                        implicitHeight: 24
+                        implicitWidth: docRow.implicitWidth + 14
+                        radius: 12
+                        color: root.isLight ? "#1E0284C7" : "#2638BDF8"
+                        border.color: "#5538BDF8"
+                        border.width: 1
+
+                        RowLayout {
+                            id: docRow
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Text {
+                                text: "📄 " + (modelData.name || "doc")
+                                color: root.isLight ? "#0369A1" : "#BAE6FD"
+                                font.pixelSize: 11
+                                font.weight: Font.Medium
+                            }
+                            MouseArea {
+                                width: 14
+                                height: 14
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: kaiBackend.removeAttachedDoc(modelData.path || "")
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "✕"
+                                    color: root.isLight ? "#0369A1" : "#BAE6FD"
+                                    font.pixelSize: 10
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Attached Context Chip (from FollowAlong or Read Screen OCR)
             Rectangle {
                 visible: kaiBackend.attachedContext.length > 0
                 Layout.fillWidth: true
                 implicitHeight: 32
                 radius: 9
-                color: "#1E138808"
+                color: root.isLight ? "#1F16A34A" : "#1E138808"
                 border.color: "#5522C55E"
 
                 RowLayout {
@@ -1019,7 +1295,7 @@ Window {
                         Layout.fillWidth: true
                         text: (root.isHindi ? "संलग्न संदर्भ: " : "Context: ")
                               + kaiBackend.attachedContext.replace(/\n/g, " ")
-                        color: "#BBF7D0"
+                        color: root.isLight ? "#14532D" : "#BBF7D0"
                         font.pixelSize: 11
                         elide: Text.ElideRight
                     }
@@ -1035,13 +1311,72 @@ Window {
                 }
             }
 
+            // Non-clipping Slash Command (`/`) & Document (`@`) Picker Panel
+            Rectangle {
+                visible: root.suggestMode.length > 0 && root.suggestItems.length > 0
+                Layout.fillWidth: true
+                implicitHeight: Math.min(180, suggestList.contentHeight + 8)
+                radius: 11
+                color: root.modalBg
+                border.color: root.accentColor
+                border.width: 1
+                clip: true
+
+                ListView {
+                    id: suggestList
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    model: root.suggestItems
+                    currentIndex: root.suggestIndex
+                    delegate: MouseArea {
+                        required property var modelData
+                        required property int index
+                        width: suggestList.width
+                        height: 30
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: root.suggestIndex = index
+                        onClicked: root.applySuggestion(index)
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 7
+                            color: index === root.suggestIndex
+                                ? (root.isLight ? "#22FF9933" : "#2CFF9933")
+                                : "transparent"
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            spacing: 8
+                            Text {
+                                text: modelData.label || ""
+                                color: root.textPrimary
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: modelData.desc || ""
+                                color: root.textMuted
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                horizontalAlignment: Text.AlignRight
+                            }
+                        }
+                    }
+                }
+            }
+
             // Input TextArea Dock
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: Math.min(110, Math.max(54, promptInput.contentHeight + 16))
                 radius: 12
-                color: "#16FFFFFF"
-                border.color: promptInput.activeFocus ? "#FF9933" : "#32FFFFFF"
+                color: root.cardSurface
+                border.color: promptInput.activeFocus ? root.accentColor : root.cardBorder
                 border.width: 1
 
                 ScrollView {
@@ -1052,20 +1387,39 @@ Window {
                     TextArea {
                         id: promptInput
                         placeholderText: root.isHindi
-                            ? "संदेश लिखें, माइक दबाएं या /health, /rag_reindex दें..."
-                            : "Ask in English / Hindi / Hinglish, use Mic, or /health..."
-                        placeholderTextColor: "#64748B"
-                        color: "#FFFFFF"
+                            ? "संदेश लिखें, `@` से फ़ाइल या `/` से कमांड चुनें..."
+                            : "Ask Ai साथी, type `@` for docs or `/` for commands..."
+                        placeholderTextColor: root.textMuted
+                        color: root.textPrimary
                         font.pixelSize: 13
                         wrapMode: TextArea.Wrap
                         background: Item {}
+                        onTextChanged: root.updateSuggestPopup(promptInput.text)
 
                         Keys.onPressed: function(event) {
+                            if (root.suggestMode.length > 0 && root.suggestItems.length > 0) {
+                                if (event.key === Qt.Key_Down) {
+                                    event.accepted = true
+                                    root.suggestIndex = (root.suggestIndex + 1) % root.suggestItems.length
+                                    return
+                                }
+                                if (event.key === Qt.Key_Up) {
+                                    event.accepted = true
+                                    root.suggestIndex = (root.suggestIndex - 1 + root.suggestItems.length) % root.suggestItems.length
+                                    return
+                                }
+                                if (event.key === Qt.Key_Tab || ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier))) {
+                                    event.accepted = true
+                                    root.applySuggestion(root.suggestIndex)
+                                    return
+                                }
+                            }
                             if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
                                     && !(event.modifiers & Qt.ShiftModifier)) {
                                 event.accepted = true
                                 var txt = promptInput.text
                                 promptInput.text = ""
+                                root.suggestMode = ""
                                 kaiBackend.submitMessage(txt)
                             }
                         }
@@ -1074,7 +1428,7 @@ Window {
             }
 
             // Bottom Action Toolbar: Push-to-Talk Mic + Read Screen (OCR) + Clear + Send
-            RowLayout {
+            Flow {
                 Layout.fillWidth: true
                 spacing: 6
 
@@ -1095,15 +1449,15 @@ Window {
                         radius: 9
                         color: kaiBackend.voiceRecording
                                ? (pttBtn.hovered ? "#DC2626" : "#EF4444")
-                               : (pttBtn.hovered ? "#24FFFFFF" : "#15FFFFFF")
-                        border.color: kaiBackend.voiceRecording ? "#FCA5A5" : "#30FFFFFF"
+                               : (pttBtn.hovered ? (root.isLight ? "#180F172A" : "#24FFFFFF") : root.cardSurface)
+                        border.color: kaiBackend.voiceRecording ? "#FCA5A5" : root.cardBorder
                         border.width: 1
                     }
                     contentItem: Text {
                         text: pttBtn.text
                         font.pixelSize: 12
                         font.weight: kaiBackend.voiceRecording ? Font.Bold : Font.Medium
-                        color: !pttBtn.enabled ? "#64748B" : "#FFFFFF"
+                        color: !pttBtn.enabled ? root.textMuted : (kaiBackend.voiceRecording ? "#FFFFFF" : root.textPrimary)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -1122,8 +1476,6 @@ Window {
                     onClicked: kaiBackend.clearChat()
                 }
 
-                Item { Layout.fillWidth: true }
-
                 GlassButton {
                     visible: kaiBackend.chatBusy
                     text: root.isHindi ? "रोकें" : "Stop"
@@ -1133,11 +1485,12 @@ Window {
                 GlassButton {
                     visible: !kaiBackend.chatBusy
                     highlighted: true
-                    enabled: promptInput.text.trim().length > 0 || kaiBackend.attachedContext.length > 0
+                    enabled: promptInput.text.trim().length > 0 || kaiBackend.attachedContext.length > 0 || kaiBackend.attachedDocs.length > 0
                     text: root.isHindi ? "भेजें" : "Send"
                     onClicked: {
                         var txt = promptInput.text
                         promptInput.text = ""
+                        root.suggestMode = ""
                         kaiBackend.submitMessage(txt)
                     }
                 }
@@ -1146,42 +1499,42 @@ Window {
     }
 
     // Modal Dialog: KWallet Cloud API Key Settings (`k-ai-engine set-key`)
-    Rectangle {
+    Popup {
         id: keyModalOverlay
         visible: root.showKeyModal
-        anchors.fill: parent
-        z: 50
-        radius: 18
-        color: "#B8040711"
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: {}
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(root.width - 28, 370)
+        padding: 14
+        onOpened: apiKeyInput.forceActiveFocus()
+        onClosed: {
+            root.showKeyModal = false
+            apiKeyInput.text = ""
         }
 
-        Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 28, 370)
-            implicitHeight: modalCol.implicitHeight + 28
-            radius: 16
-            color: "#F50B1120"
-            border.color: "#55FF9933"
-            border.width: 1.5
+        Overlay.modal: Rectangle {
+            color: root.isLight ? "#660F172A" : "#B8040711"
+        }
 
-            ColumnLayout {
-                id: modalCol
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 14
-                spacing: 10
+        background: Rectangle {
+            radius: 16
+            color: root.modalBg
+            border.color: root.accentColor
+            border.width: 1.5
+        }
+
+        contentItem: ColumnLayout {
+            id: modalCol
+            spacing: 10
 
                 RowLayout {
                     Layout.fillWidth: true
                     Text {
                         Layout.fillWidth: true
                         text: root.isHindi ? "क्लाउड API की (KWallet)" : "Cloud API Key (KWallet)"
-                        color: "#FFFFFF"
+                        color: root.textPrimary
                         font.pixelSize: 15
                         font.weight: Font.Bold
                     }
@@ -1201,7 +1554,7 @@ Window {
                     text: root.isHindi
                           ? "आपकी API की `k-ai-engine set-key` के माध्यम से सीधे KDE Wallet (KWallet) में सुरक्षित रखी जाती है — कभी प्लेन-टेक्स्ट फ़ाइल या Git में नहीं।"
                           : "Your key is stored strictly in KDE Wallet (KWallet) via `k-ai-engine set-key` — never saved to config files or Git."
-                    color: "#94A3B8"
+                    color: root.textMuted
                     font.pixelSize: 11
                 }
 
@@ -1211,13 +1564,13 @@ Window {
                     model: ["openai", "groq", "gemini", "custom"]
                     background: Rectangle {
                         radius: 8
-                        color: "#18FFFFFF"
-                        border.color: "#38FFFFFF"
+                        color: root.cardSurface
+                        border.color: root.cardBorder
                     }
                     contentItem: Text {
                         leftPadding: 10
                         text: providerBox.displayText
-                        color: "#FFFFFF"
+                        color: root.textPrimary
                         font.pixelSize: 12
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -1229,7 +1582,7 @@ Window {
                         highlighted: providerBox.highlightedIndex === index
                         contentItem: Text {
                             text: modelData
-                            color: highlighted ? "#FFBD73" : "#FFFFFF"
+                            color: highlighted ? root.accentColor : root.textPrimary
                             font.pixelSize: 12
                             verticalAlignment: Text.AlignVCenter
                         }
@@ -1250,8 +1603,8 @@ Window {
                         }
                         background: Rectangle {
                             radius: 10
-                            color: "#F20F172A"
-                            border.color: "#44FFFFFF"
+                            color: root.modalBg
+                            border.color: root.cardBorder
                         }
                     }
                 }
@@ -1264,28 +1617,34 @@ Window {
                     TextField {
                         id: baseUrlInput
                         Layout.fillWidth: true
+                        implicitHeight: 34
+                        leftPadding: 10
+                        rightPadding: 10
                         placeholderText: "https://api.example.com/v1"
-                        placeholderTextColor: "#64748B"
-                        color: "#FFFFFF"
+                        placeholderTextColor: root.textMuted
+                        color: root.textPrimary
                         font.pixelSize: 12
                         background: Rectangle {
                             radius: 8
-                            color: "#18FFFFFF"
-                            border.color: baseUrlInput.activeFocus ? "#FF9933" : "#38FFFFFF"
+                            color: root.cardSurface
+                            border.color: baseUrlInput.activeFocus ? root.accentColor : root.cardBorder
                         }
                     }
 
                     TextField {
                         id: cloudModelInput
                         Layout.preferredWidth: 120
+                        implicitHeight: 34
+                        leftPadding: 10
+                        rightPadding: 10
                         placeholderText: "Model ID"
-                        placeholderTextColor: "#64748B"
-                        color: "#FFFFFF"
+                        placeholderTextColor: root.textMuted
+                        color: root.textPrimary
                         font.pixelSize: 12
                         background: Rectangle {
                             radius: 8
-                            color: "#18FFFFFF"
-                            border.color: cloudModelInput.activeFocus ? "#FF9933" : "#38FFFFFF"
+                            color: root.cardSurface
+                            border.color: cloudModelInput.activeFocus ? root.accentColor : root.cardBorder
                         }
                     }
                 }
@@ -1297,20 +1656,23 @@ Window {
                     TextField {
                         id: apiKeyInput
                         Layout.fillWidth: true
+                        implicitHeight: 34
+                        leftPadding: 10
+                        rightPadding: 10
                         echoMode: root.showApiKeyText ? TextInput.Normal : TextInput.Password
                         placeholderText: root.isHindi ? "API की पेस्ट करें..." : "Paste API key..."
-                        placeholderTextColor: "#64748B"
-                        color: "#FFFFFF"
+                        placeholderTextColor: root.textMuted
+                        color: root.textPrimary
                         font.pixelSize: 12
                         background: Rectangle {
                             radius: 8
-                            color: "#18FFFFFF"
-                            border.color: apiKeyInput.activeFocus ? "#FF9933" : "#38FFFFFF"
+                            color: root.cardSurface
+                            border.color: apiKeyInput.activeFocus ? root.accentColor : root.cardBorder
                         }
                     }
 
                     GlassButton {
-                        text: root.showApiKeyText ? "Hide" : "Show"
+                        text: root.showApiKeyText ? (root.isHindi ? "छुपाएं" : "Hide") : (root.isHindi ? "दिखाएं" : "Show")
                         implicitHeight: 34
                         onClicked: root.showApiKeyText = !root.showApiKeyText
                     }
@@ -1321,7 +1683,7 @@ Window {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     text: kaiBackend.keyFeedback
-                    color: kaiBackend.keyFeedbackOk ? "#4ADE80" : "#F87171"
+                    color: kaiBackend.keyFeedbackOk ? (root.isLight ? "#15803D" : "#4ADE80") : (root.isLight ? "#B91C1C" : "#F87171")
                     font.pixelSize: 11
                 }
 
@@ -1354,7 +1716,6 @@ Window {
                         }
                     }
                 }
-            }
         }
     }
 }

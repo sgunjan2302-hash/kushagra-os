@@ -8,24 +8,25 @@
       <stop offset="0%" stop-color="#003366" />
       <stop offset="100%" stop-color="#001F3F" />
     </linearGradient>
-    <filter id="dropShadow" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000000" flood-opacity="0.3" />
-    </filter>
   </defs>
-  
+
+  <!-- Subtle crisp depth ring without QtSvg-unsupported drop-shadow filter -->
+  <rect x="32" y="38" width="448" height="448" rx="112" fill="#000B1A" fill-opacity="0.28" />
+
   <!-- Outer Rounded Shield -->
-  <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#chakraGrad)" filter="url(#dropShadow)" />
-  
+  <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#chakraGrad)" />
+  <rect x="34" y="34" width="444" height="444" rx="110" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="4" />
+
   <!-- Inner Dynamic Geometric "K" / Ashoka Wing Motif -->
   <!-- Vertical Spine -->
   <rect x="136" y="120" width="52" height="272" rx="26" fill="#FFFFFF" />
-  
+
   <!-- Upper Diagonal Wing (Saffron) -->
   <path d="M 230 256 L 336 140 C 348 128 368 128 380 140 C 392 152 392 172 380 184 L 288 284 Z" fill="url(#saffronGrad)" />
-  
-  <!-- Lower Diagonal Wing (Green / Vibrant Cyan-Green) -->
+
+  <!-- Lower Diagonal Wing (Green) -->
   <path d="M 230 256 L 336 372 C 348 384 368 384 380 372 C 392 360 392 340 380 328 L 288 228 Z" fill="#138808" />
-  
+
   <!-- Center Core Chakra Accent Node -->
   <circle cx="236" cy="256" r="24" fill="#FFFFFF" />
   <circle cx="236" cy="256" r="14" fill="#003366" />

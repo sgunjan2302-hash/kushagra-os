@@ -6,7 +6,6 @@ import QtQuick.Layouts
 Window {
     id: root
     visible: false
-    visibility: Window.FullScreen
     flags: Qt.Window
     color: "#060913"
     title: "Kushagra OS Installer"
@@ -359,12 +358,13 @@ Window {
                     RowLayout {
                         Layout.fillWidth: true
                         Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
                             text: isHindi
                                   ? "नोट: यदि आप कस्टम LVM/LUKS एन्क्रिप्शन चाहते हैं, तो क्लासिक Fedora Anaconda खोलें।"
                                   : "Need custom LVM/LUKS layout? Use Classic Fedora Anaconda."
                             color: "#94A3B8"; font.pixelSize: 12
                         }
-                        Item { Layout.fillWidth: true }
                         GlassButton {
                             text: isHindi ? "क्लासिक Anaconda खोलें (liveinst)" : "Classic Anaconda (liveinst)"
                             enabled: !installerBackend.launchingDesktop
@@ -382,19 +382,22 @@ Window {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout {
+                            Layout.fillWidth: true
                             spacing: 2
                             Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 text: isHindi ? "सुरक्षित ड्राइव और पार्टीशन चुनें" : "Select Installation Target"
                                 color: "#FFFFFF"; font.pixelSize: 24; font.weight: Font.Bold
                             }
                             Text {
+                                Layout.fillWidth: true
                                 text: isHindi
                                       ? "Windows NTFS, EFI और Live USB स्वचालित रूप से लॉक हैं। केवल हरे (Unallocated) या गैर-Windows स्लॉट ही चुने जा सकते हैं।"
                                       : "Windows NTFS, EFI & Live USB are locked against wipe. Pick Unallocated free space (recommended) or an eligible non-Windows partition."
                                 color: "#94A3B8"; font.pixelSize: 12; wrapMode: Text.WordWrap
                             }
                         }
-                        Item { Layout.fillWidth: true }
                         GlassButton {
                             text: installerBackend.scanning ? (isHindi ? "स्कैन..." : "Scanning...") : (isHindi ? "रीफ्रेश ड्राइव" : "Refresh Drives")
                             enabled: !installerBackend.scanning
@@ -470,10 +473,11 @@ Window {
                                         RowLayout {
                                             Layout.fillWidth: true
                                             Text {
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
                                                 text: (modelData.model || "Local Disk") + " · " + modelData.path + " (" + modelData.sizeLabel + ", " + (modelData.pttype || "unknown").toUpperCase() + ")"
                                                 color: "#FFFFFF"; font.pixelSize: 14; font.weight: Font.Bold
                                             }
-                                            Item { Layout.fillWidth: true }
                                             Rectangle {
                                                 visible: modelData.isLiveMedia
                                                 radius: 6; color: "#44EF4444"; border.color: "#EF4444"
@@ -492,7 +496,6 @@ Window {
                                                 delegate: Rectangle {
                                                     Layout.fillWidth: true
                                                     Layout.minimumWidth: 18
-                                                    Layout.maximumWidth: 520
                                                     Layout.preferredWidth: Math.max(24, Math.min(480, Math.round(((modelData.sizeBytes || 0) / diskCard.diskTotalBytes) * 760)))
                                                     height: 16
                                                     radius: 4
@@ -530,11 +533,15 @@ Window {
                                                         spacing: 2
                                                         Layout.fillWidth: true
                                                         Text {
+                                                            Layout.fillWidth: true
+                                                            elide: Text.ElideRight
                                                             text: modelData.displayName + " — " + modelData.sizeLabel
                                                             color: modelData.selectable ? "#FFFFFF" : "#94A3B8"
                                                             font.pixelSize: 13; font.weight: Font.Medium
                                                         }
                                                         Text {
+                                                            Layout.fillWidth: true
+                                                            elide: Text.ElideRight
                                                             text: (modelData.isLocked ? "🔒 " : (modelData.recommended ? "★ " : "• "))
                                                                   + modelData.badgeText
                                                                   + (modelData.fstype && modelData.fstype !== "free" ? (" (" + modelData.fstype + ")") : "")
@@ -571,12 +578,13 @@ Window {
                     // ESP Low Free Space Warning Banner (< 35 MiB)
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 46
+                        Layout.preferredHeight: Math.max(46, espWarnLbl.implicitHeight + 16)
                         radius: 10
                         visible: root.selectedTarget !== null && root.selectedTarget.espLowSpace === true
                         color: "#33F59E0B"
                         border.color: "#F59E0B"
                         Text {
+                            id: espWarnLbl
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
                             wrapMode: Text.WordWrap
@@ -649,12 +657,13 @@ Window {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 52
+                        Layout.preferredHeight: Math.max(52, cautionLbl.implicitHeight + 18)
                         radius: 12
                         visible: root.selectedTarget !== null && root.selectedTarget.kind === "partition"
                         color: "#28EF4444"
                         border.color: "#EF4444"
                         Text {
+                            id: cautionLbl
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 14
                             color: "#FCA5A5"; font.pixelSize: 12; wrapMode: Text.WordWrap
@@ -756,12 +765,13 @@ Window {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 46
+                        Layout.preferredHeight: Math.max(46, installErrLbl.implicitHeight + 16)
                         radius: 10
                         visible: installerBackend.installError.length > 0
                         color: "#33EF4444"
                         border.color: "#EF4444"
                         Text {
+                            id: installErrLbl
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
                             color: "#FCA5A5"; font.pixelSize: 12; wrapMode: Text.WordWrap

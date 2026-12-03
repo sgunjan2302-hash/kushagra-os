@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=K-AI Assistant
-GenericName=Kushagra AI Side Drawer
-Comment=Privacy-first multilingual K-AI assistant drawer with explicit action confirmation
+Name=Ai साथी
+GenericName=Kushagra Ai साथी Drawer
+Comment=Privacy-first multilingual Ai साथी assistant with explicit action confirmation
 Exec=/usr/bin/k-ai-drawer
 Icon=k-ai-assistant
 Terminal=false
 Categories=Utility;Accessibility;
-Keywords=ai;assistant;hindi;ocr;kushagra;k-ai;
+Keywords=ai;assistant;sathi;साथी;hindi;ocr;kushagra;k-ai;
 NoDisplay=false
 StartupNotify=false

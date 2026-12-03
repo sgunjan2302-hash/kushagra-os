@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v0.9.2)
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v0.9.4)
 # Automatically updates existing users' Plasma panels, Panel Colorizer presets,
-# KWin BlurEffect/Spaces defaults, and Preview 02 desktop shortcuts after bootc upgrade,
+# KWin BlurEffect/Spaces/Rules defaults, and Preview 02 desktop shortcuts after bootc upgrade,
 # while preserving the user's chosen UI mode, wallpaper, Mica theme, and glass tint.
 
-TARGET_UX_VERSION="0.9.2"
+TARGET_UX_VERSION="0.9.4"
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 STATE_DIR="${CONFIG_DIR}/kushagra"
 STAMP_FILE="${STATE_DIR}/ux-version"
 UI_MODE_BIN="${KUSHAGRA_UI_MODE_BIN:-/usr/bin/kushagra-ui-mode}"
+GLASS_TOGGLE_BIN="${KUSHAGRA_GLASS_TOGGLE_BIN:-/usr/bin/kushagra-glass-toggle}"
 OOBE_PENDING_FILE="${KUSHAGRA_OOBE_PENDING_FILE:-/var/lib/kushagra-oobe-pending}"
 
 # Skip on LiveCD, during pending OOBE, or while first-boot Boot 1 autostart is about to run
@@ -26,17 +27,48 @@ if [ -f "${STAMP_FILE}" ] && [ "$(tr -d '[:space:]' < "${STAMP_FILE}" 2>/dev/nul
     exit 0
 fi
 
-# Guard against running off inactive VT (Plasma 6.8.3 evaluateScript crash safety)
-if [ -n "${XDG_VTNR:-}" ] && [ -r /sys/class/tty/tty0/active ]; then
-    active_vt="$(tr -d '[:space:]' < /sys/class/tty/tty0/active 2>/dev/null || true)"
-    if [ -n "${active_vt}" ] && [ "${active_vt}" != "tty${XDG_VTNR}" ]; then
-        exit 0
+is_graphical_vt_active() {
+    local vtnr="${XDG_VTNR:-}"
+    local active_prop=""
+    if [ -z "${vtnr}" ] && command -v loginctl >/dev/null 2>&1; then
+        local sid="${XDG_SESSION_ID:-}"
+        if [ -n "${sid}" ]; then
+            active_prop="$(loginctl show-session "${sid}" -p Active --value 2>/dev/null || true)"
+            vtnr="$(loginctl show-session "${sid}" -p VTNr --value 2>/dev/null || true)"
+        else
+            local s_id _c1 s_user _c2 _c3 s_type s_state _rest
+            while read -r s_id _c1 s_user _c2 _c3 s_type s_state _rest; do
+                [ "${s_user}" = "${USER:-}" ] || continue
+                if [ "${s_state}" = "active" ] && { [ "${s_type}" = "wayland" ] || [ "${s_type}" = "x11" ]; }; then
+                    vtnr="$(loginctl show-session "${s_id}" -p VTNr --value 2>/dev/null || true)"
+                    active_prop="yes"
+                    break
+                fi
+            done < <(loginctl list-sessions --no-legend 2>/dev/null || true)
+        fi
     fi
+    if [ -n "${active_prop}" ] && [ "${active_prop}" != "yes" ]; then
+        return 1
+    fi
+    if [ -n "${vtnr}" ] && [ "${vtnr}" != "0" ] && [ -r /sys/class/tty/tty0/active ]; then
+        local active_vt=""
+        active_vt="$(tr -d '[:space:]' < /sys/class/tty/tty0/active 2>/dev/null || true)"
+        if [ -n "${active_vt}" ] && [ "${active_vt}" != "tty${vtnr}" ]; then
+            return 1
+        fi
+    fi
+    return 0
+}
+
+# Guard against running off inactive VT (Plasma 6.8.3 evaluateScript crash safety)
+if [ "${KUSHAGRA_UI_FORCE_SCRIPT:-0}" != "1" ] && ! is_graphical_vt_active; then
+    exit 0
 fi
 
 find_qdbus() {
-    for candidate in qdbus6 qdbus-qt6 qdbus; do
-        if command -v "${candidate}" >/dev/null 2>&1; then
+    local candidate
+    for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
+        if [ -x "${candidate}" ] || command -v "${candidate}" >/dev/null 2>&1; then
             printf '%s' "${candidate}"
             return 0
         fi
@@ -136,6 +168,10 @@ case "${CUR_TINT}" in
     tinted|clear) ;;
     *) CUR_TINT="tinted" ;;
 esac
+
+if [ -x "${GLASS_TOGGLE_BIN}" ]; then
+    "${GLASS_TOGGLE_BIN}" repair-rules >/dev/null 2>&1 || true
+fi
 
 if [ -x "${UI_MODE_BIN}" ]; then
     if KUSHAGRA_REFRESH_PRESETS=1 "${UI_MODE_BIN}" "${CUR_MODE}" \

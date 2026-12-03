@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
-import org.kde.plasma.components as PC3
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasma5support as P5Support
 
 PlasmoidItem {
@@ -17,17 +17,38 @@ PlasmoidItem {
     Layout.preferredWidth: pillRow.implicitWidth + 8
     Layout.maximumWidth: pillRow.implicitWidth + 12
 
+    readonly property color fgColor: Kirigami.Theme.textColor
+    readonly property bool lightSurface: fgColor.r <= 0.5
+    property bool aiModelActive: false
+    property int cmdSeq: 0
+
     P5Support.DataSource {
         id: execSource
         engine: "executable"
         connectedSources: []
         onNewData: function (source, data) {
+            if (source.indexOf("systemctl --user is-active") !== -1) {
+                root.aiModelActive = String(data["stdout"] || "").trim() === "active";
+            }
             disconnectSource(source);
         }
     }
 
+    function probeAiState() {
+        execSource.connectSource("systemctl --user is-active --quiet k-ai-engine.service && echo active || echo idle");
+    }
+
+    Timer {
+        interval: 20000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: root.probeAiState()
+    }
+
     function runDetached(cmd) {
-        execSource.connectSource("nohup " + cmd + " >/dev/null 2>&1 &");
+        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+        execSource.connectSource("nohup " + cmd + " >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
     }
 
     RowLayout {
@@ -44,12 +65,23 @@ PlasmoidItem {
             cursorShape: Qt.PointingHandCursor
             onClicked: root.runDetached("/usr/bin/k-ai-drawer")
 
+            PlasmaCore.ToolTipArea {
+                anchors.fill: parent
+                z: -1
+                mainText: "Ai साथी"
+                subText: root.aiModelActive
+                    ? "Local model active · Click to open (Meta+Space)"
+                    : "0 MB idle · Click to open (Meta+Space)"
+            }
+
             Rectangle {
                 anchors.fill: parent
                 radius: 8
-                color: aiPill.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)
+                color: aiPill.containsMouse
+                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.14) : Qt.rgba(1, 1, 1, 0.16))
+                    : (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.08) : Qt.rgba(1, 1, 1, 0.08))
                 border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.14)
+                border.color: root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.18) : Qt.rgba(1, 1, 1, 0.14)
             }
 
             RowLayout {
@@ -58,20 +90,60 @@ PlasmoidItem {
                 spacing: 5
                 Text {
                     text: "✦"
-                    color: "#B7C8FF"
+                    color: root.lightSurface ? "#1D4ED8" : "#B7C8FF"
                     font.pixelSize: 11
                 }
                 Text {
-                    text: "K-AI"
-                    color: "#F7F9FF"
+                    text: "Ai साथी"
+                    color: root.fgColor
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                 }
+                Rectangle {
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: root.aiModelActive
+                        ? "#34D399"
+                        : (root.lightSurface ? "#64748B" : "#94A3B8")
+                }
+            }
+        }
+
+        MouseArea {
+            id: langPill
+            Layout.preferredHeight: 24
+            Layout.preferredWidth: langText.implicitWidth + 12
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.runDetached("sh -c '/usr/bin/fcitx5-remote -t >/dev/null 2>&1 || /usr/bin/dbus-send --session --type=method_call --dest=org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.Toggle >/dev/null 2>&1'")
+
+            PlasmaCore.ToolTipArea {
+                anchors.fill: parent
+                z: -1
+                mainText: "Input Language (Fcitx5)"
+                subText: "Switch English / हिन्दी typing"
             }
 
-            PC3.ToolTip.visible: aiPill.containsMouse
-            PC3.ToolTip.text: "Open K-AI Assistant (Meta+Space)"
+            Rectangle {
+                anchors.fill: parent
+                radius: 8
+                color: langPill.containsMouse
+                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.14) : Qt.rgba(1, 1, 1, 0.16))
+                    : (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.08) : Qt.rgba(1, 1, 1, 0.08))
+                border.width: 1
+                border.color: root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.18) : Qt.rgba(1, 1, 1, 0.14)
+            }
+
+            Text {
+                id: langText
+                anchors.centerIn: parent
+                text: "हि/EN"
+                color: root.fgColor
+                font.pixelSize: 10
+                font.weight: Font.Medium
+            }
         }
 
         MouseArea {
@@ -82,26 +154,32 @@ PlasmoidItem {
             cursorShape: Qt.PointingHandCursor
             onClicked: root.runDetached("/usr/bin/kushagra-control-center")
 
+            PlasmaCore.ToolTipArea {
+                anchors.fill: parent
+                z: -1
+                mainText: "Kushagra Control Center"
+                subText: "Open system settings, wallpapers, Glass & Ai साथी"
+            }
+
             Rectangle {
                 anchors.fill: parent
                 radius: 8
-                color: ctrlPill.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)
+                color: ctrlPill.containsMouse
+                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.14) : Qt.rgba(1, 1, 1, 0.16))
+                    : (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.08) : Qt.rgba(1, 1, 1, 0.08))
                 border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.14)
+                border.color: root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.18) : Qt.rgba(1, 1, 1, 0.14)
             }
 
             Text {
                 id: ctrlText
                 anchors.centerIn: parent
                 text: "Control"
-                color: "#F7F9FF"
+                color: root.fgColor
                 font.family: "Inter"
                 font.pixelSize: 11
                 font.weight: Font.Medium
             }
-
-            PC3.ToolTip.visible: ctrlPill.containsMouse
-            PC3.ToolTip.text: "Open Kushagra Control Center"
         }
     }
 }

@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=K-AI FollowAlong
+Name=Ai साथी FollowAlong
 GenericName=Quick Text AI Actions
-Comment=Translate, summarize, fix grammar, or explain highlighted text with K-AI (Ctrl+Shift+A)
+Comment=Translate, summarize, fix grammar, or explain highlighted text with Ai साथी (Ctrl+Shift+A)
 Exec=/usr/bin/k-ai-followalong
 Icon=k-ai-followalong
 Terminal=false

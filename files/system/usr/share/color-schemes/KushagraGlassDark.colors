@@ -83,9 +83,9 @@ ForegroundActive=11,17,32
 ForegroundInactive=30,41,59
 ForegroundLink=15,23,42
 ForegroundNegative=127,29,29
-ForegroundNeutral=120,53,15
+ForegroundNeutral=69,26,3
 ForegroundNormal=11,17,32
-ForegroundPositive=19,136,8
+ForegroundPositive=5,46,22
 ForegroundVisited=88,28,135
 
 [Colors:Tooltip]

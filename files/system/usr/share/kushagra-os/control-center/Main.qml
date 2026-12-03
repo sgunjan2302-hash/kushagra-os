@@ -11,27 +11,32 @@ ApplicationWindow {
     minimumWidth: 860
     minimumHeight: 580
     title: "Kushagra Control Center"
-    font.families: ["Inter", "Noto Sans Devanagari"]
+    font.family: "Inter"
 
     Kirigami.Theme.inherit: false
     Kirigami.Theme.colorSet: Kirigami.Theme.Window
 
     property int currentPage: 0
+    property bool isHindi: controlBackend.isHindi
     property bool showOutputDrawer: false
     property string uiWallpaper: controlBackend.uiStatus.wallpaper || "aurora"
     property string uiMode: controlBackend.uiStatus.mode || "unknown"
     property string uiMicaTheme: controlBackend.uiStatus.mica_theme || "dark"
     property string uiGlassTint: controlBackend.uiStatus.glass_tint || "tinted"
 
+    function t(en, hi) {
+        return root.isHindi ? hi : en
+    }
+
     readonly property var navItems: [
-        { "title": "Overview", "subtitle": "8-Pillar Dashboard", "icon": "view-grid" },
-        { "title": "Desktop & Glass", "subtitle": "UI Mode, Mica & A11y", "icon": "preferences-desktop-theme" },
-        { "title": "K-AI Engine", "subtitle": "Tier, RAM & Bench", "icon": "applications-science" },
-        { "title": "Apps & Flathub", "subtitle": "Bazaar & Remotes", "icon": "system-software-install" },
-        { "title": "Phone & OTP", "subtitle": "scrcpy & In-Memory OTP", "icon": "phone" },
-        { "title": "India DPI & Tally", "subtitle": "DSC Tokens & Business", "icon": "security-high" },
-        { "title": "Containers", "subtitle": "Podman & Distrobox", "icon": "utilities-terminal" },
-        { "title": "System & Health", "subtitle": "bootc, Checks & Dual-Boot", "icon": "system-upgrade" }
+        { "title": root.t("Overview", "अवलोकन"), "subtitle": root.t("8-Pillar Dashboard", "8-स्तंभ डैशबोर्ड"), "icon": "view-grid" },
+        { "title": root.t("Desktop & Glass", "डेस्कटॉप व ग्लास"), "subtitle": root.t("UI Mode, Mica & A11y", "लेआउट, माइका व सुगम्यता"), "icon": "preferences-desktop-theme" },
+        { "title": root.t("Ai साथी (K-AI)", "Ai साथी (स्थानीय AI)"), "subtitle": root.t("Tier, RAM & Bench", "टियर, RAM व बेंचमार्क"), "icon": "applications-science" },
+        { "title": root.t("Apps & Flathub", "ऐप्स व Flathub"), "subtitle": root.t("Bazaar & Remotes", "बाज़ार व रिमोट्स"), "icon": "system-software-install" },
+        { "title": root.t("Phone & OTP", "फ़ोन मिरर व OTP"), "subtitle": root.t("scrcpy & In-Memory OTP", "मिररिंग व ज़ीरो-लॉग OTP"), "icon": "phone" },
+        { "title": root.t("India DPI & Tally", "India DPI व Tally"), "subtitle": root.t("DSC Tokens & Business", "DSC टोकन व व्यापार"), "icon": "security-high" },
+        { "title": root.t("Containers", "कंटेनर्स"), "subtitle": root.t("Podman & Distrobox", "Podman व Distrobox"), "icon": "utilities-terminal" },
+        { "title": root.t("System & Health", "सिस्टम व हेल्थ"), "subtitle": root.t("bootc, Checks & Dual-Boot", "अपडेट, जांच व डुअल-बूट"), "icon": "system-upgrade" }
     ]
 
     function cardBorderColor(accented) {
@@ -39,7 +44,7 @@ ApplicationWindow {
             return Kirigami.Theme.textColor
         }
         if (accented) {
-            return "#FF9933"
+            return Kirigami.Theme.activeTextColor
         }
         return Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.16)
     }
@@ -52,9 +57,9 @@ ApplicationWindow {
     }
 
     function modeDisplayLabel(mode) {
-        if (mode === "mac-glass") return "Mac Glass (Top Bar + Dock)"
-        if (mode === "windows-11") return "Windows 11 (Bottom Taskbar)"
-        return "Auto / Custom Plasma Layout"
+        if (mode === "mac-glass") return root.t("Mac Glass (Top Bar + Dock)", "Mac Glass (टॉप बार + डॉक)")
+        if (mode === "windows-11") return root.t("Windows 11 (Bottom Taskbar)", "Windows 11 (निचला टास्कबार)")
+        return root.t("Auto / Custom Plasma Layout", "कस्टम प्लाज़्मा लेआउट")
     }
 
     component StatusPill: Rectangle {
@@ -103,7 +108,8 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 text: mbox.label
-                color: Kirigami.Theme.disabledTextColor
+                color: Kirigami.Theme.textColor
+                                opacity: 0.78
                 font.family: "Inter"
                 font.pixelSize: 11
                 elide: Text.ElideRight
@@ -166,13 +172,13 @@ ApplicationWindow {
 
     Dialog {
         id: windowsRebootDialog
-        title: "Confirm One-Time Reboot to Windows"
+        title: root.t("Confirm One-Time Reboot to Windows", "एक-बार Windows में रीबूट की पुष्टि")
         modal: true
         anchors.centerIn: Overlay.overlay
         width: Math.min(root.width - Kirigami.Units.gridUnit * 4, Kirigami.Units.gridUnit * 28)
 
         ColumnLayout {
-            width: parent.width
+            implicitWidth: Math.max(280, windowsRebootDialog.availableWidth)
             spacing: Kirigami.Units.mediumSpacing
 
             Label {
@@ -180,24 +186,30 @@ ApplicationWindow {
                 wrapMode: Text.WordWrap
                 font.family: "Inter"
                 text: controlBackend.bootcStatus.windows_detected
-                    ? "Sets UEFI BootNext for a one-time reboot into Windows Boot Manager (" + controlBackend.bootcStatus.windows_detail + "). Kushagra OS remains your default BootOrder OS."
-                    : "Windows Boot Manager was not detected on this host. Running confirmation will verify safely via kushagra-reboot-windows and abort without modifying UEFI NVRAM if absent."
+                    ? root.t(
+                        "Sets UEFI BootNext for a one-time reboot into Windows Boot Manager (" + controlBackend.bootcStatus.windows_detail + "). Kushagra OS remains your default BootOrder OS.",
+                        "केवल एक बार Windows Boot Manager (" + controlBackend.bootcStatus.windows_detail + ") में बूट होने के लिए UEFI BootNext सेट होगा; मुख्य OS Kushagra ही रहेगा।"
+                      )
+                    : root.t(
+                        "Windows Boot Manager was not detected on this host. Running confirmation will verify safely via kushagra-reboot-windows and abort without modifying UEFI NVRAM if absent.",
+                        "इस पीसी पर Windows Boot Manager नहीं मिला। पुष्टि करने पर सुरक्षित जांच के बाद यदि अनुपस्थित हो तो UEFI नहीं बदला जाएगा।"
+                      )
             }
 
             NoticeBanner {
-                title: "Polkit Authentication"
-                body: "Requires administrator approval via pkexec before updating UEFI BootNext and rebooting."
+                title: root.t("Polkit Authentication", "Polkit अनुमति आवश्यक")
+                body: root.t("Requires administrator approval via pkexec before updating UEFI BootNext and rebooting.", "UEFI BootNext अपडेट व रीबूट से पहले एडमिन अनुमति आवश्यक होगी।")
                 toneColor: Kirigami.Theme.neutralTextColor
             }
         }
 
         footer: DialogButtonBox {
             Button {
-                text: "Cancel"
+                text: root.t("Cancel", "रद्द करें")
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
             Button {
-                text: "Reboot to Windows Now"
+                text: root.t("Reboot to Windows Now", "अभी Windows पर रीबूट करें")
                 highlighted: true
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
@@ -262,13 +274,27 @@ ApplicationWindow {
                             elide: Text.ElideRight
                         }
 
-                        Label {
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: "नियंत्रण केंद्र · Control Center"
-                            color: Kirigami.Theme.disabledTextColor
-                            font.family: "Inter"
-                            font.pixelSize: 10
-                            elide: Text.ElideRight
+                            spacing: 4
+
+                            Label {
+                                text: "नियंत्रण केंद्र"
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.78
+                                font.family: "Noto Sans Devanagari"
+                                font.pixelSize: 10
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                text: "· Control Center"
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.78
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                 }
@@ -322,7 +348,8 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     text: modelData.subtitle
-                                    color: Kirigami.Theme.disabledTextColor
+                                    color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                     font.family: "Inter"
                                     font.pixelSize: 10
                                     elide: Text.ElideRight
@@ -340,7 +367,9 @@ ApplicationWindow {
 
                 Button {
                     Layout.fillWidth: true
-                    text: controlBackend.busy ? "Refreshing..." : "Refresh All Probes"
+                    text: controlBackend.busy
+                        ? root.t("Refreshing...", "ताज़ा हो रहा है...")
+                        : root.t("Refresh All Probes", "सभी स्टेटस ताज़ा करें")
                     icon.name: "view-refresh"
                     enabled: !controlBackend.busy
                     onClicked: {
@@ -350,7 +379,9 @@ ApplicationWindow {
 
                 Button {
                     Layout.fillWidth: true
-                    text: root.showOutputDrawer ? "Hide Command Log" : "Show Command Log"
+                    text: root.showOutputDrawer
+                        ? root.t("Hide Command Log", "कमांड लॉग छुपाएं")
+                        : root.t("Show Command Log", "कमांड लॉग देखें")
                     icon.name: "utilities-log-viewer"
                     onClicked: {
                         root.showOutputDrawer = !root.showOutputDrawer
@@ -360,7 +391,8 @@ ApplicationWindow {
                 Label {
                     Layout.fillWidth: true
                     text: (controlBackend.bootcStatus.os_name || "Kushagra OS") + " · v" + (controlBackend.bootcStatus.os_version || "45")
-                    color: Kirigami.Theme.disabledTextColor
+                    color: Kirigami.Theme.textColor
+                                opacity: 0.78
                     font.family: "Inter"
                     font.pixelSize: 10
                     font.features: ({ "tnum": 1 }) // Tabular figures (tnum)
@@ -432,14 +464,20 @@ ApplicationWindow {
                         implicitHeight: Kirigami.Units.iconSizes.medium
                     }
 
+                    Button {
+                        text: root.isHindi ? "EN" : "हिन्दी"
+                        flat: false
+                        onClicked: controlBackend.setHindi(!root.isHindi)
+                    }
+
                     StatusPill {
                         text: root.uiMode === "mac-glass" ? "Mac Glass" : (root.uiMode === "windows-11" ? "Windows 11" : "Plasma 6")
-                        badgeColor: "#FF9933"
+                        badgeColor: Kirigami.Theme.activeTextColor
                     }
 
                     StatusPill {
                         text: "Tier " + (controlBackend.kaiStatus.tier || 1)
-                        badgeColor: "#138808"
+                        badgeColor: Kirigami.Theme.positiveTextColor
                     }
                 }
             }
@@ -472,17 +510,84 @@ ApplicationWindow {
 
                             Kirigami.Heading {
                                 level: 3
-                                text: "1-Click System Dashboard"
+                                text: root.t("1-Click System Dashboard", "1-क्लिक सिस्टम डैशबोर्ड")
                                 font.family: "Inter"
                             }
 
                             Label {
                                 Layout.fillWidth: true
-                                text: "Configure Kushagra OS desktop style, Liquid Glass, K-AI local inference, Bazaar apps, phone continuity, India DPI, containers, and bootc health."
-                                color: Kirigami.Theme.disabledTextColor
+                                text: root.t(
+                                    "Configure Kushagra OS desktop style, Liquid Glass, Ai साथी local inference, Bazaar apps, phone continuity, India DPI, containers, and bootc health.",
+                                    "डेस्कटॉप स्टाइल, Liquid Glass, Ai साथी, बाज़ार ऐप्स, फ़ोन मिररिंग, India DPI, कंटेनर और bootc हेल्थ यहीं से नियंत्रित करें।"
+                                )
+                                color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                 font.family: "Inter"
                                 font.pixelSize: 12
                                 wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        // 1-Click Hardware-Calibrated Recommended Profile Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Kirigami.Units.largeSpacing
+                            Layout.rightMargin: Kirigami.Units.largeSpacing
+                            implicitHeight: recRow.implicitHeight + Kirigami.Units.largeSpacing * 2
+                            radius: Kirigami.Units.smallSpacing * 2
+                            color: Kirigami.Theme.alternateBackgroundColor
+                            border.width: 1
+                            border.color: root.cardBorderColor(true)
+
+                            RowLayout {
+                                id: recRow
+                                anchors.fill: parent
+                                anchors.margins: Kirigami.Units.largeSpacing
+                                spacing: Kirigami.Units.largeSpacing
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.smallSpacing / 2
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Kirigami.Units.smallSpacing
+                                        Kirigami.Icon {
+                                            source: "favorites"
+                                            Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                                            Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
+                                        }
+                                        Kirigami.Heading {
+                                            Layout.fillWidth: true
+                                            level: 4
+                                            text: root.isHindi
+                                                ? (controlBackend.recommendedProfile.title_hi || "इस पीसी के लिए अनुशंसित सेटअप")
+                                                : (controlBackend.recommendedProfile.title_en || "Recommended Setup for This PC")
+                                            font.family: "Inter"
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        font.family: "Inter"
+                                        font.pixelSize: 12
+                                        font.features: ({ "tnum": 1 })
+                                        color: Kirigami.Theme.textColor
+                                        opacity: 0.82
+                                        text: root.isHindi
+                                            ? (controlBackend.recommendedProfile.summary_hi || "हार्डवेयर के अनुसार ग्लास, टिंट व AI सेटिंग्स लागू करें")
+                                            : (controlBackend.recommendedProfile.summary_en || "Apply optimal Glass, Tint, Low-RAM & AI tier settings for detected hardware")
+                                    }
+                                }
+
+                                Button {
+                                    highlighted: true
+                                    enabled: !controlBackend.busy
+                                    text: root.t("Apply Recommended Setup", "अनुशंसित सेटअप लागू करें")
+                                    onClicked: controlBackend.applyRecommendedProfile()
+                                }
                             }
                         }
 
@@ -492,7 +597,7 @@ ApplicationWindow {
                             Layout.leftMargin: Kirigami.Units.largeSpacing
                             Layout.rightMargin: Kirigami.Units.largeSpacing
                             Layout.bottomMargin: Kirigami.Units.largeSpacing
-                            columns: width >= Kirigami.Units.gridUnit * 48 ? 2 : 1
+                            columns: width >= Kirigami.Units.gridUnit * 40 ? 2 : 1
                             columnSpacing: Kirigami.Units.largeSpacing
                             rowSpacing: Kirigami.Units.largeSpacing
 
@@ -516,8 +621,8 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "preferences-desktop-display"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "1. UI Style"; font.family: "Inter" }
-                                        StatusPill { text: root.uiMode === "mac-glass" ? "Mac Glass" : (root.uiMode === "windows-11" ? "Windows 11" : "Custom"); badgeColor: "#FF9933" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("1. UI Style", "1. डेस्कटॉप स्टाइल"); font.family: "Inter" }
+                                        StatusPill { text: root.uiMode === "mac-glass" ? "Mac Glass" : (root.uiMode === "windows-11" ? "Windows 11" : "Custom"); badgeColor: Kirigami.Theme.activeTextColor }
                                     }
 
                                     Label {
@@ -525,13 +630,14 @@ ApplicationWindow {
                                         wrapMode: Text.WordWrap
                                         font.family: "Inter"
                                         font.pixelSize: 12
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: "Active: " + root.modeDisplayLabel(root.uiMode)
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -546,7 +652,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setUiMode("windows-11")
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "More →"; onClicked: root.currentPage = 1 }
                                     }
                                 }
@@ -572,7 +677,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "preferences-desktop-theme"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "2. Glass, Wallpapers & A11y"; font.family: "Inter" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("2. Glass, Wallpapers & A11y", "2. ग्लास, वॉलपेपर व सुगम्यता"); font.family: "Inter" }
                                         StatusPill { text: root.uiMicaTheme === "light" ? "Light Mica" : "Dark Mica"; badgeColor: Kirigami.Theme.highlightColor }
                                     }
 
@@ -581,13 +686,14 @@ ApplicationWindow {
                                         wrapMode: Text.WordWrap
                                         font.family: "Inter"
                                         font.pixelSize: 12
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: "Wallpaper: " + root.uiWallpaper + " · Tint: " + root.uiGlassTint + " · Low-RAM: " + (controlBackend.uiStatus.low_ram_mode ? "ON" : "OFF")
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -600,7 +706,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setLowRamMode(!controlBackend.uiStatus.low_ram_mode)
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "Customize →"; onClicked: root.currentPage = 1 }
                                     }
                                 }
@@ -626,8 +731,8 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "applications-science"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "3. K-AI Engine & Models"; font.family: "Inter" }
-                                        StatusPill { text: (controlBackend.kaiStatus.rss_mb || 0).toFixed(1) + " MB RSS"; badgeColor: "#138808" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("3. Ai साथी Engine & Models", "3. Ai साथी इंजन व मॉडल्स"); font.family: "Inter" }
+                                        StatusPill { text: (controlBackend.kaiStatus.rss_mb || 0).toFixed(1) + " MB RSS"; badgeColor: Kirigami.Theme.positiveTextColor }
                                     }
 
                                     Label {
@@ -636,13 +741,14 @@ ApplicationWindow {
                                         font.family: "Inter"
                                         font.pixelSize: 12
                                         font.features: ({ "tnum": 1 }) // Tabular figures (tnum)
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: controlBackend.kaiStatus.summary || "Probing K-AI hardware tier..."
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -655,7 +761,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.runAiBenchmark(true)
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "Tune →"; onClicked: root.currentPage = 2 }
                                     }
                                 }
@@ -681,10 +786,10 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "system-software-install"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "4. Install Apps (Flathub)"; font.family: "Inter" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("4. Install Apps (Flathub)", "4. ऐप्स इंस्टॉल (Flathub)"); font.family: "Inter" }
                                         StatusPill {
                                             text: controlBackend.flathubStatus.unfiltered ? "Unfiltered" : "Verified-Only"
-                                            badgeColor: controlBackend.flathubStatus.unfiltered ? Kirigami.Theme.neutralTextColor : "#138808"
+                                            badgeColor: controlBackend.flathubStatus.unfiltered ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.positiveTextColor
                                         }
                                     }
 
@@ -693,13 +798,14 @@ ApplicationWindow {
                                         wrapMode: Text.WordWrap
                                         font.family: "Inter"
                                         font.pixelSize: 12
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: controlBackend.flathubStatus.summary || "Bazaar Flatpak App Store"
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -713,7 +819,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.toggleUnfilteredFlathub()
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "Details →"; onClicked: root.currentPage = 3 }
                                     }
                                 }
@@ -739,10 +844,10 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "phone"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "5. Phone Mirror & OTP"; font.family: "Inter" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("5. Phone Mirror & OTP", "5. फ़ोन मिरर व OTP"); font.family: "Inter" }
                                         StatusPill {
                                             text: "OTP: " + (controlBackend.continuityStatus.otp_watch_status || "unknown")
-                                            badgeColor: controlBackend.continuityStatus.otp_watch_status === "active" ? "#138808" : Kirigami.Theme.neutralTextColor
+                                            badgeColor: controlBackend.continuityStatus.otp_watch_status === "active" ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.neutralTextColor
                                         }
                                     }
 
@@ -752,13 +857,14 @@ ApplicationWindow {
                                         font.family: "Inter"
                                         font.pixelSize: 12
                                         font.features: ({ "tnum": 1 }) // Tabular figures (tnum)
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: controlBackend.continuityStatus.summary || "scrcpy virtual display + zero-disk-log OTP toast"
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -766,7 +872,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.launchPhoneMirror()
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "Continuity →"; onClicked: root.currentPage = 4 }
                                     }
                                 }
@@ -792,10 +897,10 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "security-high"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "6. India DPI & TallyPrime"; font.family: "Inter" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("6. India DPI & TallyPrime", "6. India DPI व TallyPrime"); font.family: "Inter" }
                                         StatusPill {
                                             text: (controlBackend.dpiStatus.overall_status || "check").toUpperCase()
-                                            badgeColor: controlBackend.dpiStatus.overall_status === "healthy" ? "#138808" : Kirigami.Theme.neutralTextColor
+                                            badgeColor: controlBackend.dpiStatus.overall_status === "healthy" ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.neutralTextColor
                                         }
                                     }
 
@@ -804,13 +909,14 @@ ApplicationWindow {
                                         wrapMode: Text.WordWrap
                                         font.family: "Inter"
                                         font.pixelSize: 12
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: "DSC PKCS#11 + Tally Bottles. Note: Android UPI/Banking apps inside Waydroid cannot pass Play Integrity."
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -823,7 +929,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.launchTallySetup()
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "Open →"; onClicked: root.currentPage = 5 }
                                     }
                                 }
@@ -849,7 +954,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "utilities-terminal"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "7. Podman & Distrobox"; font.family: "Inter" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("7. Podman & Distrobox", "7. Podman व Distrobox"); font.family: "Inter" }
                                         StatusPill {
                                             text: controlBackend.containerStatus.compat_status || "Check"
                                             badgeColor: Kirigami.Theme.highlightColor
@@ -862,13 +967,14 @@ ApplicationWindow {
                                         font.family: "Inter"
                                         font.pixelSize: 12
                                         font.features: ({ "tnum": 1 }) // Tabular figures (tnum)
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: controlBackend.containerStatus.summary || "Toolbox & Distrobox container status"
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -876,7 +982,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.testPodmanCompat()
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "Inspect →"; onClicked: root.currentPage = 6 }
                                     }
                                 }
@@ -902,10 +1007,10 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "system-upgrade"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "8. System Update & Health"; font.family: "Inter" }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("8. System Update & Health", "8. सिस्टम अपडेट व हेल्थ"); font.family: "Inter" }
                                         StatusPill {
                                             text: controlBackend.healthSummary
-                                            badgeColor: controlBackend.healthFailCount > 0 ? Kirigami.Theme.negativeTextColor : "#138808"
+                                            badgeColor: controlBackend.healthFailCount > 0 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.positiveTextColor
                                         }
                                     }
 
@@ -915,13 +1020,14 @@ ApplicationWindow {
                                         font.family: "Inter"
                                         font.pixelSize: 12
                                         font.features: ({ "tnum": 1 }) // Tabular figures (tnum)
-                                        color: Kirigami.Theme.disabledTextColor
+                                        color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                         text: controlBackend.bootcStatus.booted_image || "bootc deployment & system health diagnostics"
                                     }
 
                                     Item { Layout.fillHeight: true }
 
-                                    RowLayout {
+                                    Flow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
@@ -938,7 +1044,6 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.rebootToWindows(false)
                                         }
-                                        Item { Layout.fillWidth: true }
                                         Button { flat: true; text: "Viewer →"; onClicked: root.currentPage = 7 }
                                     }
                                 }
@@ -985,7 +1090,8 @@ ApplicationWindow {
                                     wrapMode: Text.WordWrap
                                     font.family: "Inter"
                                     font.pixelSize: 12
-                                    color: Kirigami.Theme.disabledTextColor
+                                    color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                     text: "Switch instantly between Mac Glass (top bar + centered floating dock) and Windows 11 (familiar bottom taskbar). Current: " + root.modeDisplayLabel(root.uiMode)
                                 }
 
@@ -1034,7 +1140,7 @@ ApplicationWindow {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "Kushagra Wallpapers"; font.family: "Inter" }
-                                    StatusPill { text: root.uiWallpaper.toUpperCase(); badgeColor: "#FF9933" }
+                                    StatusPill { text: root.uiWallpaper.toUpperCase(); badgeColor: Kirigami.Theme.activeTextColor }
                                 }
 
                                 GridLayout {
@@ -1045,34 +1151,64 @@ ApplicationWindow {
 
                                     Repeater {
                                         model: [
-                                            { "id": "aurora", "name": "Aurora", "accent": "#38BDF8" },
-                                            { "id": "sunrise", "name": "Sunrise", "accent": "#FF9933" },
-                                            { "id": "forest", "name": "Forest", "accent": "#138808" },
-                                            { "id": "silver", "name": "Silver", "accent": "#94A3B8" }
+                                            { "id": "aurora", "name": "Aurora", "c1": "#101B34", "c2": "#2B4B8C" },
+                                            { "id": "sunrise", "name": "Sunrise", "c1": "#1E1938", "c2": "#C85C8E" },
+                                            { "id": "forest", "name": "Forest", "c1": "#0F2420", "c2": "#2C7A68" },
+                                            { "id": "silver", "name": "Silver", "c1": "#1A2234", "c2": "#7E92B5" }
                                         ]
 
                                         Button {
                                             Layout.fillWidth: true
+                                            implicitHeight: Kirigami.Units.gridUnit * 3.8
+                                            padding: 4
                                             enabled: !controlBackend.busy
                                             highlighted: root.uiWallpaper === modelData.id
                                             text: modelData.name
                                             onClicked: controlBackend.setWallpaper(modelData.id)
 
-                                            contentItem: RowLayout {
-                                                spacing: Kirigami.Units.smallSpacing
-                                                Rectangle {
-                                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 0.85
-                                                    Layout.preferredHeight: Kirigami.Units.gridUnit * 0.85
-                                                    radius: Kirigami.Units.gridUnit * 0.425
-                                                    color: modelData.accent
-                                                    border.width: 1
-                                                    border.color: Kirigami.Theme.textColor
+                                            contentItem: Rectangle {
+                                                radius: Kirigami.Units.smallSpacing * 1.5
+                                                border.width: root.uiWallpaper === modelData.id ? 2 : 1
+                                                border.color: root.uiWallpaper === modelData.id
+                                                              ? Kirigami.Theme.highlightColor
+                                                              : Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.18)
+                                                gradient: Gradient {
+                                                    orientation: Gradient.Horizontal
+                                                    GradientStop { position: 0.0; color: modelData.c1 }
+                                                    GradientStop { position: 1.0; color: modelData.c2 }
                                                 }
+
+                                                Rectangle {
+                                                    visible: root.uiWallpaper === modelData.id
+                                                    anchors.top: parent.top
+                                                    anchors.right: parent.right
+                                                    anchors.margins: 6
+                                                    width: 18
+                                                    height: 18
+                                                    radius: 9
+                                                    color: "#CC0B1220"
+
+                                                    Label {
+                                                        anchors.centerIn: parent
+                                                        text: "✓"
+                                                        font.family: "Inter"
+                                                        font.pixelSize: 11
+                                                        font.bold: true
+                                                        color: "#F7F9FF"
+                                                    }
+                                                }
+
                                                 Label {
-                                                    Layout.fillWidth: true
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.bottom: parent.bottom
+                                                    anchors.margins: 8
                                                     text: modelData.name
+                                                    elide: Text.ElideRight
                                                     font.family: "Inter"
+                                                    font.pixelSize: 12
                                                     font.weight: root.uiWallpaper === modelData.id ? Font.Bold : Font.Medium
+                                                    color: "#F7F9FF"
                                                 }
                                             }
                                         }
@@ -1227,7 +1363,7 @@ ApplicationWindow {
                             MetricBox {
                                 label: "Loaded Model RSS"
                                 value: (controlBackend.kaiStatus.rss_mb || 0).toFixed(1) + " MB"
-                                valueColor: (controlBackend.kaiStatus.rss_mb || 0) === 0 ? "#138808" : "#FF9933"
+                                valueColor: (controlBackend.kaiStatus.rss_mb || 0) === 0 ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.activeTextColor
                             }
                             MetricBox {
                                 label: "Active Backend"
@@ -1285,7 +1421,7 @@ ApplicationWindow {
                                         onClicked: controlBackend.runAiBenchmark(false)
                                     }
                                     Button {
-                                        text: "Open K-AI Drawer"
+                                        text: "Open Ai साथी"
                                         onClicked: controlBackend.launchKaiDrawer()
                                     }
                                     Button {
@@ -1374,7 +1510,7 @@ ApplicationWindow {
                                     Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "Bazaar App Store & Flathub Remotes"; font.family: "Inter" }
                                     StatusPill {
                                         text: controlBackend.flathubStatus.unfiltered ? "Unfiltered Flathub" : "Verified Subset Active"
-                                        badgeColor: controlBackend.flathubStatus.unfiltered ? Kirigami.Theme.neutralTextColor : "#138808"
+                                        badgeColor: controlBackend.flathubStatus.unfiltered ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.positiveTextColor
                                     }
                                 }
 
@@ -1400,7 +1536,8 @@ ApplicationWindow {
                                     wrapMode: Text.WordWrap
                                     font.family: "Inter"
                                     font.pixelSize: 12
-                                    color: Kirigami.Theme.disabledTextColor
+                                    color: Kirigami.Theme.textColor
+                                opacity: 0.78
                                     text: "Kushagra OS defaults to Verified Flathub curation in Bazaar (io.github.kolunmi.Bazaar). Unfilter only if you need community-packaged apps such as Steam or older tools."
                                 }
 
@@ -1468,7 +1605,7 @@ ApplicationWindow {
                                     Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "Android Phone Mirror (scrcpy) & In-Memory OTP"; font.family: "Inter" }
                                     StatusPill {
                                         text: "OTP Watch: " + (controlBackend.continuityStatus.otp_watch_status || "unknown")
-                                        badgeColor: controlBackend.continuityStatus.otp_watch_status === "active" ? "#138808" : Kirigami.Theme.neutralTextColor
+                                        badgeColor: controlBackend.continuityStatus.otp_watch_status === "active" ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.neutralTextColor
                                     }
                                 }
 
@@ -1496,7 +1633,7 @@ ApplicationWindow {
                                 NoticeBanner {
                                     title: "Zero-Disk-Logging OTP Privacy Rule"
                                     body: controlBackend.continuityStatus.privacy_rule || "kushagra-otp-watch runs strictly in-memory with zero disk logging."
-                                    toneColor: "#138808"
+                                    toneColor: Kirigami.Theme.positiveTextColor
                                 }
 
                                 NoticeBanner {
@@ -1568,7 +1705,7 @@ ApplicationWindow {
                                     Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "Zero-Friction India DPI (DSC) & TallyPrime 7.2"; font.family: "Inter" }
                                     StatusPill {
                                         text: (controlBackend.dpiStatus.overall_status || "check").toUpperCase()
-                                        badgeColor: controlBackend.dpiStatus.overall_status === "healthy" ? "#138808" : Kirigami.Theme.neutralTextColor
+                                        badgeColor: controlBackend.dpiStatus.overall_status === "healthy" ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.neutralTextColor
                                     }
                                 }
 
@@ -1754,7 +1891,7 @@ ApplicationWindow {
                             MetricBox {
                                 label: "Health PASS"
                                 value: String(controlBackend.healthPassCount)
-                                valueColor: "#138808"
+                                valueColor: Kirigami.Theme.positiveTextColor
                             }
                             MetricBox {
                                 label: "Health WARN"
@@ -1862,7 +1999,7 @@ ApplicationWindow {
                                     }
                                     StatusPill {
                                         text: controlBackend.healthSummary
-                                        badgeColor: controlBackend.healthFailCount > 0 ? Kirigami.Theme.negativeTextColor : "#138808"
+                                        badgeColor: controlBackend.healthFailCount > 0 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.positiveTextColor
                                     }
                                 }
 
@@ -1909,14 +2046,14 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Label {
                             Layout.fillWidth: true
-                            text: "Latest Command Output"
+                            text: root.t("Latest Command Output", "नवीनतम कमांड आउटपुट")
                             font.family: "Inter"
                             font.weight: Font.Bold
                             font.pixelSize: 12
                         }
                         Button {
                             flat: true
-                            text: "Close"
+                            text: root.t("Close", "बंद करें")
                             onClicked: root.showOutputDrawer = false
                         }
                     }

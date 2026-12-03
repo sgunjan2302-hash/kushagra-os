@@ -51,7 +51,7 @@ Usage: kushagra-ui-mode [mac-glass|windows-11|status] [OPTIONS]
        kushagra-ui-mode theme <light|dark> [--json]
 
 Commands:
-  mac-glass                    Apply Mac-Glass layout (38px top bar + 56px floating dock)
+  mac-glass                    Apply Mac-Glass layout (39px top bar + 54px floating dock + Spaces)
   windows-11                   Apply Windows 11 centered bottom taskbar layout
   wallpaper <name>             Set Kushagra wallpaper (aurora, sunrise, forest, silver)
   theme <light|dark>           Switch Mica Light / Dark theme palette
@@ -70,7 +70,7 @@ EOF
 find_qdbus() {
     local candidate
     for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
-        if command -v "${candidate}" >/dev/null 2>&1; then
+        if [ -x "${candidate}" ] || command -v "${candidate}" >/dev/null 2>&1; then
             printf '%s' "${candidate}"
             return 0
         fi
@@ -78,17 +78,46 @@ find_qdbus() {
     return 1
 }
 
+is_graphical_vt_active() {
+    local vtnr="${XDG_VTNR:-}"
+    local active_prop=""
+    if [ -z "${vtnr}" ] && command -v loginctl >/dev/null 2>&1; then
+        local sid="${XDG_SESSION_ID:-}"
+        if [ -n "${sid}" ]; then
+            active_prop="$(loginctl show-session "${sid}" -p Active --value 2>/dev/null || true)"
+            vtnr="$(loginctl show-session "${sid}" -p VTNr --value 2>/dev/null || true)"
+        else
+            local s_id _c1 s_user _c2 _c3 s_type s_state _rest
+            while read -r s_id _c1 s_user _c2 _c3 s_type s_state _rest; do
+                [ "${s_user}" = "${USER:-}" ] || continue
+                if [ "${s_state}" = "active" ] && { [ "${s_type}" = "wayland" ] || [ "${s_type}" = "x11" ]; }; then
+                    vtnr="$(loginctl show-session "${s_id}" -p VTNr --value 2>/dev/null || true)"
+                    active_prop="yes"
+                    break
+                fi
+            done < <(loginctl list-sessions --no-legend 2>/dev/null || true)
+        fi
+    fi
+    if [ -n "${active_prop}" ] && [ "${active_prop}" != "yes" ]; then
+        return 1
+    fi
+    if [ -n "${vtnr}" ] && [ "${vtnr}" != "0" ] && [ -r /sys/class/tty/tty0/active ]; then
+        local active_vt=""
+        active_vt="$(tr -d '[:space:]' < /sys/class/tty/tty0/active 2>/dev/null || true)"
+        if [ -n "${active_vt}" ] && [ "${active_vt}" != "tty${vtnr}" ]; then
+            return 1
+        fi
+    fi
+    return 0
+}
+
 plasmashell_dbus_ready() {
     local qdbus_bin="$1"
     [ -n "${qdbus_bin}" ] || return 1
     [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || return 1
     # Guard against Plasma 6.8.3 evaluateScript crash when the active TTY differs from the session VT
-    if [ "${KUSHAGRA_UI_FORCE_SCRIPT:-0}" != "1" ] && [ -n "${XDG_VTNR:-}" ] && [ -r /sys/class/tty/tty0/active ]; then
-        local active_vt=""
-        active_vt="$(tr -d '[:space:]' < /sys/class/tty/tty0/active 2>/dev/null || true)"
-        if [ -n "${active_vt}" ] && [ "${active_vt}" != "tty${XDG_VTNR}" ]; then
-            return 1
-        fi
+    if [ "${KUSHAGRA_UI_FORCE_SCRIPT:-0}" != "1" ] && ! is_graphical_vt_active; then
+        return 1
     fi
     timeout 2 "${qdbus_bin}" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1
 }
@@ -101,7 +130,7 @@ ini_set() {
     mkdir -p "$(dirname "${file}")"
 
     if command -v kwriteconfig6 >/dev/null 2>&1; then
-        kwriteconfig6 --file "${file}" --group "${group}" --key "${key}" "${value}"
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file "${file}" --group "${group}" --key "${key}" "${value}"
     elif command -v python3 >/dev/null 2>&1; then
         python3 - "${file}" "${group}" "${key}" "${value}" <<'PYEOF'
 import configparser
@@ -136,7 +165,7 @@ ini_get() {
 
     if command -v kreadconfig6 >/dev/null 2>&1; then
         local val
-        val="$(kreadconfig6 --file "${file}" --group "${group}" --key "${key}" --default "${default_val}" 2>/dev/null || true)"
+        val="$(XDG_CONFIG_DIRS=/nonexistent kreadconfig6 --file "${file}" --group "${group}" --key "${key}" --default "${default_val}" 2>/dev/null || true)"
         printf '%s' "${val}"
     elif command -v python3 >/dev/null 2>&1; then
         python3 - "${file}" "${group}" "${key}" "${default_val}" <<'PYEOF'
@@ -161,7 +190,7 @@ PYEOF
 seed_panel_colorizer_presets() {
     mkdir -p "${USER_PRESETS_DIR}"
     local preset_name src_file dst_dir dst_file
-    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar; do
+    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
         src_file="${SKEL_PRESETS_DIR}/${preset_name}/settings.json"
         dst_dir="${USER_PRESETS_DIR}/${preset_name}"
         dst_file="${dst_dir}/settings.json"
@@ -206,9 +235,14 @@ enforce_desktop_defaults() {
 }
 
 seed_desktop_shortcuts() {
+    local target_seed_ver="0.9.4"
     local stamp_dir="${CONFIG_DIR}/kushagra"
     local stamp_file="${stamp_dir}/desktop-seeded"
-    [ -f "${stamp_file}" ] && return 0
+    if [ "${KUSHAGRA_RESEED_DESKTOP:-0}" != "1" ] && [ -f "${stamp_file}" ]; then
+        if [ "$(tr -d '[:space:]' < "${stamp_file}" 2>/dev/null || true)" = "${target_seed_ver}" ]; then
+            return 0
+        fi
+    fi
     if grep -qw 'rd.live.image' /proc/cmdline 2>/dev/null || [ -f /etc/kushagra-live ]; then
         return 0
     fi
@@ -228,6 +262,48 @@ Categories=System;FileTools;FileManager;
 EOF
         chmod 0755 "${desktop_dir}/Files.desktop"
     fi
+    if [ ! -e "${desktop_dir}/Browser.desktop" ]; then
+        cat <<'EOF' > "${desktop_dir}/Browser.desktop"
+[Desktop Entry]
+Type=Application
+Name=Browser
+GenericName=Web Browser
+Comment=Browse the web cleanly
+Exec=firefox %u
+Icon=firefox
+Terminal=false
+Categories=Network;WebBrowser;
+EOF
+        chmod 0755 "${desktop_dir}/Browser.desktop"
+    fi
+    if [ ! -e "${desktop_dir}/K-AI.desktop" ]; then
+        cat <<'EOF' > "${desktop_dir}/K-AI.desktop"
+[Desktop Entry]
+Type=Application
+Name=Ai साथी
+GenericName=Local & Cloud AI Assistant
+Comment=Ask questions, capture screen text, or run approved actions
+Exec=/usr/bin/k-ai-drawer
+Icon=k-ai-assistant
+Terminal=false
+Categories=Utility;
+EOF
+        chmod 0755 "${desktop_dir}/K-AI.desktop"
+    fi
+    if [ ! -e "${desktop_dir}/Control-Center.desktop" ]; then
+        cat <<'EOF' > "${desktop_dir}/Control-Center.desktop"
+[Desktop Entry]
+Type=Application
+Name=Control Center
+GenericName=System & Continuity Controls
+Comment=Manage wallpapers, Liquid Glass, Ai साथी, and system health
+Exec=/usr/bin/kushagra-control-center
+Icon=kushagra-control-center
+Terminal=false
+Categories=Settings;DesktopSettings;
+EOF
+        chmod 0755 "${desktop_dir}/Control-Center.desktop"
+    fi
     if [ ! -e "${desktop_dir}/Trash.desktop" ]; then
         cat <<'EOF' > "${desktop_dir}/Trash.desktop"
 [Desktop Entry]
@@ -239,7 +315,7 @@ Icon=user-trash
 EOF
         chmod 0755 "${desktop_dir}/Trash.desktop"
     fi
-    printf '0.9.1\n' > "${stamp_file}"
+    printf '%s\n' "${target_seed_ver}" > "${stamp_file}"
 }
 
 apply_layout_mode() {
@@ -256,8 +332,11 @@ apply_layout_mode() {
     qdbus_bin="$(find_qdbus || true)"
     if plasmashell_dbus_ready "${qdbus_bin}"; then
         "${qdbus_bin}" org.kde.KWin /KWin org.kde.KWin.reconfigure >/dev/null 2>&1 || true
+        local presets_prefix="${USER_PRESETS_DIR%/}/"
         local script_body
-        script_body="$(sed "s|\\\$HOME|${HOME}|g" "${script_file}")"
+        script_body="$(< "${script_file}")"
+        script_body="${script_body//__KUSHAGRA_PRESETS_DIR__/${presets_prefix}}"
+        script_body="${script_body//\$HOME/${HOME}}"
         "${qdbus_bin}" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "${script_body}"
     else
         if [ "${JSON_OUTPUT}" -eq 0 ]; then
@@ -354,17 +433,17 @@ apply_mica_theme() {
     local scheme icon_theme lnf gtk_scheme
     if [ "${theme}" = "light" ]; then
         scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaLightHC" || echo "KushagraMicaLight")
-        icon_theme="breeze"
+        icon_theme=$([ -d /usr/share/icons/Papirus-Light ] && echo "Papirus-Light" || echo "breeze")
         lnf="org.kde.breeze.desktop"
         gtk_scheme="prefer-light"
     else
         scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaDarkHC" || echo "KushagraMicaDark")
-        icon_theme="breeze-dark"
+        icon_theme=$([ -d /usr/share/icons/Papirus-Dark ] && echo "Papirus-Dark" || echo "breeze-dark")
         lnf="org.kde.breezedark.desktop"
         gtk_scheme="prefer-dark"
     fi
 
-    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; } && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
         timeout 3 plasma-apply-colorscheme "${scheme}" >/dev/null 2>&1 || true
     fi
 
@@ -502,7 +581,7 @@ PYEOF
     fi
 
     presets_seeded="false"
-    if [ -f "${USER_PRESETS_DIR}/Kushagra-TopHud/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-FloatingDock/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ]; then
+    if [ -f "${USER_PRESETS_DIR}/Kushagra-TopHud/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-FloatingDock/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-Spaces/settings.json" ]; then
         presets_seeded="true"
     fi
 

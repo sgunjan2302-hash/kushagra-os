@@ -7,15 +7,41 @@ for (var i = 0; i < allPanels.length; i++) {
     allPanels[i].remove();
 }
 
-var presetDir = "";
-if (typeof userDataPath === "function") {
-    presetDir = userDataPath(".config/panel-colorizer/presets/");
+function resolvePresetDir() {
+    var dir = "";
+    var injected = "__KUSHAGRA_PRESETS_DIR__";
+    if (injected.indexOf("__KUSHAGRA_") !== 0 && injected.length > 0) {
+        dir = injected;
+    } else if (typeof userDataPath === "function") {
+        dir = userDataPath("config", "panel-colorizer/presets/");
+    }
+    if (dir && dir.charAt(dir.length - 1) !== "/") {
+        dir += "/";
+    }
+    return dir;
 }
+
+function resolveLaunchers(groups) {
+    var out = [];
+    var hasChecker = (typeof applicationExists === "function");
+    for (var g = 0; g < groups.length; g++) {
+        var candidates = groups[g];
+        for (var c = 0; c < candidates.length; c++) {
+            if (!hasChecker || applicationExists(candidates[c])) {
+                out.push("applications:" + candidates[c]);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+var presetDir = resolvePresetDir();
 var dockedPreset = presetDir ? (presetDir + "Kushagra-DockedBar") : "";
 
 var panel = new Panel();
 panel.location = "bottom";
-panel.height = 50;
+panel.height = 54;
 panel.lengthMode = "fill";
 panel.alignment = "center";
 panel.floating = false;
@@ -26,6 +52,7 @@ colorizer.currentConfigGroup = ["General"];
 colorizer.writeConfig("isEnabled", true);
 colorizer.writeConfig("hideWidget", true);
 colorizer.writeConfig("lastPreset", "");
+colorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
 colorizer.writeConfig(
     "presetAutoloading",
     JSON.stringify({
@@ -52,15 +79,15 @@ panel.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = panel.addWidget("org.kde.plasma.icontasks");
 tasks.currentConfigGroup = ["General"];
-var launchers = [
-    "applications:org.mozilla.firefox.desktop",
-    "applications:org.kde.dolphin.desktop",
-    "applications:org.kde.konsole.desktop",
-    "applications:systemsettings.desktop",
-    "applications:io.github.kolunmi.Bazaar.desktop",
-    "applications:k-ai-drawer.desktop",
-    "applications:kushagra-control-center.desktop"
-];
+var launchers = resolveLaunchers([
+    ["org.mozilla.firefox.desktop", "firefox.desktop"],
+    ["org.kde.dolphin.desktop"],
+    ["org.kde.konsole.desktop"],
+    ["systemsettings.desktop", "kdesystemsettings.desktop"],
+    ["io.github.kolunmi.Bazaar.desktop", "org.kde.discover.desktop"],
+    ["k-ai-drawer.desktop"],
+    ["kushagra-control-center.desktop"]
+]);
 tasks.writeConfig("launchers", launchers.join(","));
 tasks.writeConfig("indicateActiveTasks", true);
 

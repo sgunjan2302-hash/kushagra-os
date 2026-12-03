@@ -14,7 +14,7 @@ fi
 find_qdbus() {
     local candidate
     for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
-        if command -v "${candidate}" >/dev/null 2>&1; then
+        if [ -x "${candidate}" ] || command -v "${candidate}" >/dev/null 2>&1; then
             printf '%s' "${candidate}"
             return 0
         fi
@@ -62,8 +62,11 @@ apply_layout() {
         return 1
     fi
 
+    local presets_dir="${XDG_CONFIG_HOME:-${HOME}/.config}/panel-colorizer/presets/"
     local script_body
-    script_body="$(sed "s|\\\$HOME|${HOME}|g" "$script_file")"
+    script_body="$(< "$script_file")"
+    script_body="${script_body//__KUSHAGRA_PRESETS_DIR__/${presets_dir}}"
+    script_body="${script_body//\$HOME/${HOME}}"
     "$qdbus_bin" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "${script_body}"
     echo "Layout '${target_mode}' applied successfully."
 }

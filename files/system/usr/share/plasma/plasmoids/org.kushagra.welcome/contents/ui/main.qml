@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
-import org.kde.plasma.components as PC3
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasma5support as P5Support
 
 PlasmoidItem {
@@ -17,17 +17,18 @@ PlasmoidItem {
     Layout.minimumWidth: isDismissed ? 0 : 320
     Layout.preferredWidth: isDismissed ? 0 : 352
     Layout.maximumWidth: isDismissed ? 0 : 400
-    Layout.minimumHeight: isDismissed ? 0 : cardCol.implicitHeight + 44
-    Layout.preferredHeight: isDismissed ? 0 : cardCol.implicitHeight + 44
+    Layout.minimumHeight: isDismissed ? 0 : Math.max(260, cardCol.implicitHeight + 44)
+    Layout.preferredHeight: isDismissed ? 0 : Math.max(268, cardCol.implicitHeight + 44)
 
     visible: !isDismissed
+    property int cmdSeq: 0
 
     P5Support.DataSource {
         id: execSource
         engine: "executable"
         connectedSources: []
         onNewData: function (source, data) {
-            if (source.indexOf("welcome-dismissed") !== -1 && data["exit code"] === 0) {
+            if (source.indexOf("test -f") === 0 && source.indexOf("welcome-dismissed") !== -1 && data["exit code"] === 0) {
                 Plasmoid.configuration.dismissed = true;
                 Plasmoid.configuration.writeConfig();
             }
@@ -63,17 +64,27 @@ PlasmoidItem {
         onTriggered: root.updateClockStrings()
     }
 
-    Rectangle {
+    Kirigami.ShadowedRectangle {
         anchors.fill: parent
         visible: !root.isDismissed
-        radius: 22
-        gradient: Gradient {
-            orientation: Gradient.Vertical
-            GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.16) }
-            GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0.07) }
-        }
+        radius: 23
+        color: "#800E1629"
+        shadow.size: 28
+        shadow.xOffset: 0
+        shadow.yOffset: 10
+        shadow.color: Qt.rgba(0.01, 0.03, 0.10, 0.24)
         border.width: 1
-        border.color: Qt.rgba(1, 1, 1, 0.20)
+        border.color: Qt.rgba(1, 1, 1, 0.22)
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 23
+            gradient: Gradient {
+                orientation: Gradient.Vertical
+                GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.10) }
+                GradientStop { position: 1.0; color: Qt.rgba(1, 1, 1, 0.02) }
+            }
+        }
 
         ColumnLayout {
             id: cardCol
@@ -88,7 +99,7 @@ PlasmoidItem {
                 Text {
                     Layout.fillWidth: true
                     text: "A CALMER WAY TO COMPUTE"
-                    color: "#C8DFFF"
+                    color: "#CFE3FF"
                     font.family: "Inter"
                     font.pixelSize: 10
                     font.weight: Font.Bold
@@ -105,13 +116,20 @@ PlasmoidItem {
                     onClicked: {
                         Plasmoid.configuration.dismissed = true;
                         Plasmoid.configuration.writeConfig();
-                        execSource.connectSource("cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/kushagra\"; mkdir -p \"$cfg\" && touch \"$cfg/welcome-dismissed\"");
+                        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+                        execSource.connectSource("cfg=\"${XDG_CONFIG_HOME:-$HOME/.config}/kushagra\"; mkdir -p \"$cfg\" && touch \"$cfg/welcome-dismissed\" # kseq=" + root.cmdSeq);
+                    }
+
+                    PlasmaCore.ToolTipArea {
+                        anchors.fill: parent
+                        z: -1
+                        mainText: "Dismiss welcome card"
                     }
 
                     Rectangle {
                         anchors.fill: parent
                         radius: 11
-                        color: closeBtn.containsMouse ? Qt.rgba(1, 1, 1, 0.22) : Qt.rgba(1, 1, 1, 0.10)
+                        color: closeBtn.containsMouse ? Qt.rgba(1, 1, 1, 0.24) : Qt.rgba(1, 1, 1, 0.12)
                     }
 
                     Text {
@@ -121,9 +139,6 @@ PlasmoidItem {
                         font.pixelSize: 13
                         font.weight: Font.Bold
                     }
-
-                    PC3.ToolTip.visible: closeBtn.containsMouse
-                    PC3.ToolTip.text: "Dismiss welcome card"
                 }
             }
 
@@ -132,8 +147,9 @@ PlasmoidItem {
                 text: root.greetingLine + "\nWelcome to your space."
                 color: "#F7F9FF"
                 font.family: "Inter"
-                font.pixelSize: 22
+                font.pixelSize: 23
                 font.weight: Font.Bold
+                font.letterSpacing: -0.9
                 lineHeight: 1.15
                 wrapMode: Text.WordWrap
             }
@@ -141,12 +157,63 @@ PlasmoidItem {
             Text {
                 Layout.fillWidth: true
                 Layout.topMargin: 2
-                text: "Everything you need, right where you expect it. Open Launchpad or Control Center while KUSHAGRA keeps things simple."
-                color: Qt.rgba(0.96, 0.97, 1.0, 0.72)
+                text: "Focus on your work while KUSHAGRA handles the rest. Launch Control Center or Ai साथी whenever you need them."
+                color: Qt.rgba(0.96, 0.97, 1.0, 0.80)
                 font.family: "Inter"
                 font.pixelSize: 12
-                lineHeight: 1.45
+                lineHeight: 1.5
                 wrapMode: Text.WordWrap
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                Layout.topMargin: 4
+                spacing: 6
+
+                Repeater {
+                    model: [
+                        { "id": "sathi", "label": "✦ Ask Ai साथी", "accent": true },
+                        { "id": "theme", "label": "◐ Light / Dark", "accent": false },
+                        { "id": "ctrl",  "label": "⚙ Settings", "accent": false }
+                    ]
+                    delegate: MouseArea {
+                        required property var modelData
+                        width: chipTxt.implicitWidth + 18
+                        height: 24
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.cmdSeq = (root.cmdSeq + 1) % 100000;
+                            if (modelData.id === "sathi") {
+                                execSource.connectSource("nohup /usr/bin/k-ai-drawer >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
+                            } else if (modelData.id === "theme") {
+                                execSource.connectSource("sh -c 't=$(/usr/bin/kushagra-ui-mode status --json 2>/dev/null | grep -q \"\\\"mica_theme\\\": *\\\"light\\\"\" && echo dark || echo light); nohup /usr/bin/kushagra-ui-mode theme \"$t\" >/dev/null 2>&1 &' # kseq=" + root.cmdSeq);
+                            } else {
+                                execSource.connectSource("nohup /usr/bin/kushagra-control-center >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 12
+                            color: modelData.accent
+                                ? (parent.containsMouse ? Qt.rgba(1.0, 0.60, 0.20, 0.34) : Qt.rgba(1.0, 0.60, 0.20, 0.22))
+                                : (parent.containsMouse ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.11))
+                            border.width: 1
+                            border.color: modelData.accent ? Qt.rgba(1.0, 0.60, 0.20, 0.72) : Qt.rgba(1, 1, 1, 0.22)
+                        }
+
+                        Text {
+                            id: chipTxt
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: "#F7F9FF"
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                }
             }
 
             Rectangle {
@@ -154,7 +221,7 @@ PlasmoidItem {
                 Layout.topMargin: 8
                 Layout.bottomMargin: 4
                 height: 1
-                color: Qt.rgba(1, 1, 1, 0.14)
+                color: Qt.rgba(1, 1, 1, 0.16)
             }
 
             RowLayout {
@@ -164,7 +231,7 @@ PlasmoidItem {
                 Text {
                     Layout.fillWidth: true
                     text: root.formattedDate
-                    color: Qt.rgba(1, 1, 1, 0.78)
+                    color: Qt.rgba(1, 1, 1, 0.84)
                     font.family: "Inter"
                     font.pixelSize: 11
                     elide: Text.ElideRight
@@ -176,12 +243,15 @@ PlasmoidItem {
                     Layout.preferredWidth: exploreLabel.implicitWidth + 12
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: execSource.connectSource("nohup /usr/bin/kushagra-control-center >/dev/null 2>&1 &")
+                    onClicked: {
+                        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+                        execSource.connectSource("nohup /usr/bin/kushagra-control-center >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
+                    }
 
                     Rectangle {
                         anchors.fill: parent
                         radius: 6
-                        color: exploreArea.containsMouse ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+                        color: exploreArea.containsMouse ? Qt.rgba(1, 1, 1, 0.18) : "transparent"
                     }
 
                     Text {

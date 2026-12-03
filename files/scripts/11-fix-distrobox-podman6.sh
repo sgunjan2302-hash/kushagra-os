@@ -28,6 +28,8 @@ chmod 0644 "${DISTROBOX_CONF}"
 wrap_distrobox_bin() {
     local bin_path="$1"
     local real_path="$2"
+    local bin_dir
+    bin_dir="$(dirname "${bin_path}")"
 
     [ -e "${bin_path}" ] || return 0
 
@@ -44,13 +46,23 @@ case ":\${PATH:-}:" in
     *) export PATH="\${COMPAT_BIN}\${PATH:+:\${PATH}}" ;;
 esac
 export DBX_CONTAINER_MANAGER="\${DBX_CONTAINER_MANAGER:-podman}"
-exec "${real_path}" "\$@"
+exec -a "${bin_path}" "${real_path}" "\$@"
 EOF
         chmod 0755 "${bin_path}"
         echo "[PASS] Wrapped ${bin_path} -> ${real_path} with ${COMPAT_BIN_DIR} PATH shim"
     else
         chmod 0755 "${bin_path}"
         echo "[INFO] ${bin_path} already wrapped"
+    fi
+
+    # Kernel shebang execution overrides $0 to real_path (/usr/libexec/...), ignoring exec -a.
+    # Pin moved distrobox scripts to their original bin_dir (/usr/bin) so sibling lookups succeed.
+    if [ -f "${real_path}" ] && LC_ALL=C grep -Iq . "${real_path}" 2>/dev/null; then
+        sed -i \
+            -e 's|distrobox_path="$(dirname "${0}")"|distrobox_path="'"${bin_dir}"'"|g' \
+            -e 's|$(cd "$(dirname "${0}")" && pwd)|'"${bin_dir}"'|g' \
+            -e 's|self_dir="$(dirname "$(realpath "$0")")"|self_dir="'"${bin_dir}"'"|g' \
+            "${real_path}"
     fi
 }
 

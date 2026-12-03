@@ -29,7 +29,7 @@ seed_user_defaults() {
         cp -f /etc/skel/.config/plasma-welcomerc "${HOME}/.config/plasma-welcomerc" || true
     fi
 
-    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar; do
+    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
         if [ -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" ] && \
            [ ! -f "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" ]; then
             mkdir -p "${HOME}/.config/panel-colorizer/presets/${preset_name}" || true
@@ -42,24 +42,24 @@ seed_user_defaults() {
 # Reinforce Windows muscle-memory shortcuts, SingleClick=false & Welcome suppression non-fatally
 reinforce_shortcuts_and_welcome() {
     if command -v kwriteconfig6 >/dev/null 2>&1; then
-        kwriteconfig6 --file kdeglobals --group KDE --key SingleClick false || true
-        kwriteconfig6 --file plasma-welcomerc --group General --key ShouldShow false || true
-        kwriteconfig6 --file plasma-welcomerc --group General --key ShowUpdatePage false || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kdeglobals --group KDE --key SingleClick false || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file plasma-welcomerc --group General --key ShouldShow false || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file plasma-welcomerc --group General --key ShowUpdatePage false || true
 
         # Preserve KWin Meta+T tiling editor and Meta+D Show Desktop defaults
-        kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor" || true
-        kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Show Desktop" "Meta+D,Meta+D,Peek at Desktop" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Show Desktop" "Meta+D,Meta+D,Peek at Desktop" || true
 
         # Preserve Clipboard history at mouse position (Meta+V)
-        kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "show-on-mouse-pos" "Meta+V,Meta+V,Show Clipboard Items at Mouse Position" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "show-on-mouse-pos" "Meta+V,Meta+V,Show Clipboard Items at Mouse Position" || true
 
         # Windows muscle-memory app shortcuts & K-AI global triggers
-        kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.plasma-systemmonitor.desktop --key _launch "Ctrl+Shift+Esc" || true
-        kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.konsole.desktop --key _launch "Ctrl+Alt+T" || true
-        kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.dolphin.desktop --key _launch "Meta+E" || true
-        kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.krunner.desktop --key _launch $'Alt+Space\tSearch' || true
-        kwriteconfig6 --file kglobalshortcutsrc --group services --group k-ai-drawer.desktop --key _launch "Meta+Space" || true
-        kwriteconfig6 --file kglobalshortcutsrc --group services --group k-ai-followalong.desktop --key _launch "Ctrl+Shift+A" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.plasma-systemmonitor.desktop --key _launch "Ctrl+Shift+Esc" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.konsole.desktop --key _launch "Ctrl+Alt+T" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.dolphin.desktop --key _launch "Meta+E" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.krunner.desktop --key _launch $'Alt+Space\tSearch' || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group k-ai-drawer.desktop --key _launch "Meta+Space" || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group k-ai-followalong.desktop --key _launch "Ctrl+Shift+A" || true
     fi
 
     if [ -n "${QDBUS_BIN:-}" ]; then
@@ -118,7 +118,7 @@ fi
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 mkdir -p "${CONFIG_DIR}/kushagra"
-printf '0.9.2\n' > "${CONFIG_DIR}/kushagra/ux-version"
+printf '0.9.4\n' > "${CONFIG_DIR}/kushagra/ux-version"
 
 # Remove one-shot autostart entry only after layout succeeds
 rm -f "${AUTOSTART_HOOK}"

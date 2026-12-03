@@ -2,10 +2,10 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
-import org.kde.plasma.components as PC3
 import org.kde.kirigami as Kirigami
 import org.kde.taskmanager as TaskManager
 import org.kde.plasma.plasma5support as P5Support
+import org.kde.plasma.private.mpris as Mpris
 
 PlasmoidItem {
     id: root
@@ -20,8 +20,20 @@ PlasmoidItem {
     Layout.maximumWidth: hudRow.implicitWidth + 24
 
     readonly property var abstractRoles: TaskManager.AbstractTasksModel
-
+    readonly property color fgColor: Kirigami.Theme.textColor
+    readonly property bool lightSurface: fgColor.r <= 0.5
     property string activeAppLabel: "Desktop"
+    property int cmdSeq: 0
+
+    Mpris.Mpris2Model {
+        id: mprisModel
+    }
+    readonly property var activePlayer: mprisModel.currentPlayer
+    readonly property bool hasMedia: activePlayer !== null
+        && activePlayer.playbackStatus !== Mpris.PlaybackStatus.Stopped
+        && String(activePlayer.track || "").trim().length > 0
+    readonly property bool isPlayingMedia: activePlayer !== null
+        && activePlayer.playbackStatus === Mpris.PlaybackStatus.Playing
 
     function refreshActiveApp() {
         const idx = tasksModel.activeTask;
@@ -45,11 +57,8 @@ PlasmoidItem {
     }
 
     function runDetached(cmd) {
-        execSource.connectSource("nohup " + cmd + " >/dev/null 2>&1 &");
-    }
-
-    TaskManager.VirtualDesktopInfo {
-        id: virtualDesktopInfo
+        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+        execSource.connectSource("nohup " + cmd + " >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
     }
 
     TaskManager.ActivityInfo {
@@ -78,7 +87,7 @@ PlasmoidItem {
         id: hudRow
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        anchors.leftMargin: 6
+        anchors.leftMargin: 4
         spacing: 10
 
         // Brand pill + KUSHAGRA wordmark (Preview 02 .brand-mark + .brand-name)
@@ -90,10 +99,19 @@ PlasmoidItem {
             cursorShape: Qt.PointingHandCursor
             onClicked: root.runDetached("/usr/bin/kushagra-control-center")
 
+            PlasmaCore.ToolTipArea {
+                anchors.fill: parent
+                z: -1
+                mainText: "Kushagra Control Center"
+                subText: "Open UI Mode, Glass, Ai साथी & System Health"
+            }
+
             Rectangle {
                 anchors.fill: parent
                 radius: 8
-                color: brandArea.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent"
+                color: brandArea.containsMouse
+                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.10) : Qt.rgba(1, 1, 1, 0.12))
+                    : "transparent"
             }
 
             RowLayout {
@@ -106,15 +124,18 @@ PlasmoidItem {
                     height: 20
                     radius: 7
                     gradient: Gradient {
-                        orientation: Gradient.Horizontal
+                        orientation: Gradient.Vertical
                         GradientStop { position: 0.0; color: "#C5E6FF" }
                         GradientStop { position: 1.0; color: "#9A9BFF" }
                     }
-                    border.width: 1
-                    border.color: Qt.rgba(1, 1, 1, 0.45)
 
-                    Text {
+                    // Use read-only TextEdit so Panel Colorizer foreground walk keeps #172442 contrast
+                    TextEdit {
                         anchors.centerIn: parent
+                        readOnly: true
+                        enabled: false
+                        selectByMouse: false
+                        activeFocusOnPress: false
                         text: "K"
                         color: "#172442"
                         font.family: "Inter"
@@ -125,31 +146,40 @@ PlasmoidItem {
 
                 Text {
                     text: "KUSHAGRA"
-                    color: "#F7F9FF"
+                    color: root.fgColor
                     font.family: "Inter"
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     font.letterSpacing: 1.1
                 }
             }
-
-            PC3.ToolTip.visible: brandArea.containsMouse
-            PC3.ToolTip.text: "Open Kushagra Control Center"
         }
 
-        // Active application title ("Desktop" or current focused app)
+        // Active application title ("Desktop" or current focused app; no forced Inter override for Indic titles)
         MouseArea {
             id: appArea
             Layout.preferredHeight: 24
-            Layout.preferredWidth: Math.min(180, appText.implicitWidth + 14)
+            Layout.preferredWidth: Math.min(200, appText.implicitWidth + 14)
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: root.runDetached("/usr/bin/dbus-send --session --type=method_call --dest=org.kde.krunner /App org.kde.krunner.App.display")
+            onClicked: {
+                root.cmdSeq = (root.cmdSeq + 1) % 100000;
+                execSource.connectSource("sh -c '/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:Overview || /usr/bin/dbus-send --session --type=method_call --dest=org.kde.krunner /App org.kde.krunner.App.toggleDisplay' >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
+            }
+
+            PlasmaCore.ToolTipArea {
+                anchors.fill: parent
+                z: -1
+                mainText: root.activeAppLabel
+                subText: "Click to open Desktop Overview"
+            }
 
             Rectangle {
                 anchors.fill: parent
                 radius: 7
-                color: appArea.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.05)
+                color: appArea.containsMouse
+                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.12) : Qt.rgba(1, 1, 1, 0.14))
+                    : (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.06) : Qt.rgba(1, 1, 1, 0.06))
             }
 
             Text {
@@ -160,71 +190,92 @@ PlasmoidItem {
                 anchors.right: parent.right
                 anchors.rightMargin: 7
                 text: root.activeAppLabel
-                color: Qt.rgba(0.97, 0.98, 1.0, 0.88)
-                font.family: "Inter"
+                color: root.fgColor
+                opacity: 0.90
                 font.pixelSize: 12
                 font.weight: Font.Medium
                 elide: Text.ElideRight
             }
         }
 
-        // Subtle separator dot
+        // Compact MPRIS Now Playing pill (only visible when media is loaded/playing)
         Rectangle {
-            width: 3
-            height: 3
-            radius: 1.5
-            color: Qt.rgba(1, 1, 1, 0.28)
-            visible: virtualDesktopInfo.numberOfDesktops > 1
-        }
+            id: mediaPill
+            visible: root.hasMedia
+            Layout.preferredHeight: 24
+            Layout.preferredWidth: Math.min(210, mediaRow.implicitWidth + 14)
+            radius: 7
+            color: mediaPlayArea.containsMouse
+                ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.12) : Qt.rgba(1, 1, 1, 0.14))
+                : (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.06) : Qt.rgba(1, 1, 1, 0.06))
 
-        // Preview 02 Spaces 1 2 3 switcher integrated cleanly in top HUD
-        RowLayout {
-            id: spacesRow
-            spacing: 4
-            visible: virtualDesktopInfo.numberOfDesktops > 1
+            RowLayout {
+                id: mediaRow
+                anchors.fill: parent
+                anchors.leftMargin: 7
+                anchors.rightMargin: 7
+                spacing: 6
 
-            Text {
-                text: "SPACES"
-                color: Qt.rgba(1, 1, 1, 0.52)
-                font.family: "Inter"
-                font.pixelSize: 9
-                font.weight: Font.Bold
-                font.letterSpacing: 0.9
-                Layout.rightMargin: 2
-            }
-
-            Repeater {
-                model: Math.min(6, Math.max(1, virtualDesktopInfo.numberOfDesktops))
-                delegate: MouseArea {
-                    required property int index
-                    readonly property bool isCurrent: index < virtualDesktopInfo.desktopIds.length
-                        && virtualDesktopInfo.desktopIds[index] === virtualDesktopInfo.currentDesktop
-
-                    Layout.preferredWidth: 24
-                    Layout.preferredHeight: 22
+                MouseArea {
+                    id: mediaPlayArea
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.runDetached(
-                        "/usr/bin/dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.setCurrentDesktop int32:" + (index + 1)
-                    )
+                    onClicked: {
+                        if (root.activePlayer && root.activePlayer.canControl) {
+                            root.activePlayer.PlayPause();
+                        }
+                    }
 
-                    Rectangle {
+                    PlasmaCore.ToolTipArea {
                         anchors.fill: parent
-                        radius: 7
-                        color: isCurrent
-                            ? Qt.rgba(1, 1, 1, 0.22)
-                            : (containsMouse ? Qt.rgba(1, 1, 1, 0.12) : "transparent")
-                        border.width: isCurrent ? 1 : 0
-                        border.color: Qt.rgba(1, 1, 1, 0.25)
+                        z: -1
+                        mainText: root.activePlayer ? (root.activePlayer.track || "Media") : "Media"
+                        subText: (root.activePlayer && root.activePlayer.artist ? (root.activePlayer.artist + " · ") : "")
+                            + (root.isPlayingMedia ? "Click to Pause" : "Click to Play")
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: 5
+                        Text {
+                            text: root.isPlayingMedia ? "❚❚" : "▶"
+                            color: root.lightSurface ? "#1D4ED8" : "#34D399"
+                            font.pixelSize: 9
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 150
+                            text: root.activePlayer ? (root.activePlayer.track || "") : ""
+                            color: root.fgColor
+                            opacity: 0.90
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: mediaNextArea
+                    visible: root.activePlayer !== null && root.activePlayer.canGoNext
+                    Layout.preferredWidth: 16
+                    Layout.fillHeight: true
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (root.activePlayer && root.activePlayer.canGoNext) {
+                            root.activePlayer.Next();
+                        }
                     }
 
                     Text {
                         anchors.centerIn: parent
-                        text: String(index + 1)
-                        color: isCurrent ? "#FFFFFF" : Qt.rgba(1, 1, 1, 0.70)
-                        font.family: "Inter"
-                        font.pixelSize: 11
-                        font.weight: isCurrent ? Font.Bold : Font.Medium
+                        text: "⏭"
+                        color: root.fgColor
+                        opacity: mediaNextArea.containsMouse ? 1.0 : 0.72
+                        font.pixelSize: 10
                     }
                 }
             }

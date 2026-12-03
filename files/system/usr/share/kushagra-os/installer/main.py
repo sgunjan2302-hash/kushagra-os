@@ -11,10 +11,10 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import QEventLoop, QObject, QSize, QThread, QTimer, QUrl, pyqtProperty, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QGuiApplication, QWindow
+from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
 
-sys.path.insert(0, "/usr/share/kushagra-os/installer")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import storage_probe
 
 LEGACY_RAM_THRESHOLD_KIB = 7549747  # ~7.2 GiB (under 8 GB RAM baseline)
@@ -594,15 +594,14 @@ def _bind_fullscreen_sync(app: QGuiApplication, win: QWindow) -> None:
 
 def main() -> int:
     preview_mode = "--preview" in sys.argv
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
     app = QGuiApplication(sys.argv)
     app.setApplicationName("Kushagra OS Installer")
     app.setOrganizationName("Kushagra OS")
-
-    try:
-        from PyQt6.QtQuickControls2 import QQuickStyle
-        QQuickStyle.setStyle("Basic")
-    except Exception:
-        pass
+    app.setDesktopFileName("kushagra-installer")
+    base_font = QFont("Inter")
+    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    app.setFont(base_font)
 
     engine = QQmlApplicationEngine()
     backend = InstallerBackend(preview_mode=preview_mode, parent=engine)
@@ -611,6 +610,8 @@ def main() -> int:
     logo_path = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
     if not logo_path.exists():
         logo_path = base_dir.parent / "branding" / "logo-symbol.svg"
+    if logo_path.exists():
+        app.setWindowIcon(QIcon(str(logo_path)))
 
     ctx = engine.rootContext()
     ctx.setContextProperty("installerBackend", backend)

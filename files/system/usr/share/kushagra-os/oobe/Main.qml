@@ -6,7 +6,6 @@ import QtQuick.Layouts
 Window {
     id: root
     visible: false
-    visibility: Window.FullScreen
     flags: Qt.Window
     color: "#060913"
     title: "Kushagra OS Setup"
@@ -371,14 +370,18 @@ Window {
 
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 54
+                        Layout.preferredHeight: Math.max(54, oobeBannerTxt.implicitHeight + 22)
                         radius: 12
                         color: "#12138808"
                         border.color: "#4422C55E"
                         Text {
+                            id: oobeBannerTxt
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
+                            anchors.right: parent.right
                             anchors.leftMargin: 16
+                            anchors.rightMargin: 16
+                            wrapMode: Text.WordWrap
                             text: isHindi
                                   ? "✓ Fcitx5 Wayland + ZRAM (zstd) + Atomic Rollback सुरक्षा सक्रिय"
                                   : "✓ Fcitx5 Wayland Indic IME + ZRAM (zstd) + Atomic Rollback protection ready"
@@ -399,12 +402,17 @@ Window {
                     RowLayout {
                         Layout.fillWidth: true
                         ColumnLayout {
+                            Layout.fillWidth: true
                             spacing: 4
                             Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 text: isHindi ? "इंटरनेट से जुड़ें (वैकल्पिक)" : "Connect to Wi-Fi (Optional)"
                                 color: "#FFFFFF"; font.pixelSize: 26; font.weight: Font.Bold
                             }
                             Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
                                 text: (oobeBackend && oobeBackend.wifiStatus.length > 0)
                                       ? oobeBackend.wifiStatus
                                       : (isHindi ? "आप इंटरनेट के बिना भी सेटअप पूरा कर सकते हैं।" : "Connect to Wi-Fi via NetworkManager or skip to finish setup offline.")
@@ -477,6 +485,9 @@ Window {
 
                         Text {
                             anchors.centerIn: parent
+                            width: parent.width - 32
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
                             visible: Boolean(oobeBackend && oobeBackend.wifiList.length === 0 && !oobeBackend.wifiBusy)
                             text: isHindi
                                   ? "कोई Wi-Fi नेटवर्क नहीं मिला (Ethernet पहले से जुड़ा हो सकता है या बिना नेटवर्क आगे बढ़ें)"
@@ -493,7 +504,7 @@ Window {
                             id: wifiPasswordField
                             Layout.fillWidth: true
                             placeholderText: isHindi ? (root.selectedSsid + " का पासवर्ड डालें") : ("Enter password for " + root.selectedSsid)
-                            placeholderTextColor: "#64748B"
+                            placeholderTextColor: "#94A3B8"
                             echoMode: TextInput.Password
                             color: "#FFFFFF"
                             background: Rectangle {
@@ -501,6 +512,11 @@ Window {
                                 color: "#1AFFFFFF"
                                 border.color: wifiPasswordField.activeFocus ? "#FF9933" : "#33FFFFFF"
                                 border.width: 1
+                            }
+                            onAccepted: {
+                                if (root.selectedSsid.length > 0 && oobeBackend && !oobeBackend.wifiBusy) {
+                                    oobeBackend.connectWifi(root.selectedSsid, wifiPasswordField.text)
+                                }
                             }
                         }
                         GlassButton {
@@ -518,10 +534,14 @@ Window {
                     spacing: 18
 
                     Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         text: isHindi ? "अपना डेस्कटॉप स्टाइल चुनें" : "Choose Your Workspace Style"
                         color: "#FFFFFF"; font.pixelSize: 28; font.weight: Font.Bold
                     }
                     Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         text: isHindi
                               ? "बाद में आप कभी भी 'ujust switch-layout' से इसे बदल सकते हैं।"
                               : "Pick the desktop layout you feel most at home in. You can switch anytime via 'ujust switch-layout'."
@@ -670,10 +690,14 @@ Window {
                     spacing: 14
 
                     Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         text: isHindi ? "अपना अकाउंट बनाएं" : "Create Your Account"
                         color: "#FFFFFF"; font.pixelSize: 28; font.weight: Font.Bold
                     }
                     Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
                         text: isHindi
                               ? "यह सिस्टम एडमिनिस्ट्रेटर (wheel) अकाउंट होगा। सेटअप के बाद कोई असुरक्षित डिफ़ॉल्ट पासवर्ड नहीं बचेगा।"
                               : "Creates your primary administrator (wheel) account and seals first-boot setup."
@@ -693,7 +717,7 @@ Window {
                                 id: fullNameField
                                 Layout.fillWidth: true
                                 placeholderText: "e.g. Kushagra Sharma"
-                                placeholderTextColor: "#64748B"
+                                placeholderTextColor: "#94A3B8"
                                 color: "#FFFFFF"
                                 background: Rectangle {
                                     radius: 8
@@ -716,7 +740,7 @@ Window {
                                 id: usernameField
                                 Layout.fillWidth: true
                                 placeholderText: "e.g. kushagra"
-                                placeholderTextColor: "#64748B"
+                                placeholderTextColor: "#94A3B8"
                                 color: "#FFFFFF"
                                 background: Rectangle {
                                     radius: 8
@@ -817,32 +841,32 @@ Window {
                                     text: passwordField.text.length === 0
                                           ? (isHindi ? "8+ अक्षर दर्ज करें" : "Enter 8+ chars")
                                           : (isHindi ? (root.passwordStatus.labelHi || "") : (root.passwordStatus.label || ""))
-                                    color: passwordField.text.length === 0 ? "#64748B" : root.strengthColor(root.passwordStatus.level)
+                                    color: passwordField.text.length === 0 ? "#94A3B8" : root.strengthColor(root.passwordStatus.level)
                                     font.pixelSize: 11
                                     font.weight: Font.Bold
                                 }
                             }
 
-                            RowLayout {
+                            Flow {
                                 Layout.fillWidth: true
                                 spacing: 14
 
                                 Text {
                                     property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.minLength)
                                     text: (ok ? "✓ " : "• ") + (isHindi ? "8+ अक्षर" : "8+ chars")
-                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    color: passwordField.text.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
                                     font.pixelSize: 11
                                 }
                                 Text {
                                     property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.mixedClasses)
                                     text: (ok ? "✓ " : "• ") + (isHindi ? "मिश्रित श्रेणियाँ (अक्षर/अंक/प्रतीक)" : "Mixed classes")
-                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    color: passwordField.text.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
                                     font.pixelSize: 11
                                 }
                                 Text {
                                     property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.noForbiddenChars)
                                     text: (ok ? "✓ " : "✗ ") + (isHindi ? "':' या कंट्रोल अक्षर नहीं" : "No ':' / control chars")
-                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    color: passwordField.text.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
                                     font.pixelSize: 11
                                 }
                                 Text {
@@ -852,10 +876,9 @@ Window {
                                         && root.passwordStatus.checks.notDictionary
                                     )
                                     text: (ok ? "✓ " : "• ") + (isHindi ? "यूज़रनेम/सामान्य शब्द नहीं" : "Not username / common word")
-                                    color: passwordField.text.length === 0 ? "#64748B" : (ok ? "#4ADE80" : "#FCA5A5")
+                                    color: passwordField.text.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
                                     font.pixelSize: 11
                                 }
-                                Item { Layout.fillWidth: true }
                             }
                         }
                     }

@@ -17,7 +17,9 @@ Features:
 from __future__ import annotations
 
 import argparse
+import configparser
 import json
+import math
 import os
 import re
 import shlex
@@ -47,8 +49,13 @@ from PyQt6.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QGuiApplication, QWindow
+from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
+
+try:
+    from PyQt6 import sip as _pyqt_sip
+except ImportError:
+    _pyqt_sip = None
 
 ENGINE_BASE_URL = os.environ.get("K_AI_ENGINE_URL", "http://127.0.0.1:11435").rstrip("/")
 VOICE_BASE_URL = os.environ.get("K_AI_VOICE_URL", "http://127.0.0.1:11436").rstrip("/")
@@ -85,7 +92,123 @@ SLASH_ALIAS_HINTS = {
     "voice": ("voice_model_pull",),
     "voice-pull": ("voice_model_pull",),
     "voice-models": ("voice_model_pull",),
+    "win11": ("layout_switch",),
+    "macglass": ("layout_switch",),
 }
+
+SUPPORTED_DOC_EXTS = frozenset({".pdf", ".docx", ".md", ".txt", ".rst", ".org", ".py", ".json"})
+TEXT_DOC_EXTS = frozenset({".md", ".txt", ".rst", ".org", ".py", ".json"})
+
+
+def _xdg_config_dir() -> Path:
+    raw = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    return Path(raw) if raw else (Path.home() / ".config")
+
+
+def _read_ini_key(path: Path, section: str, key: str, default: str = "") -> str:
+    if not path.is_file():
+        return default
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.optionxform = str
+    try:
+        cp.read(path, encoding="utf-8")
+        if cp.has_section(section) and cp.has_option(section, key):
+            return cp.get(section, key).strip()
+    except Exception:
+        pass
+    return default
+
+
+def detect_ui_theme() -> tuple[bool, bool]:
+    """Return (is_light, is_high_contrast) matching Control Center & desktop preferences."""
+    cfg = _xdg_config_dir()
+    pref_path = cfg / "kushagra" / "ui-appearance.conf"
+    mica_pref = _read_ini_key(pref_path, "Appearance", "MicaTheme", "").lower()
+
+    scheme = _read_ini_key(cfg / "kdeglobals", "General", "ColorScheme", "")
+    if not scheme:
+        scheme = _read_ini_key(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraMicaDark")
+
+    is_hc = ("hc" in scheme.lower()) or (
+        _read_ini_key(cfg / "kdeglobals", "KDE", "contrast", "") == "7"
+    )
+    if mica_pref in ("light", "dark"):
+        is_light = mica_pref == "light"
+    else:
+        is_light = "light" in scheme.lower()
+    return is_light, is_hc
+
+
+def read_persisted_hindi() -> bool:
+    """Read shared EN/HI UI language preference safely."""
+    pref_path = _xdg_config_dir() / "kushagra" / "ui-appearance.conf"
+    lang = _read_ini_key(pref_path, "Appearance", "Language", "").lower()
+    if lang == "hi":
+        return True
+    if lang == "en":
+        return False
+    return os.environ.get("LANG", "").lower().startswith("hi")
+
+
+def write_persisted_hindi(is_hindi: bool) -> None:
+    """Persist shared EN/HI UI language preference safely without dropping sibling keys."""
+    pref_path = _xdg_config_dir() / "kushagra" / "ui-appearance.conf"
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.optionxform = str
+    try:
+        pref_path.parent.mkdir(parents=True, exist_ok=True)
+        if pref_path.is_file():
+            cp.read(pref_path, encoding="utf-8")
+        if not cp.has_section("Appearance"):
+            cp.add_section("Appearance")
+        cp.set("Appearance", "Language", "hi" if is_hindi else "en")
+        with open(pref_path, "w", encoding="utf-8") as fp:
+            cp.write(fp)
+    except OSError:
+        pass
+
+
+def scan_local_docs(query: str = "", preview_mode: bool = False, limit: int = 8) -> list[dict[str, str]]:
+    """List user-owned documents under ~/Documents and ~/Notes safely."""
+    q = query.strip().lower()
+    if preview_mode:
+        samples = [
+            {"name": "kushagra-notes.pdf", "path": "~/Documents/kushagra-notes.pdf", "rel": "Documents/kushagra-notes.pdf"},
+            {"name": "roadmap.md", "path": "~/Notes/roadmap.md", "rel": "Notes/roadmap.md"},
+            {"name": "gst-checklist.txt", "path": "~/Documents/gst-checklist.txt", "rel": "Documents/gst-checklist.txt"},
+        ]
+        filtered = [s for s in samples if not q or q in s["name"].lower() or q in s["rel"].lower()]
+        return filtered[:limit]
+
+    home_real = os.path.realpath(str(Path.home()))
+    hits: list[tuple[float, dict[str, str]]] = []
+    for root_name in ("Documents", "Notes"):
+        base = Path.home() / root_name
+        if not base.is_dir():
+            continue
+        for cur_root, dirs, files in os.walk(base, followlinks=False):
+            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            for fn in files:
+                if fn.startswith("."):
+                    continue
+                cand = Path(cur_root) / fn
+                if cand.suffix.lower() not in SUPPORTED_DOC_EXTS:
+                    continue
+                try:
+                    real_p = os.path.realpath(str(cand))
+                    if os.path.commonpath([home_real, real_p]) != home_real:
+                        continue
+                    rel_p = os.path.relpath(real_p, home_real)
+                    if q and q not in fn.lower() and q not in rel_p.lower():
+                        continue
+                    mtime = os.path.getmtime(real_p)
+                    hits.append((mtime, {"name": fn, "path": real_p, "rel": rel_p}))
+                except OSError:
+                    continue
+                if len(hits) >= 60:
+                    break
+    hits.sort(key=lambda item: item[0], reverse=True)
+    return [item[1] for item in hits[:limit]]
 
 
 def load_actions_registry(path: Path = ACTIONS_JSON_PATH) -> tuple[dict[str, dict[str, Any]], str]:
@@ -704,7 +827,7 @@ def _build_system_prompt(
         else ""
     )
     return (
-        "You are K-AI, the privacy-first desktop assistant of Kushagra OS (Fedora Atomic Kinoite 45, "
+        "You are Ai साथी, the privacy-first desktop assistant of Kushagra OS (Fedora Atomic Kinoite 45, "
         "KDE Plasma 6 Wayland). "
         f"{lang_hint} Be concise, truthful, and technically accurate.{rag_hint} "
         "NEVER fabricate file paths, package names, or command outputs. "
@@ -853,6 +976,7 @@ class VoiceCaptureWorker(QThread):
     """Non-blocking Push-to-Talk microphone capture + `k-ai-voice` STT worker."""
 
     liveStatus = pyqtSignal(str)
+    levelReady = pyqtSignal(float)
     transcriptReady = pyqtSignal(bool, str, str, str)  # ok, text, err_code, err_msg
 
     def __init__(self, lang: str = "auto", preview_mode: bool = False, parent=None):
@@ -874,11 +998,13 @@ class VoiceCaptureWorker(QThread):
     def run(self) -> None:
         if self.preview_mode:
             t0 = time.monotonic()
-            while not self._stop_event.wait(timeout=0.2):
+            while not self._stop_event.wait(timeout=0.09):
                 el = time.monotonic() - t0
+                self.levelReady.emit(round(0.28 + 0.56 * abs(math.sin(el * 5.2)), 3))
                 self.liveStatus.emit(f"Listening (Preview · {self.lang}) {el:.1f}s...")
                 if el >= 3.0:
                     break
+            self.levelReady.emit(0.0)
             self.liveStatus.emit("Transcribing Hindi/Hinglish (Preview)...")
             self.msleep(250)
             self.transcriptReady.emit(True, "मेरा सिस्टम हेल्थ और नेटवर्क जांचें", "", "")
@@ -911,7 +1037,7 @@ class VoiceCaptureWorker(QThread):
 
             t0 = time.monotonic()
             prev_size = 44
-            while not self._stop_event.wait(timeout=0.25):
+            while not self._stop_event.wait(timeout=0.09):
                 if proc.poll() is not None:
                     stderr_txt = ""
                     if proc.stderr is not None:
@@ -926,10 +1052,11 @@ class VoiceCaptureWorker(QThread):
 
                 elapsed = time.monotonic() - t0
                 speech_hint = ""
+                lvl = 0.08
                 try:
                     if wav_path.is_file():
                         sz = wav_path.stat().st_size
-                        if sz > prev_size + 1024:
+                        if sz > prev_size + 512:
                             with open(wav_path, "rb") as wf:
                                 wf.seek(max(44, sz - 4096))
                                 raw = wf.read(4096)
@@ -937,15 +1064,19 @@ class VoiceCaptureWorker(QThread):
                             if cnt > 0:
                                 samples = struct.unpack(f"<{cnt}h", raw[: cnt * 2])
                                 peak = max(abs(s) for s in samples)
+                                lvl = min(1.0, max(0.08, peak / 9000.0))
                                 if peak >= 450:
                                     speech_hint = " · Voice active"
                         prev_size = sz
                 except OSError:
                     pass
 
+                self.levelReady.emit(lvl)
                 self.liveStatus.emit(f"Listening ({self.lang}) · {elapsed:.1f}s{speech_hint}")
                 if elapsed >= PTT_MAX_SECONDS:
                     break
+
+            self.levelReady.emit(0.0)
 
             if proc.poll() is None:
                 proc.send_signal(signal.SIGINT)
@@ -1039,6 +1170,7 @@ class ChatWorker(QThread):
         rag_query: str = "",
         is_hindi: bool = False,
         actions_registry: dict[str, dict[str, Any]] | None = None,
+        attached_doc_paths: list[str] | None = None,
         preview_mode: bool = False,
         parent=None,
     ):
@@ -1050,6 +1182,7 @@ class ChatWorker(QThread):
         self.rag_query = rag_query.strip()
         self.is_hindi = is_hindi
         self.actions_registry = actions_registry or {}
+        self.attached_doc_paths = list(attached_doc_paths or [])
         self.preview_mode = preview_mode
         self._cancelled = False
 
@@ -1176,26 +1309,82 @@ class ChatWorker(QThread):
                 self.chunkReceived.emit(self.msg_id, text)
             return text, ""
 
+    def _read_attached_docs(self) -> list[dict[str, Any]]:
+        if not self.attached_doc_paths:
+            return []
+        if self.preview_mode:
+            return [
+                {
+                    "filename": Path(p.lstrip("~/")).name or p,
+                    "page": 1,
+                    "path": p,
+                    "snippet": f"Preview excerpt attached from {p}.",
+                    "score": 1.0,
+                    "label": f"{Path(p.lstrip('~/')).name or p} · @doc",
+                }
+                for p in self.attached_doc_paths
+            ]
+        home_real = os.path.realpath(str(Path.home()))
+        cites: list[dict[str, Any]] = []
+        for raw_p in self.attached_doc_paths[:4]:
+            try:
+                real_p = os.path.realpath(raw_p)
+                if os.path.commonpath([home_real, real_p]) != home_real or not os.path.isfile(real_p):
+                    continue
+                p_obj = Path(real_p)
+                excerpt = ""
+                if p_obj.suffix.lower() in TEXT_DOC_EXTS:
+                    excerpt = p_obj.read_text(encoding="utf-8", errors="replace")[:1800].strip()
+                else:
+                    try:
+                        import rag_parsers  # type: ignore[import-not-found]
+                        pages = rag_parsers.extract_document(p_obj)
+                        if pages:
+                            excerpt = "\n".join(pg[1] for pg in pages[:2])[:1800].strip()
+                    except Exception:
+                        excerpt = f"(Attached file: {p_obj.name}; enable Ask My Docs / reindex for full PDF/DOCX parsing.)"
+                cites.append({
+                    "filename": p_obj.name,
+                    "page": 1,
+                    "path": real_p,
+                    "snippet": excerpt or f"Attached file: {p_obj.name}",
+                    "score": 1.0,
+                    "label": f"{p_obj.name} · @doc",
+                })
+            except OSError:
+                continue
+        return cites
+
     def run(self) -> None:
         citations: list[dict[str, Any]] = []
+        attached_cites = self._read_attached_docs()
+        if attached_cites:
+            citations.extend(attached_cites)
         if self.ask_my_docs and self.rag_query:
-            citations, rag_notice = self._query_rag()
-            self.ragSourcesReady.emit(self.msg_id, citations, rag_notice)
-            if citations and not self.preview_mode:
-                excerpts = "\n\n".join(
-                    f"[{idx}] {c['filename']} · p.{c['page']} ({c['path']}):\n{c['snippet']}"
-                    for idx, c in enumerate(citations, start=1)
+            rag_cites, rag_notice = self._query_rag()
+            citations.extend(rag_cites)
+            if citations:
+                self.ragSourcesReady.emit(self.msg_id, citations, rag_notice)
+            elif rag_notice:
+                self.ragSourcesReady.emit(self.msg_id, [], rag_notice)
+        elif citations:
+            self.ragSourcesReady.emit(self.msg_id, citations, "")
+
+        if citations and not self.preview_mode:
+            excerpts = "\n\n".join(
+                f"[{idx}] {c['filename']} · p.{c['page']} ({c['path']}):\n{c['snippet']}"
+                for idx, c in enumerate(citations, start=1)
+            )
+            if self.messages and self.messages[0].get("role") == "system":
+                self.messages[0]["content"] = _build_system_prompt(
+                    self.is_hindi, self.actions_registry, has_rag_sources=True
                 )
-                if self.messages and self.messages[0].get("role") == "system":
-                    self.messages[0]["content"] = _build_system_prompt(
-                        self.is_hindi, self.actions_registry, has_rag_sources=True
-                    )
-                if self.messages and self.messages[-1].get("role") == "user":
-                    orig_q = self.messages[-1]["content"]
-                    self.messages[-1]["content"] = (
-                        f"Local Document Excerpts (~/Documents & ~/Notes):\n{excerpts}\n\n"
-                        f"User Question: {orig_q}"
-                    )
+            if self.messages and self.messages[-1].get("role") == "user":
+                orig_q = self.messages[-1]["content"]
+                self.messages[-1]["content"] = (
+                    f"Local Document Excerpts (~/Documents & ~/Notes):\n{excerpts}\n\n"
+                    f"User Question: {orig_q}"
+                )
 
         if self.preview_mode:
             demo = (
@@ -1486,9 +1675,13 @@ class KaiBackend(QObject):
     tierChanged = pyqtSignal()
     statusChanged = pyqtSignal()
     voiceChanged = pyqtSignal()
+    voiceLevelChanged = pyqtSignal()
     ragChanged = pyqtSignal()
     busyChanged = pyqtSignal()
     contextChanged = pyqtSignal()
+    attachedDocsChanged = pyqtSignal()
+    themeChanged = pyqtSignal()
+    showTriggered = pyqtSignal()
     keyFeedbackChanged = pyqtSignal()
     languageChanged = pyqtSignal()
 
@@ -1503,6 +1696,7 @@ class KaiBackend(QObject):
         super().__init__(parent)
         self._preview_mode = preview_mode
         self._is_hindi = initial_hindi
+        self._is_light_theme, self._is_high_contrast = detect_ui_theme()
         self._actions_registry, self._registry_error = load_actions_registry()
 
         self._tier = normalize_tier_info(None)
@@ -1515,6 +1709,7 @@ class KaiBackend(QObject):
         self._key_busy = False
         self._voice_recording = False
         self._voice_busy = False
+        self._voice_level = 0.0
         self._voice_transcript_preview = ""
         self._voice_lang = "hi" if initial_hindi else "auto"
         self._tts_auto_read = False
@@ -1522,6 +1717,7 @@ class KaiBackend(QObject):
         self._ask_my_docs = False
 
         self._attached_context = ""
+        self._attached_docs: list[dict[str, str]] = []
         self._key_feedback = ""
         self._key_feedback_ok = True
 
@@ -1539,6 +1735,14 @@ class KaiBackend(QObject):
         self._poll_timer.timeout.connect(self._poll_tick)
         self._poll_timer.start()
 
+    @pyqtProperty(bool, notify=themeChanged)
+    def isLightTheme(self) -> bool:
+        return self._is_light_theme
+
+    @pyqtProperty(bool, notify=themeChanged)
+    def isHighContrast(self) -> bool:
+        return self._is_high_contrast
+
     @pyqtProperty(bool, notify=languageChanged)
     def isHindi(self) -> bool:
         return self._is_hindi
@@ -1547,11 +1751,63 @@ class KaiBackend(QObject):
     def setHindi(self, val: bool) -> None:
         if self._is_hindi != bool(val):
             self._is_hindi = bool(val)
+            write_persisted_hindi(self._is_hindi)
             self.languageChanged.emit()
             self.tierChanged.emit()
             self.statusChanged.emit()
             self.voiceChanged.emit()
             self.ragChanged.emit()
+
+    @pyqtProperty(float, notify=voiceLevelChanged)
+    def voiceLevel(self) -> float:
+        return float(self._voice_level)
+
+    @pyqtProperty("QVariantList", notify=attachedDocsChanged)
+    def attachedDocs(self) -> list[dict[str, str]]:
+        return list(self._attached_docs)
+
+    @pyqtSlot(str, result="QVariantList")
+    def listLocalDocs(self, query: str = "") -> list[dict[str, str]]:
+        return scan_local_docs(query=query, preview_mode=self._preview_mode)
+
+    @pyqtSlot(str, result=bool)
+    def attachDocument(self, file_path: str) -> bool:
+        clean = file_path.strip()
+        if not clean:
+            return False
+        if any(d["path"] == clean for d in self._attached_docs):
+            return True
+        if self._preview_mode:
+            name = Path(clean.lstrip("~/")).name or clean
+            self._attached_docs.append({"name": name, "path": clean, "rel": clean})
+            self.attachedDocsChanged.emit()
+            return True
+        home_real = os.path.realpath(str(Path.home()))
+        real_p = os.path.realpath(clean)
+        if os.path.commonpath([home_real, real_p]) != home_real or not os.path.isfile(real_p):
+            return False
+        self._attached_docs.append({
+            "name": Path(real_p).name,
+            "path": real_p,
+            "rel": os.path.relpath(real_p, home_real),
+        })
+        self.attachedDocsChanged.emit()
+        return True
+
+    @pyqtSlot(str)
+    def removeAttachedDoc(self, file_path: str) -> None:
+        before = len(self._attached_docs)
+        self._attached_docs = [d for d in self._attached_docs if d["path"] != file_path]
+        if len(self._attached_docs) != before:
+            self.attachedDocsChanged.emit()
+
+    @pyqtSlot(str, result=bool)
+    def copyToClipboard(self, text: str) -> bool:
+        cb = QGuiApplication.clipboard()
+        if cb is None:
+            return False
+        cb.setText(str(text))
+        return True
 
     @pyqtProperty(int, notify=tierChanged)
     def tierNum(self) -> int:
@@ -1673,12 +1929,35 @@ class KaiBackend(QObject):
     def keyFeedbackOk(self) -> bool:
         return self._key_feedback_ok
 
+    @staticmethod
+    def _is_worker_running(worker: QThread | None) -> bool:
+        if worker is None:
+            return False
+        if _pyqt_sip is not None:
+            try:
+                if _pyqt_sip.isdeleted(worker):
+                    return False
+            except Exception:
+                return False
+        try:
+            return bool(worker.isRunning())
+        except RuntimeError:
+            return False
+
     def _track_worker(self, worker: QThread) -> None:
         self._active_workers.append(worker)
 
         def _cleanup() -> None:
             if worker in self._active_workers:
                 self._active_workers.remove(worker)
+            if self._status_worker is worker:
+                self._status_worker = None
+            if self._chat_worker is worker:
+                self._chat_worker = None
+            if self._voice_capture_worker is worker:
+                self._voice_capture_worker = None
+            if self._voice_tts_worker is worker:
+                self._voice_tts_worker = None
 
         worker.finished.connect(_cleanup)
         worker.finished.connect(worker.deleteLater)
@@ -1686,13 +1965,16 @@ class KaiBackend(QObject):
     def shutdownWorkers(self) -> None:
         """Stop timers and wait briefly for background QThreads before exit."""
         self._poll_timer.stop()
-        if self._chat_worker is not None and self._chat_worker.isRunning():
+        if self._is_worker_running(self._chat_worker):
             self._chat_worker.cancel()
-        if self._voice_capture_worker is not None and self._voice_capture_worker.isRunning():
+        if self._is_worker_running(self._voice_capture_worker):
             self._voice_capture_worker.stop_capture()
         for worker in list(self._active_workers):
-            if worker.isRunning():
-                worker.wait(1200)
+            if self._is_worker_running(worker):
+                try:
+                    worker.wait(1200)
+                except RuntimeError:
+                    pass
 
     def _emit_message(
         self,
@@ -1734,7 +2016,7 @@ class KaiBackend(QObject):
         return mid
 
     def _start_status_poll(self, *, include_voice_http: bool, allow_autostart: bool) -> None:
-        if self._status_worker is not None and self._status_worker.isRunning():
+        if self._is_worker_running(self._status_worker):
             return
         worker = StatusWorker(
             preview_mode=self._preview_mode,
@@ -1761,6 +2043,11 @@ class KaiBackend(QObject):
         self._status = status_data
         self._voice = voice_data
         self._rag = rag_data
+        is_light, is_hc = detect_ui_theme()
+        if is_light != self._is_light_theme or is_hc != self._is_high_contrast:
+            self._is_light_theme = is_light
+            self._is_high_contrast = is_hc
+            self.themeChanged.emit()
         self.tierChanged.emit()
         self.statusChanged.emit()
         self.voiceChanged.emit()
@@ -1811,7 +2098,7 @@ class KaiBackend(QObject):
 
     @pyqtSlot()
     def toggleVoiceRecording(self) -> None:
-        if self._voice_recording and self._voice_capture_worker is not None:
+        if self._voice_recording and self._is_worker_running(self._voice_capture_worker):
             self._voice_recording = False
             self._voice_busy = True
             self._voice_transcript_preview = (
@@ -1842,9 +2129,14 @@ class KaiBackend(QObject):
         )
         self._voice_capture_worker = worker
         worker.liveStatus.connect(self._on_voice_live_status)
+        worker.levelReady.connect(self._on_voice_level)
         worker.transcriptReady.connect(self._on_voice_transcript_ready)
         self._track_worker(worker)
         worker.start()
+
+    def _on_voice_level(self, lvl: float) -> None:
+        self._voice_level = max(0.0, min(1.0, float(lvl)))
+        self.voiceLevelChanged.emit()
 
     def _on_voice_live_status(self, status_txt: str) -> None:
         self._voice_transcript_preview = status_txt
@@ -1853,6 +2145,8 @@ class KaiBackend(QObject):
     def _on_voice_transcript_ready(self, ok: bool, text: str, err_code: str, err_msg: str) -> None:
         self._voice_recording = False
         self._voice_busy = False
+        self._voice_level = 0.0
+        self.voiceLevelChanged.emit()
         self._voice_capture_worker = None
         if ok:
             if text:
@@ -1993,7 +2287,7 @@ class KaiBackend(QObject):
 
     @pyqtSlot()
     def stopGeneration(self) -> None:
-        if self._chat_worker is not None and self._chat_worker.isRunning():
+        if self._is_worker_running(self._chat_worker):
             self._chat_worker.cancel()
 
     def _propose_action_card(
@@ -2055,7 +2349,7 @@ class KaiBackend(QObject):
     @pyqtSlot(str)
     def submitMessage(self, raw_text: str) -> None:
         text = raw_text.strip()
-        if not text and not self._attached_context:
+        if not text and not self._attached_context and not self._attached_docs:
             return
         if self._chat_busy:
             return
@@ -2068,12 +2362,43 @@ class KaiBackend(QObject):
         if text.startswith("/"):
             self._emit_message(role="user", msg_type="chat", text=text)
             cmd, tokens = parse_slash_command(text)
+            lc = cmd.lower()
+            if lc == "glass" and not tokens:
+                self._propose_action_card("glass_toggle", {"action": "status"}, None)
+                return
+            if lc == "win11":
+                self._propose_action_card("layout_switch", {"layout": "windows-11"}, None)
+                return
+            if lc == "macglass":
+                self._propose_action_card("layout_switch", {"layout": "mac-glass"}, None)
+                return
+            if lc == "docs":
+                if tokens and tokens[0].lower() == "reindex":
+                    mode_arg = tokens[1] if len(tokens) > 1 else "incremental"
+                    self._propose_action_card("rag_reindex", {"mode": mode_arg}, None)
+                    return
+                self.setAskMyDocs(True)
+                docs = scan_local_docs(preview_mode=self._preview_mode)
+                doc_names = ", ".join(d["name"] for d in docs) if docs else "(none found in ~/Documents or ~/Notes)"
+                msg_txt = (
+                    f"Ask My Docs चालू है। उपलब्ध दस्तावेज़: {doc_names} (चैट में `@` टाइप करके फ़ाइल जोड़ें या `/docs reindex` चलाएं)"
+                    if self._is_hindi
+                    else f"Ask My Docs enabled. Discovered local docs: {doc_names} (type `@` to attach a doc, or run `/docs reindex`)"
+                )
+                self._emit_message(role="system", msg_type="notice", text=msg_txt, card_ok=True)
+                return
             self._propose_action_card(cmd, {}, tokens)
             return
 
         display_text = text
         ctx = self._attached_context.strip()
         llm_user_text = text
+        doc_paths = [d["path"] for d in self._attached_docs]
+        if doc_paths:
+            self._attached_docs = []
+            self.attachedDocsChanged.emit()
+            if not display_text:
+                display_text = "Summarize attached local document(s)" if not self._is_hindi else "संलग्न दस्तावेज़ का सारांश दें"
         if ctx:
             if not display_text:
                 display_text = "Analyze attached context"
@@ -2089,12 +2414,16 @@ class KaiBackend(QObject):
         # Also check if user literally pasted an action JSON directly
         direct_actions = extract_k_ai_actions(text)
         if direct_actions:
+            names = []
             for act in direct_actions:
+                act_name = str(act.get("k_ai_action", ""))
+                names.append(act_name)
                 self._propose_action_card(
-                    str(act.get("k_ai_action", "")),
+                    act_name,
                     act.get("args") if isinstance(act.get("args"), dict) else {},
                     None,
                 )
+            self._history.append({"role": "assistant", "content": "Proposed action(s): " + ", ".join(names)})
             return
 
         assistant_id = self._emit_message(
@@ -2115,6 +2444,7 @@ class KaiBackend(QObject):
             rag_query=display_text,
             is_hindi=self._is_hindi,
             actions_registry=self._actions_registry,
+            attached_doc_paths=doc_paths,
             preview_mode=self._preview_mode,
             parent=self,
         )
@@ -2419,6 +2749,7 @@ def _start_ipc_server(app: QGuiApplication, win: QWindow | None, backend: KaiBac
             except Exception:
                 pass
         if win is not None:
+            backend.showTriggered.emit()
             win.show()
             win.raise_()
             win.requestActivate()
@@ -2480,18 +2811,18 @@ def main() -> int:
         ):
             return 0
 
-    try:
-        from PyQt6.QtQuickControls2 import QQuickStyle
-        QQuickStyle.setStyle("Basic")
-    except Exception:
-        pass
+    os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"
 
     app = QGuiApplication(sys.argv)
-    app.setApplicationName("K-AI")
+    app.setApplicationName("Ai साथी")
     app.setOrganizationName("Kushagra OS")
+    app.setDesktopFileName("k-ai-drawer")
+    base_font = QFont("Inter")
+    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    app.setFont(base_font)
     _install_signal_handlers(app)
 
-    initial_hindi = args.lang == "hi"
+    initial_hindi = (args.lang == "hi") if args.lang else read_persisted_hindi()
     engine = QQmlApplicationEngine()
     backend = KaiBackend(preview_mode=args.preview, initial_hindi=initial_hindi, parent=engine)
 
@@ -2499,6 +2830,8 @@ def main() -> int:
     logo_path = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
     if not logo_path.exists():
         logo_path = base_dir.parent / "branding" / "logo-symbol.svg"
+    if logo_path.exists():
+        app.setWindowIcon(QIcon(str(logo_path)))
 
     ctx = engine.rootContext()
     ctx.setContextProperty("kaiBackend", backend)

@@ -6,6 +6,9 @@ Rows=1
 BlurDecorations=true
 BlurDocks=true
 BlurMenus=true
+ExcludeDecorations=false
+ExcludeDocks=false
+ExcludeMenus=false
 BlurStrength=6
 NoiseStrength=2
 DecorationBlurStrength=6
@@ -26,6 +29,23 @@ Saturation=1.15
 [Plugins]
 blurEnabled=false
 glassEnabled=true
+scaleEnabled=true
+slideEnabled=true
+slidingpopupsEnabled=true
+
+[Effect-scale]
+Duration=170
+InScale=0.94
+OutScale=0.94
+
+[org.kde.kdecoration2]
+BorderSize=None
+BorderSizeAuto=false
+library=org.kde.breeze
+theme=Breeze
+
+[KDE]
+AnimationDurationFactor=0.9
 
 [Tiling]
 padding=8

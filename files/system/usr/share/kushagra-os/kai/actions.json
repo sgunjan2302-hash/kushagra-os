@@ -35,15 +35,17 @@
       }
     },
     "layout_switch": {
-      "description": "Switch KDE Plasma 6 desktop layout between classic (Familiar) and floating (Studio).",
+      "description": "Switch KDE Plasma 6 desktop layout between mac-glass (floating) and windows-11 (classic/familiar).",
       "cmd": "/usr/bin/kushagra-layout-switch",
       "privileged": false,
       "args": {
         "layout": {
           "type": "enum",
           "values": [
-            "classic",
-            "floating"
+            "mac-glass",
+            "windows-11",
+            "floating",
+            "classic"
           ],
           "required": true
         }

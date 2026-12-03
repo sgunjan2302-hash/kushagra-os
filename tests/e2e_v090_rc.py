@@ -118,9 +118,10 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json").is_file())
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-DockedBar/settings.json").is_file())
+            self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-Spaces/settings.json").is_file())
             self.assertTrue((home / ".config/kushagra-ui-mode.json").is_file())
-            self.assertTrue((home / "Desktop/Files.desktop").is_file())
-            self.assertTrue((home / "Desktop/Trash.desktop").is_file())
+            for desk_icon in ("Files.desktop", "Browser.desktop", "K-AI.desktop", "Control-Center.desktop", "Trash.desktop"):
+                self.assertTrue((home / "Desktop" / desk_icon).is_file(), desk_icon)
             kwinrc_user = (home / ".config/kwinrc").read_text(encoding="utf-8")
             self.assertIn("Number=3", kwinrc_user)
 
@@ -200,6 +201,13 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertEqual(st["blur_enabled_config"], "false")
             self.assertEqual(st["plugin_enabled_config"], "true")
 
+            r_rep = subprocess.run([glass_bin, "repair-rules", "--json"], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(r_rep.returncode, 0, r_rep.stderr)
+            st_rep = json.loads(r_rep.stdout)
+            self.assertTrue(st_rep.get("blur_docks"), st_rep)
+            kwinrules_user = (Path(env["HOME"]) / ".config/kwinrulesrc").read_text(encoding="utf-8")
+            self.assertIn("Order=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps", kwinrules_user)
+
             kwinrules = (SYSTEM_DIR / "etc/xdg/kwinrulesrc").read_text(encoding="utf-8")
             self.assertIn("[kushagra-mica-apps]", kwinrules)
             self.assertIn("opacityactive=95", kwinrules)
@@ -222,10 +230,12 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertIn("org.kushagra.statuspill", mac_js)
             self.assertIn("org.kushagra.searchpill", mac_js)
             self.assertIn("org.kushagra.welcome", mac_js)
+            self.assertIn("org.kushagra.spaces", mac_js)
             self.assertIn("Kushagra-TopHud", mac_js)
+            self.assertIn("Kushagra-Spaces", mac_js)
             self.assertIn("dateDisplayFormat", mac_js)
 
-            for pl_id in ("org.kushagra.tophud", "org.kushagra.statuspill", "org.kushagra.searchpill", "org.kushagra.welcome"):
+            for pl_id in ("org.kushagra.tophud", "org.kushagra.statuspill", "org.kushagra.searchpill", "org.kushagra.welcome", "org.kushagra.spaces"):
                 pl_root = SYSTEM_DIR / "usr/share/plasma/plasmoids" / pl_id
                 meta = json.loads((pl_root / "metadata.json").read_text(encoding="utf-8"))
                 self.assertEqual(meta["KPackageStructure"], "Plasma/Applet")
@@ -258,6 +268,30 @@ class V090OfflineUnitTests(unittest.TestCase):
         self.assertIn("Kirigami.Units", qml_txt)
         self.assertIn('"tnum": 1', qml_txt)
         self.assertNotIn("Union", qml_txt)
+
+        # Offscreen QQmlComponent compile gate when PyQt6 is present on host
+        qml_probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import os, sys; os.environ['QT_QPA_PLATFORM']='offscreen'; "
+                    "os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'; "
+                    "from PyQt6.QtCore import QUrl; from PyQt6.QtGui import QGuiApplication; "
+                    "from PyQt6.QtQml import QQmlEngine, QQmlComponent; "
+                    "app = QGuiApplication(sys.argv); eng = QQmlEngine(); "
+                    "bad = []; "
+                    "[bad.append((p, [e.toString() for e in c.errors()])) for p in sys.argv[1:] for c in [QQmlComponent(eng, QUrl.fromLocalFile(p))] if c.isError()]; "
+                    "assert not bad, bad"
+                ),
+                str(main_qml),
+                str(SYSTEM_DIR / "usr/share/kushagra-os/kai/Main.qml"),
+                str(SYSTEM_DIR / "usr/share/kushagra-os/oobe/Main.qml"),
+                str(SYSTEM_DIR / "usr/share/kushagra-os/installer/Main.qml"),
+            ],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(qml_probe.returncode, 0, qml_probe.stderr + qml_probe.stdout)
 
         mod = _load_py_module("kushagra_cc_test", main_py)
         with tempfile.TemporaryDirectory() as td:
@@ -401,6 +435,17 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertIn("--volume=/tmp/a:/tmp/a:rw,rslave", out_lines)
             self.assertEqual(out_lines[-1], ":ro:rslave")
 
+            compat_hook = (REPO_ROOT / "files/scripts/11-fix-distrobox-podman6.sh").read_text(encoding="utf-8")
+            self.assertIn('distrobox_path="', compat_hook)
+            self.assertIn(
+                "ConditionPathExists=/boot/grub2/grubenv",
+                (SYSTEM_DIR / "usr/lib/systemd/user/grub-boot-success.service.d/10-sealed-boot-guard.conf").read_text(encoding="utf-8"),
+            )
+            self.assertIn(
+                "disable NetworkManager-wait-online.service",
+                (SYSTEM_DIR / "usr/lib/systemd/system-preset/80-kushagra-desktop.preset").read_text(encoding="utf-8"),
+            )
+
             # Sealed deploy efibootmgr fallback unit test (mocked binaries + os.path.isdir/listdir)
             sealed = _load_py_module("sealed_deploy_test", SYSTEM_DIR / "usr/share/kushagra-os/installer/sealed_deploy.py")
             logs: list[Any] = []
@@ -461,18 +506,19 @@ class V090OfflineUnitTests(unittest.TestCase):
             home = Path(env["HOME"])
             cfg = Path(env["XDG_CONFIG_HOME"])
 
-            # Provide a mock qdbus6 executable on PATH that logs evaluateScript calls
+            # Provide mock qdbus-qt6 and qdbus6 executables on PATH that log evaluateScript calls
             fake_bin = tmp / "fakebin"
             fake_bin.mkdir(parents=True, exist_ok=True)
             qdbus_log = tmp / "qdbus_calls.log"
-            qdbus_stub = fake_bin / "qdbus6"
-            qdbus_stub.write_text(
-                "#!/usr/bin/env bash\n"
-                f"printf '%s\\n' \"$*\" >> '{qdbus_log}'\n"
-                "exit 0\n",
-                encoding="utf-8",
-            )
-            qdbus_stub.chmod(0o755)
+            for qdbus_name in ("qdbus-qt6", "qdbus6"):
+                qdbus_stub = fake_bin / qdbus_name
+                qdbus_stub.write_text(
+                    "#!/usr/bin/env bash\n"
+                    f"printf '%s\\n' \"$*\" >> '{qdbus_log}'\n"
+                    "exit 0\n",
+                    encoding="utf-8",
+                )
+                qdbus_stub.chmod(0o755)
 
             env["PATH"] = f"{fake_bin}:{env['PATH']}"
             env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/tmp/kushagra-mock-bus"
@@ -506,10 +552,11 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "0.9.2")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "0.9.4")
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
-            self.assertTrue((home / "Desktop/Files.desktop").is_file())
-            self.assertTrue((home / "Desktop/Trash.desktop").is_file())
+            self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-Spaces/settings.json").is_file())
+            for desk_icon in ("Files.desktop", "Browser.desktop", "K-AI.desktop", "Control-Center.desktop", "Trash.desktop"):
+                self.assertTrue((home / "Desktop" / desk_icon).is_file(), desk_icon)
             self.assertIn("Number=3", (cfg / "kwinrc").read_text(encoding="utf-8"))
             self.assertIn("KushagraMicaLight", (cfg / "kdeglobals").read_text(encoding="utf-8"))
 
@@ -547,6 +594,142 @@ class V090OfflineUnitTests(unittest.TestCase):
         sealed_upg = _load_py_module("kushagra_sealed_upg_test", BIN_DIR / "kushagra-sealed-upgrade")
         self.assertEqual(sealed_upg.ESP_GUID, "C12A7328-F81F-11D2-BA4B-00A0C93EC93B")
         self.assertEqual(sealed_upg.XBOOTLDR_GUID, "bc13c2ff-59e6-4262-a352-b275fd6f7172")
+        with tempfile.TemporaryDirectory() as td_su:
+            su_root = Path(td_su)
+            entries_dir = su_root / "loader/entries"
+            entries_dir.mkdir(parents=True)
+            (entries_dir / "old.conf").write_text("options composefs=abc123\n", encoding="utf-8")
+            (entries_dir / "new.conf").write_text("options composefs.digest=def456\n", encoding="utf-8")
+            self.assertEqual(sealed_upg._collect_bls_hexes(str(su_root)), {"abc123", "def456"})
+            picked, _ = sealed_upg._pick_new_bls_entry(str(su_root), {"abc123"})
+            self.assertTrue(picked.endswith(".conf"))
+
+            orig_status = sealed_upg._bootc_status_json
+            orig_cmd = sealed_upg._read_cmdline
+            orig_src = sealed_upg._findmnt_source
+            orig_fs = sealed_upg._findmnt_fstype
+            orig_lsblk = sealed_upg._lsblk_parent_and_part
+            orig_isdir = sealed_upg.os.path.isdir
+            try:
+                sealed_upg._bootc_status_json = lambda: {}
+                sealed_upg._read_cmdline = lambda: "quiet composefs.digest=999aaa"
+                sealed_upg._findmnt_source = lambda t: {"/": "composefs:0", "/boot": "/dev/nvme0n1p5", "/efi": "/dev/nvme0n1p1"}.get(t, "")
+                sealed_upg._findmnt_fstype = lambda t: "vfat" if t in ("/boot", "/efi") else "composefs"
+                sealed_upg._lsblk_parent_and_part = lambda dev: ("/dev/nvme0n1", 5 if dev.endswith("5") else 1, "x")
+                sealed_upg.os.path.isdir = lambda p: True if str(p) == "/sysroot/composefs" else orig_isdir(p)
+                lay = sealed_upg.detect_layout()
+                self.assertEqual(lay["track"], "sealed-xbootldr")
+                self.assertTrue(lay["sealed_handoff_needed"])
+                self.assertEqual(lay["booted_verity"], "999aaa")
+            finally:
+                sealed_upg._bootc_status_json = orig_status
+                sealed_upg._read_cmdline = orig_cmd
+                sealed_upg._findmnt_source = orig_src
+                sealed_upg._findmnt_fstype = orig_fs
+                sealed_upg._lsblk_parent_and_part = orig_lsblk
+                sealed_upg.os.path.isdir = orig_isdir
+
+    def test_07_world_class_ui_polish_and_kai_contracts(self) -> None:
+        """Verify Papirus/KWin/Greeter configs, zero-activation plasmoids, Ai साथी v2, and Control Center profiles."""
+        breezerc_txt = (SYSTEM_DIR / "etc/xdg/breezerc").read_text(encoding="utf-8")
+        self.assertIn("OutlineEnabled=true", breezerc_txt)
+        self.assertIn("RoundedCorners=true", breezerc_txt)
+        self.assertNotIn("OutlineIntensity", breezerc_txt)
+
+        kwin_sys = (SYSTEM_DIR / "etc/xdg/kwinrc").read_text(encoding="utf-8")
+        self.assertIn("scaleEnabled=true", kwin_sys)
+        self.assertIn("AnimationDurationFactor=0.9", kwin_sys)
+
+        lock_txt = (SYSTEM_DIR / "etc/xdg/kscreenlockerrc").read_text(encoding="utf-8")
+        greeter_txt = (SYSTEM_DIR / "etc/plasmalogin.conf.d/20-kushagra-branding.conf").read_text(encoding="utf-8")
+        self.assertIn("KushagraAurora", lock_txt)
+        self.assertIn("KushagraAurora", greeter_txt)
+        self.assertNotIn("autologin", greeter_txt.lower())
+
+        tophud_qml = (SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml").read_text(encoding="utf-8")
+        statuspill_qml = (SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.statuspill/contents/ui/main.qml").read_text(encoding="utf-8")
+        welcome_qml = (SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.welcome/contents/ui/main.qml").read_text(encoding="utf-8")
+        self.assertIn("org.kde.plasma.private.mpris", tophud_qml)
+        self.assertIn("PlayPause()", tophud_qml)
+        self.assertIn("Next()", tophud_qml)
+        self.assertIn("systemctl --user is-active", statuspill_qml)
+        self.assertNotIn("11435", statuspill_qml)
+        self.assertNotIn("k-ai-engine status", statuspill_qml)
+        self.assertIn("/usr/bin/k-ai-drawer", welcome_qml)
+        self.assertIn("/usr/bin/kushagra-control-center", welcome_qml)
+
+        kai_main_py = SYSTEM_DIR / "usr/share/kushagra-os/kai/main.py"
+        kai_main_qml = (SYSTEM_DIR / "usr/share/kushagra-os/kai/Main.qml").read_text(encoding="utf-8")
+        for cmd_tok in ("/glass", "/win11", "/macglass", "/docs"):
+            self.assertIn(cmd_tok, kai_main_qml)
+
+        cc_mod = _load_py_module("kushagra_cc_v2", SYSTEM_DIR / "usr/share/kushagra-os/control-center/main.py")
+        kai_mod = _load_py_module("kushagra_kai_v2", kai_main_py)
+
+        # Control Center adaptive recommended profiles across RAM/GPU tiers
+        p_low = cc_mod.build_recommended_profile({"ram_gib": 3.0, "vram_gib": 0.0, "tier": 1, "vulkan_available": False}, {}, {"software_renderer": False})
+        p_sw = cc_mod.build_recommended_profile({"ram_gib": 16.0, "vram_gib": 0.0, "tier": 2, "vulkan_available": False}, {}, {"software_renderer": True})
+        p_t1 = cc_mod.build_recommended_profile({"ram_gib": 8.0, "vram_gib": 1.0, "tier": 1, "vulkan_available": True}, {}, {"software_renderer": False})
+        p_t2 = cc_mod.build_recommended_profile({"ram_gib": 16.0, "vram_gib": 4.0, "tier": 2, "vulkan_available": True}, {}, {"software_renderer": False})
+        p_t3 = cc_mod.build_recommended_profile({"ram_gib": 32.0, "vram_gib": 8.0, "tier": 3, "vulkan_available": True}, {}, {"software_renderer": False})
+        self.assertEqual(p_low["profile_id"], "low_ram_safe")
+        self.assertTrue(p_low["low_ram_mode"])
+        self.assertEqual(p_sw["profile_id"], "low_ram_safe")
+        self.assertEqual(p_t1["profile_id"], "tier1_lean")
+        self.assertEqual(p_t2["profile_id"], "tier2_standard")
+        self.assertEqual(p_t3["profile_id"], "tier3_pro")
+
+        with tempfile.TemporaryDirectory() as td2:
+            tmp2 = Path(td2)
+            old_home = os.environ.get("HOME")
+            old_cfg = os.environ.get("XDG_CONFIG_HOME")
+            old_state = os.environ.get("XDG_STATE_HOME")
+            try:
+                os.environ["HOME"] = str(tmp2)
+                cfg2 = tmp2 / ".config"
+                state2 = tmp2 / ".local" / "state"
+                os.environ["XDG_CONFIG_HOME"] = str(cfg2)
+                os.environ["XDG_STATE_HOME"] = str(state2)
+                state2.mkdir(parents=True, exist_ok=True)
+                (state2 / "kushagra-glass-guard.status").write_text(
+                    "mode=auto\naction=disabled\nreason=software_renderer\nsoftware_renderer=true\n",
+                    encoding="utf-8",
+                )
+                g_parsed = cc_mod.read_glass_guard_status()
+                self.assertTrue(g_parsed["software_renderer"])
+                self.assertEqual(g_parsed["reason"], "software_renderer")
+                p_guard = cc_mod.build_recommended_profile({"ram_gib": 16.0, "vram_gib": 0.0, "tier": 2, "vulkan_available": False}, {})
+                self.assertEqual(p_guard["profile_id"], "low_ram_safe")
+                (cfg2 / "kushagra").mkdir(parents=True, exist_ok=True)
+                (cfg2 / "kushagra/ui-appearance.conf").write_text("[Appearance]\nMicaTheme=light\n", encoding="utf-8")
+
+                is_light, _ = kai_mod.detect_ui_theme()
+                self.assertTrue(is_light)
+
+                docs_prev = kai_mod.scan_local_docs(preview_mode=True)
+                self.assertGreaterEqual(len(docs_prev), 1)
+                self.assertEqual(kai_mod.read_language_pref() if hasattr(kai_mod, "read_language_pref") else kai_mod.read_persisted_hindi(), False)
+
+                cc_b = cc_mod.KushagraControlBackend()
+                cc_b.setHindi(True)
+                self.assertTrue(kai_mod.read_persisted_hindi())
+                kai_b = kai_mod.KaiBackend(preview_mode=True, initial_hindi=kai_mod.read_persisted_hindi())
+                self.assertTrue(kai_b.isHindi)
+                kai_b.setHindi(False)
+                self.assertEqual(cc_mod.read_appearance_prefs()["language"], "en")
+            finally:
+                if old_home is not None:
+                    os.environ["HOME"] = old_home
+                else:
+                    os.environ.pop("HOME", None)
+                if old_cfg is not None:
+                    os.environ["XDG_CONFIG_HOME"] = old_cfg
+                else:
+                    os.environ.pop("XDG_CONFIG_HOME", None)
+                if old_state is not None:
+                    os.environ["XDG_STATE_HOME"] = old_state
+                else:
+                    os.environ.pop("XDG_STATE_HOME", None)
 
 
 def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") -> str:

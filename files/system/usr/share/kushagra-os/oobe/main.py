@@ -26,7 +26,7 @@ from PyQt6.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt6.QtGui import QGuiApplication, QWindow
+from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
 
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
@@ -616,15 +616,15 @@ def main() -> int:
         _ensure_wayland_env()
 
     try:
-        try:
-            from PyQt6.QtQuickControls2 import QQuickStyle
-            QQuickStyle.setStyle("Basic")
-        except Exception:
-            pass
+        os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 
         app = QGuiApplication(sys.argv)
         app.setApplicationName("Kushagra OS Setup")
         app.setOrganizationName("Kushagra OS")
+        app.setDesktopFileName("kushagra-setup")
+        base_font = QFont("Inter")
+        base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+        app.setFont(base_font)
         cleanup_signals = _install_signal_handlers(app)
 
         try:
@@ -638,6 +638,8 @@ def main() -> int:
             if len(resolved.parents) > 4:
                 logo_candidates.append(resolved.parents[4] / "branding" / "logo-symbol.svg")
             logo_candidate = next((p for p in logo_candidates if p.exists()), logo_candidates[1])
+            if logo_candidate.exists():
+                app.setWindowIcon(QIcon(str(logo_candidate)))
 
             engine.rootContext().setContextProperty("oobeBackend", backend)
             engine.rootContext().setContextProperty("kushagraLogoUrl", QUrl.fromLocalFile(str(logo_candidate)))

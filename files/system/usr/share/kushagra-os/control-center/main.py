@@ -65,9 +65,14 @@ try:
     )
     from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow  # type: ignore[import-not-found]
     from PyQt6.QtQml import QQmlApplicationEngine  # type: ignore[import-not-found]
+    try:
+        from PyQt6 import sip as _pyqt_sip  # type: ignore[import-not-found]
+    except ImportError:
+        _pyqt_sip = None
 
     HAS_PYQT6 = True
 except ImportError:
+    _pyqt_sip = None
     HAS_PYQT6 = False
 
     class QObject:  # type: ignore[no-redef]
@@ -147,6 +152,14 @@ def get_config_dir() -> Path:
     if xdg_cfg:
         return Path(xdg_cfg)
     return Path(os.path.expanduser("~")) / ".config"
+
+
+def get_state_dir() -> Path:
+    """Return user XDG state directory respecting XDG_STATE_HOME / HOME."""
+    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+    if xdg_state:
+        return Path(xdg_state)
+    return Path(os.path.expanduser("~")) / ".local" / "state"
 
 
 def resolve_repo_system_root() -> Path | None:
@@ -323,6 +336,7 @@ def read_appearance_prefs() -> dict[str, str]:
         "glass_tint": ini_get(pref_path, "Appearance", "GlassTint", "tinted"),
         "mica_theme": ini_get(pref_path, "Appearance", "MicaTheme", ""),
         "ui_mode": ini_get(pref_path, "Appearance", "UiMode", ""),
+        "language": ini_get(pref_path, "Appearance", "Language", ""),
     }
 
 
@@ -439,14 +453,16 @@ def probe_ui_status() -> dict[str, Any]:
                 color_scheme = str(cs)
 
     if not color_scheme and Path("/etc/xdg/kdeglobals").is_file():
-        color_scheme = ini_get(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraGlassDark")
+        color_scheme = ini_get(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraMicaDark")
 
     mica_theme = prefs.get("mica_theme") or (
         "light" if "light" in color_scheme.lower() else "dark"
     )
 
     baloo_idx = ini_get(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "true").lower()
-    anim_factor = ini_get(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "1.0")
+    anim_factor = ini_get(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "") or ini_get(
+        cfg / "kwinrc", "KWin", "AnimationDurationFactor", "1.0"
+    )
     low_ram_mode = (baloo_idx == "false" and not glass_enabled) or anim_factor == "0.5"
 
     return {
@@ -461,7 +477,7 @@ def probe_ui_status() -> dict[str, Any]:
         "magnifier_enabled": magnifier_enabled,
         "screen_reader_enabled": screen_reader_enabled,
         "low_ram_mode": low_ram_mode,
-        "color_scheme": color_scheme or "KushagraGlassDark",
+        "color_scheme": color_scheme or "KushagraMicaDark",
         "ui_mode_cli_available": bool(ui_mode_bin and Path(ui_mode_bin).is_file()),
         "summary": f"Mode: {mode} · Mica: {mica_theme} · Glass: {'Off' if not glass_enabled else 'On'}",
     }
@@ -495,7 +511,17 @@ def probe_kai_status() -> dict[str, Any]:
     tier = int(engine_data.get("tier") or detect_data.get("tier") or 1)
     tier_name = str(engine_data.get("tier_name") or detect_data.get("tier_name") or "cloud_only")
     ram_gib = float(engine_data.get("ram_gib") or detect_data.get("ram_gib") or 0.0)
+    if ram_gib <= 0.0:
+        try:
+            for ln in Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+                if ln.startswith("MemTotal:"):
+                    kb = int(ln.split()[1])
+                    ram_gib = round(kb / (1024 * 1024), 1)
+                    break
+        except Exception:
+            pass
     vram_gib = float(detect_data.get("vram_gib") or engine_data.get("vram_gib") or 0.0)
+    vulkan_avail = bool(detect_data.get("vulkan_available", detect_data.get("gpu_backend", "") == "vulkan"))
     model_loaded = bool(engine_data.get("model_loaded", False))
     loaded_model = str(engine_data.get("loaded_model") or "None (0 MB idle)")
     rss_mb = float(engine_data.get("rss_mb") or 0.0)
@@ -505,6 +531,7 @@ def probe_kai_status() -> dict[str, Any]:
         "tier_name": tier_name,
         "ram_gib": ram_gib,
         "vram_gib": vram_gib,
+        "vulkan_available": vulkan_avail,
         "local_enabled": bool(engine_data.get("local_enabled", detect_data.get("local_enabled", False))),
         "recommended_model": str(engine_data.get("recommended_model") or detect_data.get("recommended_model") or "Cloud API"),
         "available_models": list(engine_data.get("available_models") or []),
@@ -518,6 +545,110 @@ def probe_kai_status() -> dict[str, Any]:
         "gpus": list(detect_data.get("gpus") or []),
         "bench_tool": bench_tool,
         "summary": f"Tier {tier} ({tier_name}) · {ram_gib:.1f} GiB RAM · Model RSS: {rss_mb:.1f} MB",
+    }
+
+
+def read_glass_guard_status() -> dict[str, Any]:
+    """Read kushagra-glass-guard state file safely without mutating display config."""
+    state_file = get_state_dir() / "kushagra-glass-guard.status"
+    kv: dict[str, str] = {}
+    if state_file.is_file():
+        try:
+            for ln in state_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = ln.strip()
+                if not line or line.startswith("#") or line.startswith("[") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                kv[k.strip()] = v.strip()
+        except OSError:
+            pass
+    sw_raw = (kv.get("software_renderer") or ini_get(state_file, "guard", "software_renderer", "false")).lower()
+    reason = kv.get("reason") or ini_get(state_file, "guard", "reason", "")
+    return {
+        "software_renderer": sw_raw in ("true", "1", "yes"),
+        "reason": reason,
+    }
+
+
+def build_recommended_profile(
+    kai_data: dict[str, Any],
+    _ui_data: dict[str, Any],
+    guard_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Derive safe optimal Glass/Tint/RAM/AI profile for detected PC hardware."""
+    ginfo = guard_info if guard_info is not None else read_glass_guard_status()
+    ram_gib = float(kai_data.get("ram_gib") or 0.0)
+    vram_gib = float(kai_data.get("vram_gib") or 0.0)
+    tier = int(kai_data.get("tier") or 1)
+    vulkan_ok = bool(kai_data.get("vulkan_available", str(kai_data.get("backend", "")).lower() == "vulkan"))
+    sw_gpu = bool(ginfo.get("software_renderer", False))
+
+    if sw_gpu or (0.0 < ram_gib < 3.5) or (not vulkan_ok and 0.0 < ram_gib <= 4.5):
+        return {
+            "profile_id": "low_ram_safe",
+            "tier": tier,
+            "ram_gib": ram_gib,
+            "vram_gib": vram_gib,
+            "software_renderer": sw_gpu,
+            "low_ram_mode": True,
+            "glass_enabled": False,
+            "glass_tint": "clear",
+            "reduce_transparency": True,
+            "unload_model": True,
+            "title_en": "Low-RAM / Safe Performance Profile",
+            "title_hi": "लो-रैम / सुरक्षित प्रदर्शन प्रोफ़ाइल",
+            "summary_en": f"{ram_gib:.1f} GiB RAM · Glass Off, Reduce Transparency On, Low-RAM On, AI 0 MB Cloud",
+            "summary_hi": f"{ram_gib:.1f} GiB RAM · ग्लास बंद, पारदर्शिता कम, लो-रैम चालू, Ai साथी 0 MB क्लाउड",
+        }
+    if tier <= 1:
+        return {
+            "profile_id": "tier1_lean",
+            "tier": tier,
+            "ram_gib": ram_gib,
+            "vram_gib": vram_gib,
+            "software_renderer": False,
+            "low_ram_mode": False,
+            "glass_enabled": True,
+            "glass_tint": "clear",
+            "reduce_transparency": False,
+            "unload_model": True,
+            "title_en": "Tier 1 Lean Glass & Cloud AI Profile",
+            "title_hi": "टियर 1 हल्का ग्लास व क्लाउड AI प्रोफ़ाइल",
+            "summary_en": f"{ram_gib:.1f} GiB RAM · Clear Glass On, Low-RAM Off, AI Cloud-Ready (0 MB RAM)",
+            "summary_hi": f"{ram_gib:.1f} GiB RAM · साफ़ ग्लास चालू, लो-रैम बंद, क्लाउड Ai साथी (0 MB RAM)",
+        }
+    if tier == 2:
+        return {
+            "profile_id": "tier2_standard",
+            "tier": tier,
+            "ram_gib": ram_gib,
+            "vram_gib": vram_gib,
+            "software_renderer": False,
+            "low_ram_mode": False,
+            "glass_enabled": True,
+            "glass_tint": "tinted",
+            "reduce_transparency": False,
+            "unload_model": False,
+            "title_en": "Tier 2 Standard Workstation (Tinted Glass + 3B Lazy AI)",
+            "title_hi": "टियर 2 मानक वर्कस्टेशन (टिंटेड ग्लास + 3B लेज़ी AI)",
+            "summary_en": f"{ram_gib:.1f} GiB RAM / {vram_gib:.1f} GiB VRAM · Tinted Liquid Glass On, Lazy 3B Vulkan AI",
+            "summary_hi": f"{ram_gib:.1f} GiB RAM / {vram_gib:.1f} GiB VRAM · टिंटेड ग्लास चालू, लेज़ी 3B Vulkan AI",
+        }
+    return {
+        "profile_id": "tier3_pro",
+        "tier": tier,
+        "ram_gib": ram_gib,
+        "vram_gib": vram_gib,
+        "software_renderer": False,
+        "low_ram_mode": False,
+        "glass_enabled": True,
+        "glass_tint": "tinted",
+        "reduce_transparency": False,
+        "unload_model": False,
+        "title_en": "Tier 3 Pro Workstation (Tinted Glass + 7B GPU AI)",
+        "title_hi": "टियर 3 प्रो वर्कस्टेशन (टिंटेड ग्लास + 7B GPU AI)",
+        "summary_en": f"{ram_gib:.1f} GiB RAM / {vram_gib:.1f} GiB VRAM · Tinted Liquid Glass On, Full Vulkan 7B AI",
+        "summary_hi": f"{ram_gib:.1f} GiB RAM / {vram_gib:.1f} GiB VRAM · टिंटेड ग्लास चालू, पूर्ण Vulkan 7B AI",
     }
 
 
@@ -861,14 +992,44 @@ def collect_cli_readiness() -> dict[str, Any]:
         backend_clis[name] = {"available": resolved is not None, "path": resolved}
 
     qml_exists = MAIN_QML_PATH.is_file()
-    ready = bool(qml_exists and pyqt6_available)
+    qml_valid = True
+    qml_errors: list[str] = []
+    if qml_exists and pyqt6_available and kirigami_available:
+        try:
+            from PyQt6.QtQml import QQmlComponent  # type: ignore[import-not-found]
+
+            app = QGuiApplication.instance()
+            created_app = False
+            if app is None:
+                if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
+                    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+                os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+                app = QGuiApplication([sys.argv[0]])
+                created_app = True
+            engine = QQmlApplicationEngine()
+            for import_path in QML_IMPORT_PATHS:
+                engine.addImportPath(import_path)
+            comp = QQmlComponent(engine, QUrl.fromLocalFile(str(MAIN_QML_PATH)))
+            if comp.isError():
+                qml_valid = False
+                qml_errors = [e.toString() for e in comp.errors()]
+            del comp, engine
+            if created_app and app is not None:
+                app.quit()
+        except Exception as exc:
+            qml_valid = False
+            qml_errors = [str(exc)]
+
+    ready = bool(qml_exists and pyqt6_available and qml_valid)
 
     return {
         "tool": "kushagra-control-center",
-        "status": "ready" if ready else ("missing_runtime" if qml_exists else "broken"),
+        "status": "ready" if ready else ("missing_runtime" if qml_exists and qml_valid else "broken"),
         "ready": ready,
         "qml_path": str(MAIN_QML_PATH),
         "qml_exists": qml_exists,
+        "qml_valid": qml_valid,
+        "qml_errors": qml_errors,
         "launcher_exists": DEFAULT_LAUNCHER_PATH.is_file() or launcher_fallback.is_file(),
         "desktop_exists": DEFAULT_DESKTOP_PATH.is_file() or desktop_fallback.is_file(),
         "icon_path": str(icon_path),
@@ -925,14 +1086,18 @@ class KushagraControlBackend(QObject):
     bootcStatusChanged = pyqtSignal()
     healthCheckUpdated = pyqtSignal()
     aiBenchmarkUpdated = pyqtSignal()
+    languageChanged = pyqtSignal()
+    recommendedProfileChanged = pyqtSignal()
     actionCompleted = pyqtSignal(str, bool, str, str)
 
     def __init__(self, parent: Any = None) -> None:
         super().__init__(parent)
         self._in_gui_loop = False
+        lang_pref = read_appearance_prefs().get("language", "").lower()
+        self._is_hindi = (lang_pref == "hi") if lang_pref in ("en", "hi") else os.environ.get("LANG", "").lower().startswith("hi")
         self._busy_count = 0
         self._active_task = ""
-        self._status_banner = "Ready — Kushagra OS Control Center"
+        self._status_banner = "तैयार — कुशाग्र नियंत्रण केंद्र" if self._is_hindi else "Ready — Kushagra OS Control Center"
         self._status_level = "info"
         self._live_output = ""
         self._workers: list[AsyncTaskWorker] = []
@@ -1036,6 +1201,7 @@ class KushagraControlBackend(QObject):
         self._health_warn = 0
         self._health_fail = 0
         self._health_log = "Click 'Run Health Check' to inspect all Kushagra OS subsystems."
+        self._recommended_profile = build_recommended_profile(self._kai_status, self._ui_status, {})
 
     def setGuiLoopActive(self, active: bool) -> None:
         self._in_gui_loop = bool(active)
@@ -1112,6 +1278,26 @@ class KushagraControlBackend(QObject):
     def healthFailCount(self) -> int:
         return self._health_fail
 
+    @pyqtProperty(bool, notify=languageChanged)
+    def isHindi(self) -> bool:
+        return self._is_hindi
+
+    @pyqtSlot(bool)
+    def setHindi(self, enabled: bool) -> None:
+        clean = bool(enabled)
+        if self._is_hindi == clean:
+            return
+        self._is_hindi = clean
+        write_appearance_pref("Language", "hi" if clean else "en")
+        if "Control Center" in self._status_banner or "नियंत्रण केंद्र" in self._status_banner:
+            self._status_banner = "तैयार — कुशाग्र नियंत्रण केंद्र" if clean else "Ready — Kushagra OS Control Center"
+            self.statusBannerChanged.emit()
+        self.languageChanged.emit()
+
+    @pyqtProperty("QVariantMap", notify=recommendedProfileChanged)
+    def recommendedProfile(self) -> dict[str, Any]:
+        return dict(self._recommended_profile)
+
     @pyqtProperty(str, notify=healthCheckUpdated)
     def healthLog(self) -> str:
         return self._health_log
@@ -1160,9 +1346,9 @@ class KushagraControlBackend(QObject):
                 self._end_busy()
                 if worker in self._workers:
                     self._workers.remove(worker)
-                worker.deleteLater()
 
         worker.taskDone.connect(_cleanup_and_handle)
+        worker.finished.connect(worker.deleteLater)
         worker.start()
 
     @pyqtSlot()
@@ -1170,6 +1356,8 @@ class KushagraControlBackend(QObject):
         """Wait cleanly for any active QThread workers before application exit."""
         for worker in list(self._workers):
             try:
+                if _pyqt_sip is not None and _pyqt_sip.isdeleted(worker):
+                    continue
                 if worker.isRunning():
                     worker.wait(2500)
             except Exception:
@@ -1179,6 +1367,9 @@ class KushagraControlBackend(QObject):
     def _apply_probe_result(self, attr_name: str, signal: Any, data: dict[str, Any]) -> dict[str, Any]:
         setattr(self, attr_name, data)
         signal.emit()
+        if attr_name in ("_ui_status", "_kai_status"):
+            self._recommended_profile = build_recommended_profile(self._kai_status, self._ui_status)
+            self.recommendedProfileChanged.emit()
         return data
 
     def _handle_action_payload(self, action: str, payload: dict[str, Any]) -> None:
@@ -1344,7 +1535,11 @@ class KushagraControlBackend(QObject):
         def _work() -> dict[str, Any]:
             cfg = get_config_dir()
             scheme = "KushagraMicaLight" if clean == "light" else "KushagraMicaDark"
-            icon_theme = "breeze" if clean == "light" else "breeze-dark"
+            icon_theme = (
+                ("Papirus-Light" if Path("/usr/share/icons/Papirus-Light").is_dir() else "breeze")
+                if clean == "light"
+                else ("Papirus-Dark" if Path("/usr/share/icons/Papirus-Dark").is_dir() else "breeze-dark")
+            )
             lnf = "org.kde.breeze.desktop" if clean == "light" else "org.kde.breezedark.desktop"
             logs: list[str] = []
 
@@ -1463,19 +1658,15 @@ class KushagraControlBackend(QObject):
             arg = "on" if enabled else "off"
             rc = 0
             logs: list[str] = []
-            if glass_bin:
-                rc_g, out_g, err_g = run_cmd([glass_bin, "--high-contrast", arg, "--json"], timeout=8.0)
-                if rc_g != 0:
-                    rc = rc_g
-                if out_g or err_g:
-                    logs.append(strip_ansi((out_g + "\n" + err_g).strip()))
             if a11y_bin:
-                rc_a, out_a, err_a = run_cmd([a11y_bin, "high-contrast", arg, "--json"], timeout=8.0)
-                if rc_a != 0:
-                    rc = rc_a
+                rc, out_a, err_a = run_cmd([a11y_bin, "high-contrast", arg, "--json"], timeout=8.0)
                 if out_a or err_a:
                     logs.append(strip_ansi((out_a + "\n" + err_a).strip()))
-            if not glass_bin:
+            elif glass_bin:
+                rc, out_g, err_g = run_cmd([glass_bin, "--high-contrast", arg, "--json"], timeout=8.0)
+                if out_g or err_g:
+                    logs.append(strip_ansi((out_g + "\n" + err_g).strip()))
+            else:
                 ini_set(cfg / "kdeglobals", "KDE", "contrast", "7" if enabled else "4")
                 ini_set(cfg / "breezerc", "Common", "OutlineIntensity", "OutlineHigh" if enabled else "OutlineLow")
                 reconfigure_kwin()
@@ -1505,7 +1696,8 @@ class KushagraControlBackend(QObject):
                 cfg = get_config_dir()
                 ini_set(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "false" if enabled else "true")
                 ini_set(cfg / "kwinrc", "Plugins", "blurEnabled", "false" if enabled else "true")
-                ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if enabled else "1.0")
+                ini_set(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "0.5" if enabled else "0.9")
+                ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if enabled else "0.9")
                 glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
                 if glass_bin:
                     run_cmd([glass_bin, "off" if enabled else "auto"], timeout=6.0)
@@ -1523,6 +1715,63 @@ class KushagraControlBackend(QObject):
             }
 
         self._run_async("Updating Low-RAM Mode...", _work, lambda p: self._handle_action_payload("setLowRamMode", p))
+
+    @pyqtSlot()
+    def applyRecommendedProfile(self) -> None:
+        """Apply optimal Glass/Tint/Low-RAM/AI settings calibrated for detected hardware."""
+        def _work() -> dict[str, Any]:
+            cfg = get_config_dir()
+            kai_now = probe_kai_status()
+            ui_now = probe_ui_status()
+            rec = build_recommended_profile(kai_now, ui_now)
+            logs: list[str] = [f"Detected {rec['profile_id']}: {rec['summary_en']}"]
+
+            low_ram = bool(rec["low_ram_mode"])
+            ini_set(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "false" if low_ram else "true")
+            ini_set(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "0.5" if low_ram else "0.9")
+            ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if low_ram else "0.9")
+
+            glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
+            if glass_bin:
+                cmd = [
+                    glass_bin,
+                    "on" if rec["glass_enabled"] else "off",
+                    "--tint",
+                    str(rec["glass_tint"]),
+                    "--reduce-transparency",
+                    "on" if rec["reduce_transparency"] else "off",
+                    "--json",
+                ]
+                _, out_g, err_g = run_cmd(cmd, timeout=8.0)
+                if out_g or err_g:
+                    logs.append(strip_ansi((out_g + "\n" + err_g).strip()))
+            write_appearance_pref("GlassTint", str(rec["glass_tint"]))
+
+            if rec["unload_model"] and kai_now.get("model_loaded"):
+                eng_bin = resolve_tool("k-ai-engine", ("bin",))
+                if eng_bin:
+                    _, out_e, err_e = run_cmd([eng_bin, "unload"], timeout=8.0)
+                    if out_e or err_e:
+                        logs.append(strip_ansi((out_e + "\n" + err_e).strip()))
+
+            reconfigure_kwin()
+            ref_ui = probe_ui_status()
+            ref_kai = probe_kai_status()
+            sum_txt = rec["summary_hi"] if self._is_hindi else rec["summary_en"]
+
+            def _refresh() -> None:
+                self._apply_probe_result("_ui_status", self.uiStatusChanged, ref_ui)
+                self._apply_probe_result("_kai_status", self.kaiStatusChanged, ref_kai)
+
+            return {
+                "ok": True,
+                "level": "pass",
+                "summary": f"Recommended Profile Applied · {sum_txt}",
+                "detail": "\n".join(l for l in logs if l),
+                "after_emit": _refresh,
+            }
+
+        self._run_async("Applying recommended hardware profile...", _work, lambda p: self._handle_action_payload("applyRecommendedProfile", p))
 
     @pyqtSlot(bool)
     def setMagnifier(self, enabled: bool) -> None:
@@ -1634,7 +1883,7 @@ class KushagraControlBackend(QObject):
             self._set_status("warn", "k-ai-drawer CLI not found")
             return
         ok, msg = spawn_detached([drawer_bin])
-        self._set_status("pass" if ok else "fail", "Opened K-AI Drawer" if ok else msg, msg)
+        self._set_status("pass" if ok else "fail", "Opened Ai साथी" if ok else msg, msg)
 
     # --- 4) Install Apps (Flathub / Bazaar) ---
     @pyqtSlot(result="QVariantMap")
@@ -2060,12 +2309,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: Missing QML interface file: {MAIN_QML_PATH}", file=sys.stderr)
         return 1
 
-    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
-    try:
-        from PyQt6.QtQuickControls2 import QQuickStyle  # type: ignore[import-not-found]
-        QQuickStyle.setStyle(os.environ["QT_QUICK_CONTROLS_STYLE"])
-    except Exception:
-        pass
+    os.environ["QT_QUICK_CONTROLS_STYLE"] = "org.kde.desktop"
 
     app = QGuiApplication(sys.argv)
     app.setApplicationName("Kushagra Control Center")

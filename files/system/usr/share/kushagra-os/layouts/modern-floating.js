@@ -7,13 +7,40 @@ for (var i = 0; i < allPanels.length; i++) {
     allPanels[i].remove();
 }
 
-var presetDir = "";
-if (typeof userDataPath === "function") {
-    presetDir = userDataPath(".config/panel-colorizer/presets/");
+function resolvePresetDir() {
+    var dir = "";
+    var injected = "__KUSHAGRA_PRESETS_DIR__";
+    if (injected.indexOf("__KUSHAGRA_") !== 0 && injected.length > 0) {
+        dir = injected;
+    } else if (typeof userDataPath === "function") {
+        dir = userDataPath("config", "panel-colorizer/presets/");
+    }
+    if (dir && dir.charAt(dir.length - 1) !== "/") {
+        dir += "/";
+    }
+    return dir;
 }
+
+function resolveLaunchers(groups) {
+    var out = [];
+    var hasChecker = (typeof applicationExists === "function");
+    for (var g = 0; g < groups.length; g++) {
+        var candidates = groups[g];
+        for (var c = 0; c < candidates.length; c++) {
+            if (!hasChecker || applicationExists(candidates[c])) {
+                out.push("applications:" + candidates[c]);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+var presetDir = resolvePresetDir();
 var topHudPreset = presetDir ? (presetDir + "Kushagra-TopHud") : "";
 var floatingPreset = presetDir ? (presetDir + "Kushagra-FloatingDock") : "";
 var dockedPreset = presetDir ? (presetDir + "Kushagra-DockedBar") : "";
+var spacesPreset = presetDir ? (presetDir + "Kushagra-Spaces") : "";
 
 var topBar = new Panel();
 topBar.location = "top";
@@ -47,6 +74,7 @@ topColorizer.currentConfigGroup = ["General"];
 topColorizer.writeConfig("isEnabled", true);
 topColorizer.writeConfig("hideWidget", true);
 topColorizer.writeConfig("lastPreset", "");
+topColorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
 topColorizer.writeConfig(
     "presetAutoloading",
     JSON.stringify({
@@ -80,11 +108,27 @@ launcher.writeConfig("useExtraRunners", true);
 dock.addWidget("org.kushagra.searchpill");
 dock.addWidget("org.kde.plasma.marginsseparator");
 
+var tasks = dock.addWidget("org.kde.plasma.icontasks");
+tasks.currentConfigGroup = ["General"];
+var launchers = resolveLaunchers([
+    ["org.mozilla.firefox.desktop", "firefox.desktop"],
+    ["org.kde.dolphin.desktop"],
+    ["org.kde.konsole.desktop"],
+    ["systemsettings.desktop", "kdesystemsettings.desktop"],
+    ["io.github.kolunmi.Bazaar.desktop", "org.kde.discover.desktop"],
+    ["k-ai-drawer.desktop"],
+    ["kushagra-control-center.desktop"]
+]);
+tasks.writeConfig("launchers", launchers.join(","));
+tasks.writeConfig("indicateActiveTasks", true);
+tasks.writeConfig("showOnlyCurrentDesktop", true);
+
 var dockColorizer = dock.addWidget("luisbocanegra.panel.colorizer");
 dockColorizer.currentConfigGroup = ["General"];
 dockColorizer.writeConfig("isEnabled", true);
 dockColorizer.writeConfig("hideWidget", true);
 dockColorizer.writeConfig("lastPreset", "");
+dockColorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
 dockColorizer.writeConfig(
     "presetAutoloading",
     JSON.stringify({
@@ -94,21 +138,68 @@ dockColorizer.writeConfig(
         trackLastActive: false,
         fullscreenWindow: dockedPreset,
         maximized: dockedPreset,
-        touchingWindow: dockedPreset,
         normal: floatingPreset
     })
 );
 
-var tasks = dock.addWidget("org.kde.plasma.icontasks");
-tasks.currentConfigGroup = ["General"];
-tasks.writeConfig("launchers", [
-    "applications:org.mozilla.firefox.desktop",
-    "applications:org.kde.dolphin.desktop",
-    "applications:org.kde.konsole.desktop",
-    "applications:systemsettings.desktop",
-    "applications:io.github.kolunmi.Bazaar.desktop",
-    "applications:k-ai-drawer.desktop",
-    "applications:kushagra-control-center.desktop"
-].join(","));
-tasks.writeConfig("indicateActiveTasks", true);
-tasks.writeConfig("showOnlyCurrentDesktop", true);
+var spacesPanel = new Panel();
+spacesPanel.location = "bottom";
+spacesPanel.height = 36;
+spacesPanel.lengthMode = "fit";
+spacesPanel.alignment = "left";
+spacesPanel.floating = true;
+spacesPanel.hiding = "dodgewindows";
+
+spacesPanel.addWidget("org.kushagra.spaces");
+
+var spacesColorizer = spacesPanel.addWidget("luisbocanegra.panel.colorizer");
+spacesColorizer.currentConfigGroup = ["General"];
+spacesColorizer.writeConfig("isEnabled", true);
+spacesColorizer.writeConfig("hideWidget", true);
+spacesColorizer.writeConfig("lastPreset", "");
+spacesColorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
+spacesColorizer.writeConfig(
+    "presetAutoloading",
+    JSON.stringify({
+        enabled: Boolean(spacesPreset),
+        filterByScreen: true,
+        filterByActive: false,
+        trackLastActive: false,
+        fullscreenWindow: spacesPreset,
+        maximized: spacesPreset,
+        touchingWindow: spacesPreset,
+        activeWindow: spacesPreset,
+        visibleWindows: spacesPreset,
+        floating: spacesPreset,
+        normal: spacesPreset
+    })
+);
+
+var desktopList = desktopsForActivity(currentActivity());
+for (var dIdx = 0; dIdx < desktopList.length; dIdx++) {
+    var d = desktopList[dIdx];
+    d.currentConfigGroup = ["General"];
+    d.writeConfig("arrangement", 1);
+    d.writeConfig("alignment", 0);
+    d.writeConfig("iconSize", 2);
+    d.writeConfig("labelWidth", 1);
+    d.writeConfig("textColor", "white");
+
+    if (dIdx === 0) {
+        var hasWelcome = false;
+        var existingWidgets = d.widgets();
+        for (var wIdx = 0; wIdx < existingWidgets.length; wIdx++) {
+            if (existingWidgets[wIdx].type === "org.kushagra.welcome") {
+                hasWelcome = true;
+                break;
+            }
+        }
+        if (!hasWelcome) {
+            var scr = (typeof d.screen === "number" && d.screen >= 0) ? d.screen : 0;
+            var sg = screenGeometry(scr);
+            var rightEdge = (sg && sg.width > 0) ? (sg.x + sg.width) : 1280;
+            var topEdge = (sg && sg.height > 0) ? sg.y : 0;
+            d.addWidget("org.kushagra.welcome", Math.max(40, rightEdge - 394), topEdge + 77, 352, 268);
+        }
+    }
+}

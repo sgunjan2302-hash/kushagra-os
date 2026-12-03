@@ -78,6 +78,11 @@ install:
     - kf6-qqc2-desktop-style
     - python3-gobject
 
+    # --- Modern SVG Icon Theme (Fedora Official RPM, Zero COPR) ---
+    - papirus-icon-theme
+    - papirus-icon-theme-dark
+    - papirus-icon-theme-light
+
     # --- K-AI Hybrid Inference Engine, Offline Voice & Multimodal Utilities ---
     # Note: llama-server (Hook 05) and whisper-cli (Hook 07) are built cleanly without ROCm/HIP bloat;
     # espeak-ng is called strictly out-of-process via CLI subprocess for Kokoro-82M GPLv3 isolation.

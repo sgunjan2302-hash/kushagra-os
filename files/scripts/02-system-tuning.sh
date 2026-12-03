@@ -43,6 +43,9 @@ for cfg in \
     /etc/xdg/mimeapps.list \
     /etc/xdg/kwinrc \
     /etc/xdg/kwinrulesrc \
+    /etc/xdg/breezerc \
+    /etc/xdg/kscreenlockerrc \
+    /etc/plasmalogin.conf.d/20-kushagra-branding.conf \
     /etc/xdg/kdeglobals \
     /etc/xdg/kglobalshortcutsrc \
     /etc/xdg/kded6rc \
@@ -125,6 +128,9 @@ for cfg in \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces/settings.json \
+    /usr/lib/systemd/user/grub-boot-success.service.d/10-sealed-boot-guard.conf \
+    /usr/lib/systemd/system-preset/80-kushagra-desktop.preset \
     /etc/xdg/autostart/kushagra-ux-migrate.desktop \
     /usr/share/icons/hicolor/scalable/apps/kushagra-control-center.svg \
     /usr/share/icons/hicolor/scalable/apps/k-ai-assistant.svg \
@@ -162,6 +168,9 @@ for shared_dir in \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces \
+    /etc/plasmalogin.conf.d \
+    /usr/lib/systemd/user/grub-boot-success.service.d \
     /usr/share/wallpapers/KushagraAurora \
     /usr/share/wallpapers/KushagraSunrise \
     /usr/share/wallpapers/KushagraForest \
@@ -179,7 +188,7 @@ for wp_name in KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
     fi
 done
 
-for pl_id in org.kushagra.tophud org.kushagra.statuspill org.kushagra.searchpill org.kushagra.welcome; do
+for pl_id in org.kushagra.tophud org.kushagra.statuspill org.kushagra.searchpill org.kushagra.welcome org.kushagra.spaces; do
     pl_dir="/usr/share/plasma/plasmoids/${pl_id}"
     if [ -d "${pl_dir}" ]; then
         find "${pl_dir}" -type d -exec chmod 0755 {} +
@@ -324,6 +333,7 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl unmask fwupd.service 2>/dev/null || true
     systemctl enable fwupd.service fwupd-refresh.timer 2>/dev/null || true
     systemctl --global enable kushagra-fwupd-notify.timer 2>/dev/null || true
+    systemctl disable NetworkManager-wait-online.service 2>/dev/null || true
     if [ -f /usr/lib/systemd/system/kmsconvt@.service ]; then
         mkdir -p /etc/systemd/system
         ln -sf /usr/lib/systemd/system/kmsconvt@.service /etc/systemd/system/autovt@.service

@@ -1,4 +1,4 @@
-// Kushagra OS - Windows Classic Layout (Alias for Windows 11 Familiar Mode)
+// Kushagra OS - Windows Classic Layout (Synced with Windows 11 Familiar Mode)
 // Plasma 6.8 Wayland Desktop Script
 
 var allPanels = panels();
@@ -6,38 +6,100 @@ for (var i = 0; i < allPanels.length; i++) {
     allPanels[i].remove();
 }
 
+function resolvePresetDir() {
+    var dir = "";
+    var injected = "__KUSHAGRA_PRESETS_DIR__";
+    if (injected.indexOf("__KUSHAGRA_") !== 0 && injected.length > 0) {
+        dir = injected;
+    } else if (typeof userDataPath === "function") {
+        dir = userDataPath("config", "panel-colorizer/presets/");
+    }
+    if (dir && dir.charAt(dir.length - 1) !== "/") {
+        dir += "/";
+    }
+    return dir;
+}
+
+function resolveLaunchers(groups) {
+    var out = [];
+    var hasChecker = (typeof applicationExists === "function");
+    for (var g = 0; g < groups.length; g++) {
+        var candidates = groups[g];
+        for (var c = 0; c < candidates.length; c++) {
+            if (!hasChecker || applicationExists(candidates[c])) {
+                out.push("applications:" + candidates[c]);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+var presetDir = resolvePresetDir();
+var dockedPreset = presetDir ? (presetDir + "Kushagra-DockedBar") : "";
+
 var panel = new Panel();
 panel.location = "bottom";
-panel.height = 50;
+panel.height = 54;
 panel.lengthMode = "fill";
 panel.alignment = "center";
 panel.floating = false;
 panel.hiding = "none";
+
+var colorizer = panel.addWidget("luisbocanegra.panel.colorizer");
+colorizer.currentConfigGroup = ["General"];
+colorizer.writeConfig("isEnabled", true);
+colorizer.writeConfig("hideWidget", true);
+colorizer.writeConfig("lastPreset", "");
+colorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
+colorizer.writeConfig(
+    "presetAutoloading",
+    JSON.stringify({
+        enabled: Boolean(dockedPreset),
+        filterByScreen: true,
+        filterByActive: false,
+        trackLastActive: false,
+        fullscreenWindow: dockedPreset,
+        maximized: dockedPreset,
+        touchingWindow: dockedPreset,
+        normal: dockedPreset
+    })
+);
 
 panel.addWidget("org.kde.plasma.panelspacer");
 
 var launcher = panel.addWidget("org.kde.plasma.kickerdash");
 launcher.currentConfigGroup = ["General"];
 launcher.writeConfig("icon", "kushagra-logo");
+launcher.writeConfig("useExtraRunners", true);
 
 panel.addWidget("org.kushagra.searchpill");
 panel.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = panel.addWidget("org.kde.plasma.icontasks");
 tasks.currentConfigGroup = ["General"];
-tasks.writeConfig("launchers", [
-    "applications:org.mozilla.firefox.desktop",
-    "applications:org.kde.dolphin.desktop",
-    "applications:org.kde.konsole.desktop",
-    "applications:systemsettings.desktop",
-    "applications:io.github.kolunmi.Bazaar.desktop",
-    "applications:k-ai-drawer.desktop",
-    "applications:kushagra-control-center.desktop"
-].join(","));
+var launchers = resolveLaunchers([
+    ["org.mozilla.firefox.desktop", "firefox.desktop"],
+    ["org.kde.dolphin.desktop"],
+    ["org.kde.konsole.desktop"],
+    ["systemsettings.desktop", "kdesystemsettings.desktop"],
+    ["io.github.kolunmi.Bazaar.desktop", "org.kde.discover.desktop"],
+    ["k-ai-drawer.desktop"],
+    ["kushagra-control-center.desktop"]
+]);
+tasks.writeConfig("launchers", launchers.join(","));
+tasks.writeConfig("indicateActiveTasks", true);
 
 panel.addWidget("org.kde.plasma.panelspacer");
-panel.addWidget("org.kde.plasma.pager");
-panel.addWidget("org.kde.plasma.systemtray");
+panel.addWidget("org.kushagra.statuspill");
+
+var pager = panel.addWidget("org.kde.plasma.pager");
+pager.currentConfigGroup = ["General"];
+pager.writeConfig("displayedText", "Number");
+
+var tray = panel.addWidget("org.kde.plasma.systemtray");
+tray.currentConfigGroup = ["General"];
+tray.writeConfig("showAllItems", false);
 
 var clock = panel.addWidget("org.kde.plasma.digitalclock");
 clock.currentConfigGroup = ["Appearance"];

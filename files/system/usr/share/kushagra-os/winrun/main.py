@@ -102,7 +102,8 @@ def launch_with_bottles(target: Path, is_msi: bool) -> int:
             "-b", bottle_name,
         ]
         if is_msi:
-            cli_cmd.extend(["-e", "msiexec", "--args", f'/i "{target}"'])
+            escaped_target = str(target).replace('"', '\\"')
+            cli_cmd.extend(["-e", "msiexec", "--args", f'/i "{escaped_target}"'])
         else:
             cli_cmd.extend(["-e", str(target)])
         res = subprocess.call(cli_cmd)

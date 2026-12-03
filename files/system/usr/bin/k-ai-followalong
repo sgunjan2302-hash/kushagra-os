@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, QObject, QSize, Qt, QUrl, pyqtProperty, pyqtSlot
-from PyQt6.QtGui import QClipboard, QGuiApplication, QWindow
+from PyQt6.QtGui import QClipboard, QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
 
 MAX_DIRECT_CONTEXT_CHARS = 16000
@@ -37,7 +37,7 @@ Window {
     minimumHeight: 320
     flags: Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
     color: "transparent"
-    title: "K-AI FollowAlong"
+    title: "Ai साथी FollowAlong"
 
     property bool isHindi: false
 
@@ -116,10 +116,9 @@ Window {
                     Layout.fillWidth: true
                     implicitHeight: 28
 
-                    MouseArea {
-                        anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton
-                        onPressed: root.startSystemMove()
+                    DragHandler {
+                        target: null
+                        onActiveChanged: if (active) root.startSystemMove()
                     }
 
                     RowLayout {
@@ -135,7 +134,7 @@ Window {
                         }
 
                         Text {
-                            text: root.isHindi ? "K-AI फ़ॉलो-अलॉन्ग" : "K-AI FollowAlong"
+                            text: root.isHindi ? "Ai साथी फ़ॉलो-अलॉन्ग" : "Ai साथी FollowAlong"
                             color: "#FFFFFF"
                             font.pixelSize: 14
                             font.weight: Font.Bold
@@ -274,7 +273,7 @@ Window {
                 Layout.fillWidth: true
                 implicitHeight: 34
                 hoverEnabled: true
-                text: root.isHindi ? "K-AI साइड ड्रॉअर में खोलें" : "Open Context in K-AI Drawer"
+                text: root.isHindi ? "Ai साथी ड्रॉअर में खोलें" : "Open Context in Ai साथी"
                 onClicked: followBackend.launchAction("", textBox.text)
                 background: Rectangle {
                     radius: 10
@@ -434,15 +433,21 @@ def _position_window(app: QGuiApplication, win: QWindow) -> None:
 def main() -> int:
     args = parse_args(sys.argv[1:])
 
-    try:
-        from PyQt6.QtQuickControls2 import QQuickStyle
-        QQuickStyle.setStyle("Basic")
-    except Exception:
-        pass
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
 
     app = QGuiApplication(sys.argv)
-    app.setApplicationName("K-AI FollowAlong")
+    app.setApplicationName("Ai साथी FollowAlong")
     app.setOrganizationName("Kushagra OS")
+    app.setDesktopFileName("k-ai-followalong")
+    base_font = QFont("Inter")
+    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    app.setFont(base_font)
+
+    logo_path = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
+    if not logo_path.exists():
+        logo_path = Path(__file__).resolve().parents[1] / "share" / "kushagra-os" / "branding" / "logo-symbol.svg"
+    if logo_path.exists():
+        app.setWindowIcon(QIcon(str(logo_path)))
 
     if args.text.strip():
         selected_text = args.text
@@ -455,10 +460,6 @@ def main() -> int:
 
     engine = QQmlApplicationEngine()
     backend = FollowAlongBackend(selected_text, source_label, parent=engine)
-
-    logo_path = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
-    if not logo_path.exists():
-        logo_path = Path(__file__).resolve().parents[1] / "share" / "kushagra-os" / "branding" / "logo-symbol.svg"
 
     ctx = engine.rootContext()
     ctx.setContextProperty("followBackend", backend)
