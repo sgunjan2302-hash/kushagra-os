@@ -312,6 +312,40 @@ class V090OfflineUnitTests(unittest.TestCase):
                 if old_cfg is not None:
                     os.environ["XDG_CONFIG_HOME"] = old_cfg
 
+        # Regression test: closing Control Center mid-refreshAll() must cleanly stop QThreads without SIGABRT
+        qthread_exit_probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import importlib.util, os, sys, time; "
+                    "os.environ['QT_QPA_PLATFORM']='offscreen'; "
+                    "from PyQt6.QtCore import QTimer; "
+                    "from PyQt6.QtGui import QGuiApplication; "
+                    "spec = importlib.util.spec_from_file_location('cc_exit', sys.argv[1]); "
+                    "mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod); "
+                    "mod.probe_ui_status = lambda: (mod.run_cmd(['sleep', '20'], timeout=25.0), {'summary': 'ok'})[1]\n"
+                    "for fn in ('probe_kai_status','probe_flathub_status','probe_continuity_status','probe_dpi_status','probe_container_status','probe_bootc_status'):\n"
+                    "    setattr(mod, fn, lambda: {'summary': 'ok'})\n"
+                    "app = QGuiApplication(['cc-exit-test'])\n"
+                    "backend = mod.KushagraControlBackend(parent=app)\n"
+                    "app.aboutToQuit.connect(backend.shutdownWorkers)\n"
+                    "backend.setGuiLoopActive(True)\n"
+                    "t0 = time.monotonic()\n"
+                    "QTimer.singleShot(10, backend.refreshAll)\n"
+                    "QTimer.singleShot(120, app.quit)\n"
+                    "rc = app.exec()\n"
+                    "backend.shutdownWorkers()\n"
+                    "dt = time.monotonic() - t0\n"
+                    "assert rc == 0 and dt < 3.0 and not backend._workers, (rc, dt, backend._workers)"
+                ),
+                str(main_py),
+            ],
+            capture_output=True, text=True, check=False, timeout=15,
+        )
+        self.assertEqual(qthread_exit_probe.returncode, 0, qthread_exit_probe.stderr + qthread_exit_probe.stdout)
+        self.assertNotIn("QThread: Destroyed", qthread_exit_probe.stderr + qthread_exit_probe.stdout)
+
     def test_04_option5_ai_tuning_gpu_profile_and_bench(self) -> None:
         kargs_path = SYSTEM_DIR / "usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml"
         kargs_raw = kargs_path.read_text(encoding="utf-8")
@@ -882,7 +916,7 @@ def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") 
 def _assert_v090_guest_telemetry(body: str, extract_block: Any, extract_kv: Any) -> None:
     """Assert v0.9.0 runtime telemetry parsed from live KVM guest."""
     os_rel = extract_block(body, "# V090_OS_RELEASE_START", "# V090_OS_RELEASE_END")
-    assert "v0.9.0" in os_rel, f"Expected v0.9.0 in /etc/os-release:\n{os_rel}"
+    assert "v1.0.0" in os_rel, f"Expected v1.0.0 in /etc/os-release:\n{os_rel}"
     assert "VERSION_ID=45" in os_rel or 'VERSION_ID="45"' in os_rel, f"Missing VERSION_ID=45:\n{os_rel}"
 
     assert extract_kv(body, "V090_DOLPHIN_FILES") == "1", "org.kde.dolphin.desktop missing Name=Files"

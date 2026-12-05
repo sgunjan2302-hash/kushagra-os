@@ -743,7 +743,7 @@ try:
     )
     cfg_issue_raw = open('config/issue.net', 'r', encoding='utf-8').read()
     has_v060_branding = (
-        bool(re.search(r'v0\.[6-9]\.0', recipe_raw))
+        bool(re.search(r'(?:v0\.[6-9]\.0|v1\.0\.0)', recipe_raw))
         and 'v0.1 Prototype' not in recipe_raw
         and bool(re.search(r'v0\.[6-9]\.0', issue_raw))
         and 'v0.1 Prototype' not in issue_raw
@@ -1918,10 +1918,12 @@ try:
         all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style', 'papirus-icon-theme', 'papirus-icon-theme-dark', 'papirus-icon-theme-light'])
         and '10-build-panel-colorizer.sh' in recipe_v9
         and '11-fix-distrobox-podman6.sh' in recipe_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 (v0.9.0)"' in recipe_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 (v1.0.0)"' in recipe_v9
         and recipe_v9.index('10-build-panel-colorizer.sh') < recipe_v9.index('type: initramfs')
         and recipe_v9.index('11-fix-distrobox-podman6.sh') < recipe_v9.index('type: initramfs')
-        and 'v0.9.0' in dx_v9 and 'v0.9.0' in nv_v9 and 'v0.9.0' in dxnv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.0.0)"' in dx_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.0.0)"' in nv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.0.0)"' in dxnv_v9
     )
 
     colorizer_hook = open('files/scripts/10-build-panel-colorizer.sh', 'r', encoding='utf-8').read()
@@ -2004,6 +2006,8 @@ try:
         and 'org.kde.kirigami as Kirigami' in cc_qml
         and 'Kirigami.Units' in cc_qml
         and '"tnum"' in cc_qml
+        and 'requestInterruption' in cc_py
+        and 'shutdownWorkers' in cc_py
     )
 
     kargs_ai_raw = open('files/system/usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml', 'r', encoding='utf-8').read()

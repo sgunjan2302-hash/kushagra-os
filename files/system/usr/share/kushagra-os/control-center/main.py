@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -90,6 +91,21 @@ except ImportError:
 
         def isRunning(self) -> bool:
             return False
+
+        def requestInterruption(self) -> None:
+            pass
+
+        def isInterruptionRequested(self) -> bool:
+            return False
+
+        def quit(self) -> None:
+            pass
+
+        def terminate(self) -> None:
+            pass
+
+        def setParent(self, parent: Any) -> None:
+            self._parent = parent
 
         def wait(self, _ms: int = 0) -> bool:
             return True
@@ -199,10 +215,24 @@ def resolve_icon_path() -> Path:
     return fallback if fallback.is_file() else DEFAULT_ICON_PATH
 
 
+def _current_async_worker() -> Any:
+    """Return active AsyncTaskWorker if running inside one, else None."""
+    if not HAS_PYQT6:
+        return None
+    try:
+        cur = QThread.currentThread()
+    except Exception:
+        return None
+    return cur if isinstance(cur, AsyncTaskWorker) else None
+
+
 def run_cmd(argv: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
     """Execute a subprocess using strict list-argv (never shell=True)."""
     if not argv:
         return 127, "", "empty command"
+    worker = _current_async_worker()
+    if worker is not None and worker.isInterruptionRequested():
+        return 130, "", "cancelled"
     exec_argv = list(argv)
     target = exec_argv[0]
     if os.path.isfile(target) and not os.access(target, os.X_OK):
@@ -216,21 +246,33 @@ def run_cmd(argv: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
             exec_argv = [sys.executable, *exec_argv]
         else:
             exec_argv = ["bash", *exec_argv]
+    proc: subprocess.Popen[str] | None = None
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             exec_argv,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
-            check=False,
         )
-        return proc.returncode, proc.stdout or "", proc.stderr or ""
+        if worker is not None:
+            worker.track_proc(proc)
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out or "", err or ""
     except FileNotFoundError:
         return 127, "", f"command not found: {argv[0]}"
     except subprocess.TimeoutExpired:
+        if proc is not None:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2.0)
+            except Exception:
+                pass
         return 124, "", f"command timed out after {timeout}s: {' '.join(argv)}"
     except OSError as exc:
         return 126, "", str(exc)
+    finally:
+        if proc is not None and worker is not None:
+            worker.untrack_proc(proc)
 
 
 def run_json_cmd(argv: list[str], timeout: float = 10.0) -> tuple[int, dict[str, Any] | None, str]:
@@ -1060,13 +1102,49 @@ class AsyncTaskWorker(QThread):
     def __init__(self, fn: Callable[[], Any], parent: Any = None) -> None:
         super().__init__(parent)
         self._fn = fn
+        self._procs_lock = threading.Lock()
+        self._procs: set[subprocess.Popen[str]] = set()
+
+    def track_proc(self, proc: subprocess.Popen[str]) -> None:
+        """Track an active subprocess so shutdown can terminate it cleanly."""
+        with self._procs_lock:
+            self._procs.add(proc)
+            interrupted = self.isInterruptionRequested()
+        if interrupted and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def untrack_proc(self, proc: subprocess.Popen[str]) -> None:
+        with self._procs_lock:
+            self._procs.discard(proc)
+
+    def _signal_children(self, *, force: bool = False) -> None:
+        with self._procs_lock:
+            procs = list(self._procs)
+        for proc in procs:
+            try:
+                if proc.poll() is None:
+                    proc.kill() if force else proc.terminate()
+            except OSError:
+                pass
+
+    def cancel(self) -> None:
+        """Cooperatively interrupt worker execution and stop active child processes."""
+        self.requestInterruption()
+        self._signal_children(force=False)
+        self.quit()
+
+    def force_stop_children(self) -> None:
+        self._signal_children(force=True)
 
     def run(self) -> None:
         try:
             res = self._fn()
-            self.taskDone.emit({"ok": True, "result": res})
+            self.taskDone.emit({"ok": True, "result": res, "cancelled": self.isInterruptionRequested()})
         except Exception as exc:
-            self.taskDone.emit({"ok": False, "error": str(exc)})
+            self.taskDone.emit({"ok": False, "error": str(exc), "cancelled": self.isInterruptionRequested()})
 
 
 class KushagraControlBackend(QObject):
@@ -1101,6 +1179,7 @@ class KushagraControlBackend(QObject):
         self._status_level = "info"
         self._live_output = ""
         self._workers: list[AsyncTaskWorker] = []
+        self._shutting_down = False
 
         self._ui_status: dict[str, Any] = {
             "mode": "unknown",
@@ -1327,6 +1406,8 @@ class KushagraControlBackend(QObject):
             self.busyChanged.emit()
 
     def _run_async(self, label: str, fn: Callable[[], Any], on_done: Callable[[dict[str, Any]], None]) -> None:
+        if self._shutting_down:
+            return
         if not self._in_gui_loop or not HAS_PYQT6:
             try:
                 res = fn()
@@ -1339,30 +1420,59 @@ class KushagraControlBackend(QObject):
         worker = AsyncTaskWorker(fn, parent=self)
         self._workers.append(worker)
 
+        def _drop_worker_ref() -> None:
+            if worker in self._workers:
+                self._workers.remove(worker)
+
         def _cleanup_and_handle(payload: dict[str, Any]) -> None:
             try:
+                if self._shutting_down or payload.get("cancelled"):
+                    return
+                if _pyqt_sip is not None and _pyqt_sip.isdeleted(self):
+                    return
                 on_done(payload)
             finally:
-                self._end_busy()
-                if worker in self._workers:
-                    self._workers.remove(worker)
+                if not self._shutting_down and (_pyqt_sip is None or not _pyqt_sip.isdeleted(self)):
+                    self._end_busy()
+                _drop_worker_ref()
 
         worker.taskDone.connect(_cleanup_and_handle)
+        worker.finished.connect(_drop_worker_ref)
         worker.finished.connect(worker.deleteLater)
         worker.start()
 
     @pyqtSlot()
     def shutdownWorkers(self) -> None:
-        """Wait cleanly for any active QThread workers before application exit."""
-        for worker in list(self._workers):
+        """Cooperatively interrupt, quit, and wait for QThread workers so ~QThread never aborts."""
+        self._shutting_down = True
+        workers = list(self._workers)
+        for worker in workers:
             try:
                 if _pyqt_sip is not None and _pyqt_sip.isdeleted(worker):
                     continue
-                if worker.isRunning():
-                    worker.wait(2500)
+                worker.cancel()
             except Exception:
                 pass
-        self._workers.clear()
+        for worker in workers:
+            try:
+                if _pyqt_sip is not None and _pyqt_sip.isdeleted(worker):
+                    continue
+                if worker.isRunning() and not worker.wait(2500):
+                    worker.force_stop_children()
+                    if not worker.wait(1500):
+                        worker.terminate()
+                        worker.wait(1000)
+            except Exception:
+                pass
+        for worker in workers:
+            try:
+                if worker in self._workers:
+                    self._workers.remove(worker)
+                if _pyqt_sip is None or (not _pyqt_sip.isdeleted(worker) and not worker.isRunning()):
+                    worker.setParent(None)
+                    worker.deleteLater()
+            except Exception:
+                pass
 
     def _apply_probe_result(self, attr_name: str, signal: Any, data: dict[str, Any]) -> dict[str, Any]:
         setattr(self, attr_name, data)
@@ -1390,30 +1500,51 @@ class KushagraControlBackend(QObject):
 
     @pyqtSlot()
     def refreshAll(self) -> None:
-        """Refresh all 7 subsystem status probes sequentially inside one background QThread."""
+        """Refresh all 7 subsystem status probes sequentially inside one interruptible QThread."""
+        probes: tuple[tuple[str, Callable[[], dict[str, Any]]], ...] = (
+            ("ui", probe_ui_status),
+            ("kai", probe_kai_status),
+            ("flathub", probe_flathub_status),
+            ("continuity", probe_continuity_status),
+            ("dpi", probe_dpi_status),
+            ("container", probe_container_status),
+            ("bootc", probe_bootc_status),
+        )
+
+        def _is_cancelled() -> bool:
+            if self._shutting_down:
+                return True
+            worker = _current_async_worker()
+            return bool(worker is not None and worker.isInterruptionRequested())
+
         def _work() -> dict[str, Any]:
-            return {
-                "ui": probe_ui_status(),
-                "kai": probe_kai_status(),
-                "flathub": probe_flathub_status(),
-                "continuity": probe_continuity_status(),
-                "dpi": probe_dpi_status(),
-                "container": probe_container_status(),
-                "bootc": probe_bootc_status(),
-            }
+            results: dict[str, Any] = {}
+            for key, probe_fn in probes:
+                if _is_cancelled():
+                    return {"_cancelled": True}
+                results[key] = probe_fn()
+            return results
 
         def _done(payload: dict[str, Any]) -> None:
+            if self._shutting_down or payload.get("cancelled"):
+                return
             if not payload.get("ok"):
                 self._set_status("warn", f"Refresh failed: {payload.get('error')}")
                 return
             res = payload.get("result") or {}
-            self._apply_probe_result("_ui_status", self.uiStatusChanged, res["ui"])
-            self._apply_probe_result("_kai_status", self.kaiStatusChanged, res["kai"])
-            self._apply_probe_result("_flathub_status", self.flathubStatusChanged, res["flathub"])
-            self._apply_probe_result("_continuity_status", self.continuityStatusChanged, res["continuity"])
-            self._apply_probe_result("_dpi_status", self.dpiStatusChanged, res["dpi"])
-            self._apply_probe_result("_container_status", self.containerStatusChanged, res["container"])
-            self._apply_probe_result("_bootc_status", self.bootcStatusChanged, res["bootc"])
+            if res.get("_cancelled"):
+                return
+            probe_signals = (
+                ("ui", "_ui_status", self.uiStatusChanged),
+                ("kai", "_kai_status", self.kaiStatusChanged),
+                ("flathub", "_flathub_status", self.flathubStatusChanged),
+                ("continuity", "_continuity_status", self.continuityStatusChanged),
+                ("dpi", "_dpi_status", self.dpiStatusChanged),
+                ("container", "_container_status", self.containerStatusChanged),
+                ("bootc", "_bootc_status", self.bootcStatusChanged),
+            )
+            for key, attr_name, sig in probe_signals:
+                self._apply_probe_result(attr_name, sig, res[key])
             self._set_status("info", "All subsystem probes refreshed")
 
         self._run_async("Refreshing Kushagra OS telemetry...", _work, _done)
@@ -2351,7 +2482,10 @@ def main(argv: list[str] | None = None) -> int:
     backend.setGuiLoopActive(True)
     QTimer.singleShot(40, backend.refreshAll)
 
-    return int(app.exec())
+    try:
+        return int(app.exec())
+    finally:
+        backend.shutdownWorkers()
 
 
 if __name__ == "__main__":
