@@ -29,6 +29,13 @@ seed_user_defaults() {
         cp -f /etc/skel/.config/plasma-welcomerc "${HOME}/.config/plasma-welcomerc" || true
     fi
 
+    if [ -f /etc/skel/.config/plasma-localerc ]; then
+        if [ ! -f "${HOME}/.config/plasma-localerc" ] || grep -q 'brx_IN' "${HOME}/.config/plasma-localerc" 2>/dev/null; then
+            mkdir -p "${HOME}/.config" || true
+            cp -f /etc/skel/.config/plasma-localerc "${HOME}/.config/plasma-localerc" || true
+        fi
+    fi
+
     for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
         if [ -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" ] && \
            [ ! -f "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" ]; then

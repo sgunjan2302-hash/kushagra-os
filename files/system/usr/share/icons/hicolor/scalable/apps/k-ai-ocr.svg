@@ -2,11 +2,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
     <linearGradient id="ocrBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#5EE8CB"/>
-      <stop offset="100%" stop-color="#2E82C9"/>
+      <stop offset="0%" stop-color="#0E7490"/>
+      <stop offset="100%" stop-color="#003366"/>
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#ocrBg)" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="2"/>
+  <path d="M 79.68,8.00 L 48.32,8.00 C 31.95,8.00 27.15,8.00 21.76,10.75 C 17.02,13.16 13.16,17.02 10.75,21.76 C 8.00,27.15 8.00,31.95 8.00,48.32 L 8.00,79.68 C 8.00,96.05 8.00,100.85 10.75,106.24 C 13.16,110.98 17.02,114.84 21.76,117.25 C 27.15,120.00 31.95,120.00 48.32,120.00 L 79.68,120.00 C 96.05,120.00 100.85,120.00 106.24,117.25 C 110.98,114.84 114.84,110.98 117.25,106.24 C 120.00,100.85 120.00,96.05 120.00,79.68 L 120.00,48.32 C 120.00,31.95 120.00,27.15 117.25,21.76 C 114.84,17.02 110.98,13.16 106.24,10.75 C 100.85,8.00 96.05,8.00 79.68,8.00 Z" fill="url(#ocrBg)" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="2"/>
   <path d="M36 46 V32 H50 M78 32 H92 V46 M92 82 V96 H78 M50 96 H36 V82" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M51 78 L64 44 L77 78 M56 67 H72" fill="none" stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M51 78 L64 44 L77 78 M56 67 H72" fill="none" stroke="#FF9933" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

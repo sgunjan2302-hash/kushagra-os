@@ -8,7 +8,7 @@
                 "backgroundColor": {
                     "lightnessValue": 0.5,
                     "saturationValue": 0.5,
-                    "alpha": 0.28,
+                    "alpha": 0.68,
                     "systemColor": "backgroundColor",
                     "systemColorSet": "View",
                     "custom": "#0c1323",
@@ -119,7 +119,7 @@
                     "color": {
                         "lightnessValue": 0.5,
                         "saturationValue": 0.2,
-                        "alpha": 0.08,
+                        "alpha": 0.16,
                         "systemColor": "textColor",
                         "systemColorSet": "Window",
                         "custom": "#FFFFFF",

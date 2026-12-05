@@ -68,7 +68,7 @@ PlasmoidItem {
         anchors.fill: parent
         visible: !root.isDismissed
         radius: 23
-        color: "#800E1629"
+        color: "#D90E1629"
         shadow.size: 28
         shadow.xOffset: 0
         shadow.yOffset: 10
@@ -100,7 +100,7 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     text: "A CALMER WAY TO COMPUTE"
                     color: "#CFE3FF"
-                    font.family: "Inter"
+                    font.family: "sans-serif"
                     font.pixelSize: 10
                     font.weight: Font.Bold
                     font.letterSpacing: 1.6
@@ -148,7 +148,7 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 text: root.greetingLine + "\nWelcome to your space."
                 color: "#F7F9FF"
-                font.family: "Inter"
+                font.family: "sans-serif"
                 font.pixelSize: 23
                 font.weight: Font.Bold
                 font.letterSpacing: -0.9
@@ -160,8 +160,8 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 Layout.topMargin: 2
                 text: "Focus on your work while KUSHAGRA handles the rest. Launch Control Center or Ai साथी whenever you need them."
-                color: Qt.rgba(0.96, 0.97, 1.0, 0.80)
-                font.family: "Inter"
+                color: Qt.rgba(0.97, 0.98, 1.0, 0.92)
+                font.family: "sans-serif"
                 font.pixelSize: 12
                 lineHeight: 1.5
                 wrapMode: Text.WordWrap
@@ -222,7 +222,7 @@ PlasmoidItem {
                                 id: chipTxt
                                 text: modelData.label
                                 color: "#F7F9FF"
-                                font.family: "Inter"
+                                font.family: "sans-serif"
                                 font.pixelSize: 11
                                 font.weight: Font.DemiBold
                             }
@@ -246,8 +246,8 @@ PlasmoidItem {
                 Text {
                     Layout.fillWidth: true
                     text: root.formattedDate
-                    color: Qt.rgba(1, 1, 1, 0.84)
-                    font.family: "Inter"
+                    color: Qt.rgba(1, 1, 1, 0.88)
+                    font.family: "sans-serif"
                     font.pixelSize: 11
                     elide: Text.ElideRight
                 }
@@ -276,7 +276,7 @@ PlasmoidItem {
                         anchors.centerIn: parent
                         text: "EXPLORE CONTROL ↗"
                         color: "#C7E7FF"
-                        font.family: "Inter"
+                        font.family: "sans-serif"
                         font.pixelSize: 10
                         font.weight: Font.Bold
                         font.letterSpacing: 0.6

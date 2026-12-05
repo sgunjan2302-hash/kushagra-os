@@ -52,7 +52,7 @@ PlasmoidItem {
             text: "SPACES"
             color: root.fgColor
             opacity: 0.62
-            font.family: "Inter"
+            font.family: "sans-serif"
             font.pixelSize: 10
             font.weight: Font.Bold
             font.letterSpacing: 0.9
@@ -101,7 +101,7 @@ PlasmoidItem {
                     text: String(index + 1)
                     color: root.fgColor
                     opacity: isCurrent ? 1.0 : 0.76
-                    font.family: "Inter"
+                    font.family: "sans-serif"
                     font.pixelSize: 11
                     font.weight: isCurrent ? Font.Bold : Font.Medium
                 }
@@ -141,7 +141,7 @@ PlasmoidItem {
                 text: "+"
                 color: root.fgColor
                 opacity: 0.84
-                font.family: "Inter"
+                font.family: "sans-serif"
                 font.pixelSize: 13
                 font.weight: Font.Bold
             }

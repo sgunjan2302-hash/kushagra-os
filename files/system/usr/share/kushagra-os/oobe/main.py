@@ -11,6 +11,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -28,6 +29,10 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
+try:
+    from PyQt6 import sip as _pyqt_sip
+except ImportError:
+    _pyqt_sip = None
 
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 RESERVED_USERS = {"root", "liveuser", "kushagra-oobe", "plasma-setup", "nobody"}
@@ -38,16 +43,19 @@ if str(OOBE_DIR) not in sys.path:
 from apply import validate_password_policy
 
 
-def scan_wifi_networks():
+def scan_wifi_networks(worker=None):
     """Query NetworkManager via nmcli for available Wi-Fi networks and connection state."""
     if not shutil.which("nmcli"):
         return [], "NetworkManager CLI unavailable"
 
     connected_desc = ""
+    run_fn = worker.run_tracked if worker is not None else (
+        lambda cmd, **kw: subprocess.run(cmd, capture_output=True, text=True, **kw)
+    )
     try:
-        dev_res = subprocess.run(
+        dev_res = run_fn(
             ["nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "dev", "status"],
-            capture_output=True, text=True, timeout=6
+            timeout=6,
         )
         for line in dev_res.stdout.splitlines():
             parts = line.split(":", 2)
@@ -61,14 +69,14 @@ def scan_wifi_networks():
     seen = set()
     try:
         # Trigger lightweight rescan (best-effort)
-        subprocess.run(["nmcli", "dev", "wifi", "rescan"], capture_output=True, timeout=5)
+        run_fn(["nmcli", "dev", "wifi", "rescan"], timeout=5)
     except Exception:
         pass
 
     try:
-        res = subprocess.run(
+        res = run_fn(
             ["nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list"],
-            capture_output=True, text=True, timeout=8
+            timeout=8,
         )
         for line in res.stdout.splitlines():
             parts = line.split(":")
@@ -99,7 +107,70 @@ def scan_wifi_networks():
     return networks, connected_desc
 
 
-class WifiWorker(QThread):
+class TrackedQThread(QThread):
+    """QThread base that tracks child processes for safe cooperative shutdown."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._procs_lock = threading.Lock()
+        self._procs = set()
+
+    def track_proc(self, proc):
+        with self._procs_lock:
+            self._procs.add(proc)
+            interrupted = self.isInterruptionRequested()
+        if interrupted and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def untrack_proc(self, proc):
+        with self._procs_lock:
+            self._procs.discard(proc)
+
+    def _signal_children(self, force: bool = False):
+        with self._procs_lock:
+            procs = list(self._procs)
+        for proc in procs:
+            try:
+                if proc.poll() is None:
+                    proc.kill() if force else proc.terminate()
+            except OSError:
+                pass
+
+    def cancel(self):
+        self.requestInterruption()
+        self._signal_children(force=False)
+        self.quit()
+
+    def force_stop_children(self):
+        self._signal_children(force=True)
+
+    def run_tracked(self, cmd, input_text=None, timeout=25.0):
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.track_proc(proc)
+        try:
+            stdout, stderr = proc.communicate(input=input_text, timeout=timeout)
+            return subprocess.CompletedProcess(cmd, proc.returncode, stdout or "", stderr or "")
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.communicate()
+            raise
+        finally:
+            self.untrack_proc(proc)
+
+
+class WifiWorker(TrackedQThread):
     """Non-blocking background worker for Wi-Fi scan and connection operations."""
 
     scanFinished = pyqtSignal(list, str)
@@ -112,28 +183,35 @@ class WifiWorker(QThread):
         self.password = password
 
     def run(self):
+        if self.isInterruptionRequested():
+            return
         if self.mode == "scan":
-            nets, status = scan_wifi_networks()
-            self.scanFinished.emit(nets, status)
+            nets, status = scan_wifi_networks(worker=self)
+            if not self.isInterruptionRequested():
+                self.scanFinished.emit(nets, status)
         elif self.mode == "connect":
             if not shutil.which("nmcli"):
-                self.connectFinished.emit(False, "nmcli not available")
+                if not self.isInterruptionRequested():
+                    self.connectFinished.emit(False, "nmcli not available")
                 return
             cmd = ["nmcli", "dev", "wifi", "connect", self.ssid]
             if self.password:
                 cmd.extend(["password", self.password])
             try:
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+                res = self.run_tracked(cmd, timeout=25)
+                if self.isInterruptionRequested():
+                    return
                 if res.returncode == 0:
                     self.connectFinished.emit(True, f"Connected to {self.ssid}")
                 else:
                     msg = (res.stderr or res.stdout or "Connection failed").strip()
                     self.connectFinished.emit(False, msg)
             except Exception as exc:
-                self.connectFinished.emit(False, str(exc))
+                if not self.isInterruptionRequested():
+                    self.connectFinished.emit(False, str(exc))
 
 
-class ApplyWorker(QThread):
+class ApplyWorker(TrackedQThread):
     """Background worker executing privileged OOBE system finalization."""
 
     finishedApply = pyqtSignal(bool, str)
@@ -144,8 +222,13 @@ class ApplyWorker(QThread):
         self.preview_mode = preview_mode
 
     def run(self):
+        if self.isInterruptionRequested():
+            return
         if self.preview_mode:
-            self.msleep(1000)
+            for _ in range(10):
+                if self.isInterruptionRequested():
+                    return
+                self.msleep(100)
             self.finishedApply.emit(True, "Preview mode completed (no system changes made).")
             return
 
@@ -155,20 +238,17 @@ class ApplyWorker(QThread):
             return
 
         try:
-            res = subprocess.run(
-                ["pkexec", apply_helper],
-                input=json.dumps(self.payload),
-                text=True,
-                capture_output=True,
-                timeout=60,
-            )
+            res = self.run_tracked(["pkexec", apply_helper], input_text=json.dumps(self.payload), timeout=60)
+            if self.isInterruptionRequested():
+                return
             if res.returncode == 0:
                 self.finishedApply.emit(True, "Setup complete. Launching desktop...")
             else:
                 msg = (res.stderr or res.stdout or f"Setup failed (exit {res.returncode})").strip()
                 self.finishedApply.emit(False, msg)
         except Exception as exc:
-            self.finishedApply.emit(False, str(exc))
+            if not self.isInterruptionRequested():
+                self.finishedApply.emit(False, str(exc))
 
 
 class OobeBackend(QObject):
@@ -190,6 +270,7 @@ class OobeBackend(QObject):
         self._apply_busy = False
         self._setup_error = ""
         self._workers = []
+        self._shutting_down = False
         self._pw_cache = None
 
     @pyqtProperty(list, notify=wifiListChanged)
@@ -249,18 +330,73 @@ class OobeBackend(QObject):
             self._setup_error = ""
             self.setupErrorChanged.emit()
 
+    def _track_worker(self, worker):
+        self._workers.append(worker)
+
+        def _drop():
+            if worker in self._workers:
+                self._workers.remove(worker)
+
+        worker.finished.connect(_drop)
+        worker.finished.connect(worker.deleteLater)
+
+    @pyqtSlot()
+    def shutdownWorkers(self):
+        """Cooperatively interrupt, terminate child processes, and join QThread workers."""
+        self._shutting_down = True
+        workers = [
+            w for w in list(self._workers)
+            if _pyqt_sip is None or not _pyqt_sip.isdeleted(w)
+        ]
+        for worker in workers:
+            try:
+                worker.cancel()
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + 0.6
+        for worker in workers:
+            try:
+                if worker.isRunning():
+                    rem_ms = max(50, int((deadline - time.monotonic()) * 1000))
+                    worker.wait(rem_ms)
+            except Exception:
+                pass
+
+        for worker in workers:
+            try:
+                if worker.isRunning():
+                    worker.force_stop_children()
+                    if not worker.wait(800):
+                        worker.terminate()
+                        worker.wait(500)
+            except Exception:
+                pass
+
+        for worker in workers:
+            try:
+                if not worker.isRunning():
+                    if worker in self._workers:
+                        self._workers.remove(worker)
+                    worker.setParent(None)
+                    worker.deleteLater()
+            except Exception:
+                pass
+
     @pyqtSlot()
     def scanWifi(self):
-        if self._wifi_busy:
+        if self._wifi_busy or self._shutting_down:
             return
         self._wifi_busy = True
         self.wifiBusyChanged.emit()
-        worker = WifiWorker(mode="scan", parent=self)
+        worker = WifiWorker(mode="scan", parent=None)
         worker.scanFinished.connect(self._on_scan_done)
-        self._workers.append(worker)
+        self._track_worker(worker)
         worker.start()
 
     def _on_scan_done(self, nets, status):
+        if self._shutting_down:
+            return
         self._wifi_list = nets
         self._wifi_status = status
         self._wifi_busy = False
@@ -270,18 +406,20 @@ class OobeBackend(QObject):
 
     @pyqtSlot(str, str)
     def connectWifi(self, ssid: str, password: str):
-        if self._wifi_busy or not ssid:
+        if self._wifi_busy or not ssid or self._shutting_down:
             return
         self._wifi_busy = True
         self._wifi_status = f"Connecting to {ssid}..."
         self.wifiBusyChanged.emit()
         self.wifiStatusChanged.emit()
-        worker = WifiWorker(mode="connect", ssid=ssid, password=password, parent=self)
+        worker = WifiWorker(mode="connect", ssid=ssid, password=password, parent=None)
         worker.connectFinished.connect(self._on_connect_done)
-        self._workers.append(worker)
+        self._track_worker(worker)
         worker.start()
 
     def _on_connect_done(self, ok, message):
+        if self._shutting_down:
+            return
         self._wifi_status = message
         self._wifi_busy = False
         self.wifiStatusChanged.emit()
@@ -292,7 +430,7 @@ class OobeBackend(QObject):
     @pyqtSlot(str, str, str, bool, str, str)
     def finishSetup(self, fullname: str, username: str, password: str, autologin: bool, workspace_style: str, language: str):
         """Validate account inputs and trigger privileged OOBE finalization."""
-        if self._apply_busy:
+        if self._apply_busy or self._shutting_down:
             return
 
         err = self.validateUsername(username)
@@ -321,12 +459,14 @@ class OobeBackend(QObject):
             "language": language,
             "timezone": "Asia/Kolkata",
         }
-        worker = ApplyWorker(payload, preview_mode=self.preview_mode, parent=self)
+        worker = ApplyWorker(payload, preview_mode=self.preview_mode, parent=None)
         worker.finishedApply.connect(self._on_apply_done)
-        self._workers.append(worker)
+        self._track_worker(worker)
         worker.start()
 
     def _on_apply_done(self, ok: bool, message: str):
+        if self._shutting_down:
+            return
         self._apply_busy = False
         self.applyBusyChanged.emit()
         if ok:
@@ -623,8 +763,7 @@ def main() -> int:
         app.setApplicationName("Kushagra OS Setup")
         app.setOrganizationName("Kushagra OS")
         app.setDesktopFileName("kushagra-setup")
-        base_font = QFont("Inter")
-        base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+        base_font = QFont("sans-serif")
         app.setFont(base_font)
         cleanup_signals = _install_signal_handlers(app)
 
@@ -660,8 +799,12 @@ def main() -> int:
             elif hasattr(win, "showFullScreen"):
                 win.showFullScreen()
 
+            app.aboutToQuit.connect(backend.shutdownWorkers)
             return app.exec()
         finally:
+            backend.shutdownWorkers()
+            if _pyqt_sip is None or not _pyqt_sip.isdeleted(backend):
+                backend.setParent(None)
             cleanup_signals()
     finally:
         if lock_fd is not None:

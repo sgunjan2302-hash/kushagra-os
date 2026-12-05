@@ -80,7 +80,7 @@ PlasmoidItem {
                 text: "Search anything"
                 color: root.fgColor
                 opacity: 0.78
-                font.family: "Inter"
+                font.family: "sans-serif"
                 font.pixelSize: 12
                 font.weight: Font.Normal
                 elide: Text.ElideRight

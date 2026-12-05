@@ -7,12 +7,17 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 from PyQt6.QtCore import QEventLoop, QObject, QSize, QThread, QTimer, QUrl, pyqtProperty, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
+try:
+    from PyQt6 import sip as _pyqt_sip
+except ImportError:
+    _pyqt_sip = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import storage_probe
@@ -34,7 +39,70 @@ def _detect_ram_info(meminfo_path: str = "/proc/meminfo") -> tuple[float, bool]:
     return ram_gib, (mem_kib < LEGACY_RAM_THRESHOLD_KIB)
 
 
-class ScanWorker(QThread):
+class TrackedQThread(QThread):
+    """QThread base that tracks child processes for safe cooperative shutdown."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._procs_lock = threading.Lock()
+        self._procs = set()
+
+    def track_proc(self, proc):
+        with self._procs_lock:
+            self._procs.add(proc)
+            interrupted = self.isInterruptionRequested()
+        if interrupted and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def untrack_proc(self, proc):
+        with self._procs_lock:
+            self._procs.discard(proc)
+
+    def _signal_children(self, force: bool = False):
+        with self._procs_lock:
+            procs = list(self._procs)
+        for proc in procs:
+            try:
+                if proc.poll() is None:
+                    proc.kill() if force else proc.terminate()
+            except OSError:
+                pass
+
+    def cancel(self):
+        self.requestInterruption()
+        self._signal_children(force=False)
+        self.quit()
+
+    def force_stop_children(self):
+        self._signal_children(force=True)
+
+    def run_tracked(self, cmd, input_text=None, timeout=25.0):
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.track_proc(proc)
+        try:
+            stdout, stderr = proc.communicate(input=input_text, timeout=timeout)
+            return subprocess.CompletedProcess(cmd, proc.returncode, stdout or "", stderr or "")
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            proc.communicate()
+            raise
+        finally:
+            self.untrack_proc(proc)
+
+
+class ScanWorker(TrackedQThread):
     """Non-blocking storage scanner running via scoped Polkit backend."""
 
     scanFinished = pyqtSignal(dict)
@@ -44,6 +112,8 @@ class ScanWorker(QThread):
         self.preview_mode = preview_mode
 
     def run(self):
+        if self.isInterruptionRequested():
+            return
         if self.preview_mode:
             self.scanFinished.emit(storage_probe.preview_sample_storage())
             return
@@ -52,7 +122,9 @@ class ScanWorker(QThread):
         if os.path.exists(helper):
             try:
                 cmd = [helper, "--scan"] if os.geteuid() == 0 else ["pkexec", helper, "--scan"]
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+                res = self.run_tracked(cmd, timeout=25)
+                if self.isInterruptionRequested():
+                    return
                 if res.returncode == 0 and res.stdout.strip():
                     self.scanFinished.emit(json.loads(res.stdout))
                     return
@@ -64,15 +136,18 @@ class ScanWorker(QThread):
                 self.scanFinished.emit(data)
                 return
             except Exception as exc:
+                if self.isInterruptionRequested():
+                    return
                 data = storage_probe.scan_storage(allow_privileged=False)
                 data["error"] = f"Privileged probe fallback ({exc})"
                 self.scanFinished.emit(data)
                 return
 
-        self.scanFinished.emit(storage_probe.scan_storage(allow_privileged=False))
+        if not self.isInterruptionRequested():
+            self.scanFinished.emit(storage_probe.scan_storage(allow_privileged=False))
 
 
-class InstallWorker(QThread):
+class InstallWorker(TrackedQThread):
     """Non-blocking installation worker streaming PROGRESS lines from backend."""
 
     progressUpdated = pyqtSignal(int, str, list)
@@ -85,6 +160,8 @@ class InstallWorker(QThread):
         self.sealed_uki = sealed_uki
 
     def run(self):
+        if self.isInterruptionRequested():
+            return
         if self.preview_mode:
             steps = [
                 (12, "Preview: Verifying offline OCI payload & EFI partition...", ["Dry-run: /run/initramfs/live/kushagra-oci validated."]),
@@ -94,9 +171,15 @@ class InstallWorker(QThread):
                 (100, "Preview complete (no disk writes performed).", ["Preview mode succeeded cleanly."]),
             ]
             for pct, stage, logs in steps:
+                if self.isInterruptionRequested():
+                    return
                 self.progressUpdated.emit(pct, stage, logs)
-                self.msleep(650)
-            self.finishedInstall.emit(True, "Preview mode finished safely.")
+                for _ in range(6):
+                    if self.isInterruptionRequested():
+                        return
+                    self.msleep(100)
+            if not self.isInterruptionRequested():
+                self.finishedInstall.emit(True, "Preview mode finished safely.")
             return
 
         helper = "/usr/libexec/kushagra-installer-backend"
@@ -113,6 +196,7 @@ class InstallWorker(QThread):
             "sealedUki": bool(self.sealed_uki),
         })
 
+        proc = None
         try:
             proc = subprocess.Popen(
                 cmd,
@@ -122,40 +206,51 @@ class InstallWorker(QThread):
                 text=True,
                 bufsize=1,
             )
-            proc.stdin.write(payload)
-            proc.stdin.close()
+            self.track_proc(proc)
+            if proc.stdin:
+                proc.stdin.write(payload)
+                proc.stdin.close()
 
             last_lines = []
-            for raw in proc.stdout:
-                line = raw.strip()
-                if not line:
-                    continue
-                if line.startswith("PROGRESS "):
-                    try:
-                        evt = json.loads(line[9:])
-                        logs = evt.get("logs", [])
-                        last_lines.extend(logs)
+            if proc.stdout:
+                for raw in proc.stdout:
+                    if self.isInterruptionRequested():
+                        break
+                    line = raw.strip()
+                    if not line:
+                        continue
+                    if line.startswith("PROGRESS "):
+                        try:
+                            evt = json.loads(line[9:])
+                            logs = evt.get("logs", [])
+                            last_lines.extend(logs)
+                            last_lines = last_lines[-120:]
+                            self.progressUpdated.emit(
+                                int(evt.get("percent", 0)),
+                                str(evt.get("stage", "")),
+                                logs,
+                            )
+                        except Exception:
+                            pass
+                    else:
+                        last_lines.append(line)
                         last_lines = last_lines[-120:]
-                        self.progressUpdated.emit(
-                            int(evt.get("percent", 0)),
-                            str(evt.get("stage", "")),
-                            logs,
-                        )
-                    except Exception:
-                        pass
-                else:
-                    last_lines.append(line)
-                    last_lines = last_lines[-120:]
-                    self.progressUpdated.emit(-1, "", [line])
+                        self.progressUpdated.emit(-1, "", [line])
 
             ret = proc.wait()
+            if self.isInterruptionRequested():
+                return
             if ret == 0:
                 self.finishedInstall.emit(True, "Installation completed cleanly.")
             else:
                 tail = last_lines[-1] if last_lines else f"exit code {ret}"
                 self.finishedInstall.emit(False, f"Installation failed (code {ret}): {tail}")
         except Exception as exc:
-            self.finishedInstall.emit(False, f"Installer process error: {exc}")
+            if not self.isInterruptionRequested():
+                self.finishedInstall.emit(False, f"Installer process error: {exc}")
+        finally:
+            if proc is not None:
+                self.untrack_proc(proc)
 
 
 def _find_plasma_probe_cmd():
@@ -178,7 +273,7 @@ def _find_plasma_probe_cmd():
     return None, False
 
 
-class RestoreDesktopWorker(QThread):
+class RestoreDesktopWorker(TrackedQThread):
     """Non-blocking LiveCD Plasma shell restoration before exiting K-Installer."""
 
     finishedRestore = pyqtSignal(bool)
@@ -188,6 +283,8 @@ class RestoreDesktopWorker(QThread):
         self.launch_anaconda = launch_anaconda
 
     def run(self):
+        if self.isInterruptionRequested():
+            return
         config_dir = Path.home() / ".config"
 
         for mask_rel in (
@@ -214,48 +311,35 @@ class RestoreDesktopWorker(QThread):
         except Exception:
             pass
 
-        if shutil.which("systemctl"):
+        if shutil.which("systemctl") and not self.isInterruptionRequested():
             try:
-                subprocess.run(
-                    ["systemctl", "--user", "daemon-reload"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False,
-                    timeout=6,
-                )
+                self.run_tracked(["systemctl", "--user", "daemon-reload"], timeout=6)
             except Exception:
                 pass
 
             for unit in ("plasma-wallpaper.service", "plasma-plasmashell.service"):
+                if self.isInterruptionRequested():
+                    return
                 try:
-                    subprocess.run(
-                        ["systemctl", "--user", "start", unit],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        check=False,
-                        timeout=8,
-                    )
+                    self.run_tracked(["systemctl", "--user", "start", unit], timeout=8)
                 except Exception:
                     pass
 
         probe_cmd, use_gdbus = _find_plasma_probe_cmd()
         if probe_cmd:
             for _ in range(24):  # Poll up to 6s (0.25s step) so shell & panel render before exit
+                if self.isInterruptionRequested():
+                    return
                 try:
-                    res = subprocess.run(
-                        probe_cmd,
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                        timeout=2,
-                    )
+                    res = self.run_tracked(probe_cmd, timeout=2)
                     if res.returncode == 0 and (not use_gdbus or "org.kde.PlasmaShell" in res.stdout):
                         break
                 except Exception:
                     pass
-                time.sleep(0.25)
+                self.msleep(250)
 
-        self.finishedRestore.emit(self.launch_anaconda)
+        if not self.isInterruptionRequested():
+            self.finishedRestore.emit(self.launch_anaconda)
 
 
 class InstallerBackend(QObject):
@@ -292,6 +376,7 @@ class InstallerBackend(QObject):
         self._ram_gib, self._legacy_ram_advisory = _detect_ram_info()
         self._restore_worker = None
         self._workers = []
+        self._shutting_down = False
 
     @pyqtProperty(list, notify=disksChanged)
     def disks(self):
@@ -345,21 +430,76 @@ class InstallerBackend(QObject):
     def legacyRamAdvisory(self):
         return self._legacy_ram_advisory
 
+    def _track_worker(self, worker):
+        self._workers.append(worker)
+
+        def _drop():
+            if worker in self._workers:
+                self._workers.remove(worker)
+
+        worker.finished.connect(_drop)
+        worker.finished.connect(worker.deleteLater)
+
+    @pyqtSlot()
+    def shutdownWorkers(self):
+        """Cooperatively interrupt, terminate child processes, and join QThread workers."""
+        self._shutting_down = True
+        workers = [
+            w for w in list(self._workers)
+            if _pyqt_sip is None or not _pyqt_sip.isdeleted(w)
+        ]
+        for worker in workers:
+            try:
+                worker.cancel()
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + 0.6
+        for worker in workers:
+            try:
+                if worker.isRunning():
+                    rem_ms = max(50, int((deadline - time.monotonic()) * 1000))
+                    worker.wait(rem_ms)
+            except Exception:
+                pass
+
+        for worker in workers:
+            try:
+                if worker.isRunning():
+                    worker.force_stop_children()
+                    if not worker.wait(800):
+                        worker.terminate()
+                        worker.wait(500)
+            except Exception:
+                pass
+
+        for worker in workers:
+            try:
+                if not worker.isRunning():
+                    if worker in self._workers:
+                        self._workers.remove(worker)
+                    worker.setParent(None)
+                    worker.deleteLater()
+            except Exception:
+                pass
+
     @pyqtSlot()
     def scanDrives(self):
-        if self._scanning:
+        if self._scanning or self._shutting_down:
             return
         self._scanning = True
         self._scan_error = ""
         self.scanningChanged.emit()
         self.scanErrorChanged.emit()
 
-        worker = ScanWorker(preview_mode=self.preview_mode, parent=self)
+        worker = ScanWorker(preview_mode=self.preview_mode, parent=None)
         worker.scanFinished.connect(self._on_scan_finished)
-        self._workers.append(worker)
+        self._track_worker(worker)
         worker.start()
 
     def _on_scan_finished(self, result: dict):
+        if self._shutting_down:
+            return
         self._scanning = False
         self._disks = result.get("disks", [])
         self._scan_error = result.get("error", "")
@@ -372,7 +512,7 @@ class InstallerBackend(QObject):
     @pyqtSlot(str)
     @pyqtSlot(str, bool)
     def startInstall(self, target_id: str, sealed_uki: bool = False):
-        if self._installing or not target_id:
+        if self._installing or not target_id or self._shutting_down:
             return
         self._installing = True
         self._install_succeeded = False
@@ -387,13 +527,15 @@ class InstallerBackend(QObject):
         self.installStageChanged.emit()
         self.installLogsChanged.emit()
 
-        worker = InstallWorker(target_id, preview_mode=self.preview_mode, sealed_uki=bool(sealed_uki), parent=self)
+        worker = InstallWorker(target_id, preview_mode=self.preview_mode, sealed_uki=bool(sealed_uki), parent=None)
         worker.progressUpdated.connect(self._on_progress_updated)
         worker.finishedInstall.connect(self._on_install_finished)
-        self._workers.append(worker)
+        self._track_worker(worker)
         worker.start()
 
     def _on_progress_updated(self, percent: int, stage: str, new_lines: list):
+        if self._shutting_down:
+            return
         if percent >= 0 and percent != self._install_percent:
             self._install_percent = percent
             self.installPercentChanged.emit()
@@ -406,6 +548,8 @@ class InstallerBackend(QObject):
             self.installLogsChanged.emit()
 
     def _on_install_finished(self, ok: bool, message: str):
+        if self._shutting_down:
+            return
         self._installing = False
         self.installingChanged.emit()
         if ok:
@@ -420,18 +564,20 @@ class InstallerBackend(QObject):
             self.installErrorChanged.emit()
 
     def _restore_live_desktop(self, launch_anaconda: bool = False):
-        if self._launching_desktop or self._installing:
+        if self._launching_desktop or self._installing or self._shutting_down:
             return
         self._launching_desktop = True
         self.launchingDesktopChanged.emit()
 
-        worker = RestoreDesktopWorker(launch_anaconda=launch_anaconda, parent=self)
+        worker = RestoreDesktopWorker(launch_anaconda=launch_anaconda, parent=None)
         worker.finishedRestore.connect(self._on_restore_finished)
         self._restore_worker = worker
-        self._workers.append(worker)
+        self._track_worker(worker)
         worker.start()
 
     def _on_restore_finished(self, launch_anaconda: bool):
+        if self._shutting_down:
+            return
         if self._restore_worker is not None:
             self._restore_worker.wait(1000)
         if launch_anaconda:
@@ -599,8 +745,7 @@ def main() -> int:
     app.setApplicationName("Kushagra OS Installer")
     app.setOrganizationName("Kushagra OS")
     app.setDesktopFileName("kushagra-installer")
-    base_font = QFont("Inter")
-    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    base_font = QFont("sans-serif")
     app.setFont(base_font)
 
     engine = QQmlApplicationEngine()
@@ -630,7 +775,13 @@ def main() -> int:
     elif hasattr(win, "showFullScreen"):
         win.showFullScreen()
 
-    return app.exec()
+    app.aboutToQuit.connect(backend.shutdownWorkers)
+    try:
+        return app.exec()
+    finally:
+        backend.shutdownWorkers()
+        if _pyqt_sip is None or not _pyqt_sip.isdeleted(backend):
+            backend.setParent(None)
 
 
 if __name__ == "__main__":

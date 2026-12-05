@@ -2,13 +2,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <defs>
     <linearGradient id="faBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#8FC5FF"/>
-      <stop offset="100%" stop-color="#5667E2"/>
+      <stop offset="0%" stop-color="#1B4D89"/>
+      <stop offset="100%" stop-color="#002244"/>
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#faBg)" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="2"/>
-  <rect x="30" y="38" width="46" height="9" rx="4.5" fill="#FFFFFF"/>
-  <rect x="30" y="58" width="66" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.88"/>
-  <rect x="30" y="78" width="38" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.72"/>
-  <path d="M88 30 L93 43 L106 48 L93 53 L88 66 L83 53 L70 48 L83 43 Z" fill="#FFE3A3"/>
+  <path d="M 79.68,8.00 L 48.32,8.00 C 31.95,8.00 27.15,8.00 21.76,10.75 C 17.02,13.16 13.16,17.02 10.75,21.76 C 8.00,27.15 8.00,31.95 8.00,48.32 L 8.00,79.68 C 8.00,96.05 8.00,100.85 10.75,106.24 C 13.16,110.98 17.02,114.84 21.76,117.25 C 27.15,120.00 31.95,120.00 48.32,120.00 L 79.68,120.00 C 96.05,120.00 100.85,120.00 106.24,117.25 C 110.98,114.84 114.84,110.98 117.25,106.24 C 120.00,100.85 120.00,96.05 120.00,79.68 L 120.00,48.32 C 120.00,31.95 120.00,27.15 117.25,21.76 C 114.84,17.02 110.98,13.16 106.24,10.75 C 100.85,8.00 96.05,8.00 79.68,8.00 Z" fill="url(#faBg)" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="2"/>
+  <rect x="30" y="38" width="48" height="9" rx="4.5" fill="#FFFFFF"/>
+  <rect x="30" y="58" width="68" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.88"/>
+  <rect x="30" y="78" width="40" height="9" rx="4.5" fill="#FFFFFF" fill-opacity="0.72"/>
+  <circle cx="91" cy="42.5" r="7.5" fill="#FF9933"/>
 </svg>

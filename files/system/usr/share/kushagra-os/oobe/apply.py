@@ -430,6 +430,37 @@ def configure_timezone(
     return raw_tz
 
 
+def configure_locale(
+    home_dir: str,
+    language: str,
+    *,
+    etc_locale_conf: str = "/etc/locale.conf",
+    run_system_tools: bool = True,
+) -> str:
+    """Apply consistent LANG and LC_TIME (en_IN/hi_IN) to system and Plasma Formats."""
+    target_locale = "hi_IN.UTF-8" if language == "hi_IN" else "en_IN.UTF-8"
+
+    if run_system_tools and shutil.which("localectl"):
+        subprocess.run(
+            ["localectl", "set-locale", f"LANG={target_locale}", f"LC_TIME={target_locale}"],
+            check=False,
+        )
+
+    if etc_locale_conf:
+        etc_parent = os.path.dirname(etc_locale_conf)
+        if etc_parent:
+            os.makedirs(etc_parent, exist_ok=True)
+        with open(etc_locale_conf, "w", encoding="utf-8") as fp:
+            fp.write(f"LANG={target_locale}\nLC_TIME={target_locale}\n")
+
+    cfg_dir = os.path.join(home_dir, ".config")
+    os.makedirs(cfg_dir, exist_ok=True)
+    with open(os.path.join(cfg_dir, "plasma-localerc"), "w", encoding="utf-8") as fp:
+        fp.write(f"[Formats]\nLANG={target_locale}\nLC_TIME={target_locale}\n")
+
+    return target_locale
+
+
 def configure_fcitx5(home_dir: str, language: str) -> None:
     """Provision Fcitx5 Wayland input method profile with Hindi m17n support."""
     fcitx_dir = os.path.join(home_dir, ".config", "fcitx5")
@@ -575,9 +606,7 @@ def main() -> int:
             os.remove(liveinst_shortcut)
 
         # 2. Apply locale, IST timezone (Asia/Kolkata default) & Fcitx5 Indic configuration
-        target_locale = "hi_IN.UTF-8" if language == "hi_IN" else "en_IN.UTF-8"
-        if shutil.which("localectl"):
-            subprocess.run(["localectl", "set-locale", f"LANG={target_locale}"], check=False)
+        configure_locale(home_dir, language)
         configure_timezone(timezone)
         configure_fcitx5(home_dir, language)
 

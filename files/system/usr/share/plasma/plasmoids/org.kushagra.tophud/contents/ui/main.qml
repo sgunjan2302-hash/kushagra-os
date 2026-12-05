@@ -124,32 +124,30 @@ PlasmoidItem {
                 Rectangle {
                     width: 20
                     height: 20
-                    radius: 7
-                    gradient: Gradient {
-                        orientation: Gradient.Vertical
-                        GradientStop { position: 0.0; color: "#C5E6FF" }
-                        GradientStop { position: 1.0; color: "#9A9BFF" }
-                    }
+                    radius: 6
+                    color: "#003366"
+                    border.width: 1
+                    border.color: "#FF9933"
 
-                    // Use read-only TextEdit so Panel Colorizer foreground walk keeps #172442 contrast
+                    // Use read-only TextEdit so Panel Colorizer foreground walk keeps high-contrast white क
                     TextEdit {
                         anchors.centerIn: parent
                         readOnly: true
                         enabled: false
                         selectByMouse: false
                         activeFocusOnPress: false
-                        text: "K"
-                        color: "#172442"
-                        font.family: "Inter"
+                        text: "क"
+                        color: "#FFFFFF"
+                        font.family: "Noto Sans Devanagari"
                         font.pixelSize: 12
-                        font.weight: Font.Black
+                        font.weight: Font.Bold
                     }
                 }
 
                 Text {
                     text: "KUSHAGRA"
                     color: root.fgColor
-                    font.family: "Inter"
+                    font.family: "sans-serif"
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     font.letterSpacing: 1.1

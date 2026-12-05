@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -1417,7 +1418,7 @@ class KushagraControlBackend(QObject):
             return
 
         self._begin_busy(label)
-        worker = AsyncTaskWorker(fn, parent=self)
+        worker = AsyncTaskWorker(fn, parent=None)
         self._workers.append(worker)
 
         def _drop_worker_ref() -> None:
@@ -1443,32 +1444,42 @@ class KushagraControlBackend(QObject):
 
     @pyqtSlot()
     def shutdownWorkers(self) -> None:
-        """Cooperatively interrupt, quit, and wait for QThread workers so ~QThread never aborts."""
+        """Cooperatively interrupt, terminate child processes, and join QThread workers."""
         self._shutting_down = True
-        workers = list(self._workers)
+        workers = [
+            w for w in list(self._workers)
+            if _pyqt_sip is None or not _pyqt_sip.isdeleted(w)
+        ]
         for worker in workers:
             try:
-                if _pyqt_sip is not None and _pyqt_sip.isdeleted(worker):
-                    continue
                 worker.cancel()
             except Exception:
                 pass
+
+        deadline = time.monotonic() + 0.6
         for worker in workers:
             try:
-                if _pyqt_sip is not None and _pyqt_sip.isdeleted(worker):
-                    continue
-                if worker.isRunning() and not worker.wait(2500):
-                    worker.force_stop_children()
-                    if not worker.wait(1500):
-                        worker.terminate()
-                        worker.wait(1000)
+                if worker.isRunning():
+                    rem_ms = max(50, int((deadline - time.monotonic()) * 1000))
+                    worker.wait(rem_ms)
             except Exception:
                 pass
+
         for worker in workers:
             try:
-                if worker in self._workers:
-                    self._workers.remove(worker)
-                if _pyqt_sip is None or (not _pyqt_sip.isdeleted(worker) and not worker.isRunning()):
+                if worker.isRunning():
+                    worker.force_stop_children()
+                    if not worker.wait(800):
+                        worker.terminate()
+                        worker.wait(500)
+            except Exception:
+                pass
+
+        for worker in workers:
+            try:
+                if not worker.isRunning():
+                    if worker in self._workers:
+                        self._workers.remove(worker)
                     worker.setParent(None)
                     worker.deleteLater()
             except Exception:
@@ -2447,8 +2458,7 @@ def main(argv: list[str] | None = None) -> int:
     app.setOrganizationName("Kushagra OS")
     app.setDesktopFileName("kushagra-control-center")
 
-    base_font = QFont("Inter")
-    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    base_font = QFont("sans-serif")
     app.setFont(base_font)
 
     icon_path = resolve_icon_path()
@@ -2486,6 +2496,8 @@ def main(argv: list[str] | None = None) -> int:
         return int(app.exec())
     finally:
         backend.shutdownWorkers()
+        if _pyqt_sip is None or not _pyqt_sip.isdeleted(backend):
+            backend.setParent(None)
 
 
 if __name__ == "__main__":

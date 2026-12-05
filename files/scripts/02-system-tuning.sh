@@ -109,6 +109,7 @@ for cfg in \
     /etc/skel/.config/kwinrc \
     /etc/skel/.config/kglobalshortcutsrc \
     /etc/skel/.config/fcitx5/profile \
+    /etc/skel/.config/plasma-localerc \
     /etc/skel/.config/plasma-welcomerc \
     /etc/skel/.config/ksplashrc \
     /etc/greenboot/greenboot.conf \
@@ -124,6 +125,7 @@ for cfg in \
     /usr/share/color-schemes/KushagraMicaLight.colors \
     /usr/share/color-schemes/KushagraMicaDarkHC.colors \
     /usr/share/color-schemes/KushagraMicaLightHC.colors \
+    /etc/fonts/conf.d/55-kushagra-font-priority.conf \
     /etc/fonts/conf.d/65-kushagra-typography.conf \
     /etc/xdg/kwinrulesrc \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json \
@@ -200,6 +202,21 @@ done
 
 if [ -f /usr/share/kushagra-os/branding/logo-symbol.svg ]; then
     install -D -m 0644 /usr/share/kushagra-os/branding/logo-symbol.svg /usr/share/icons/hicolor/scalable/apps/kushagra-logo.svg
+fi
+
+# Ensure Papirus themes resolve Kushagra's Bazaar squircle before Flatpak's hicolor export
+if [ -f /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg ]; then
+    for icon_theme in Papirus Papirus-Dark Papirus-Light; do
+        if [ -d "/usr/share/icons/${icon_theme}/64x64/apps" ]; then
+            install -D -m 0644 /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg \
+                "/usr/share/icons/${icon_theme}/64x64/apps/io.github.kolunmi.Bazaar.svg"
+        fi
+    done
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        for icon_theme in hicolor Papirus Papirus-Dark Papirus-Light; do
+            [ -f "/usr/share/icons/${icon_theme}/index.theme" ] && gtk-update-icon-cache -f -t "/usr/share/icons/${icon_theme}" >/dev/null 2>&1 || true
+        done
+    fi
 fi
 
 # 3. Enforce executable permissions on Kushagra OS system binaries & OOBE/Installer helpers

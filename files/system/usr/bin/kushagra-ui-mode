@@ -238,6 +238,9 @@ seed_desktop_shortcuts() {
     local target_seed_ver="0.9.4"
     local stamp_dir="${CONFIG_DIR}/kushagra"
     local stamp_file="${stamp_dir}/desktop-seeded"
+    if [ -e "${HOME}/Desktop/Files.desktop" ] && grep -q '^Icon=system-file-manager$' "${HOME}/Desktop/Files.desktop" 2>/dev/null; then
+        sed -i 's|^Icon=system-file-manager$|Icon=org.kde.dolphin|' "${HOME}/Desktop/Files.desktop" 2>/dev/null || true
+    fi
     if [ "${KUSHAGRA_RESEED_DESKTOP:-0}" != "1" ] && [ -f "${stamp_file}" ]; then
         if [ "$(tr -d '[:space:]' < "${stamp_file}" 2>/dev/null || true)" = "${target_seed_ver}" ]; then
             return 0
@@ -256,7 +259,7 @@ Name=Files
 GenericName=File Manager
 Comment=Browse local files and folders
 Exec=dolphin %u
-Icon=system-file-manager
+Icon=org.kde.dolphin
 Terminal=false
 Categories=System;FileTools;FileManager;
 EOF

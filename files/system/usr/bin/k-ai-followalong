@@ -439,8 +439,7 @@ def main() -> int:
     app.setApplicationName("Ai साथी FollowAlong")
     app.setOrganizationName("Kushagra OS")
     app.setDesktopFileName("k-ai-followalong")
-    base_font = QFont("Inter")
-    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    base_font = QFont("sans-serif")
     app.setFont(base_font)
 
     logo_path = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")

@@ -13,9 +13,9 @@ PlasmoidItem {
 
     Layout.fillWidth: false
     Layout.fillHeight: true
-    Layout.minimumWidth: pillRow.implicitWidth + 4
-    Layout.preferredWidth: pillRow.implicitWidth + 8
-    Layout.maximumWidth: pillRow.implicitWidth + 12
+    Layout.minimumWidth: Math.ceil(pillRow.implicitWidth) + 16
+    Layout.preferredWidth: Math.ceil(pillRow.implicitWidth) + 16
+    Layout.maximumWidth: Math.ceil(pillRow.implicitWidth) + 24
 
     readonly property color fgColor: Kirigami.Theme.textColor
     readonly property bool lightSurface: fgColor.r <= 0.5
@@ -60,7 +60,8 @@ PlasmoidItem {
         MouseArea {
             id: aiPill
             Layout.preferredHeight: 24
-            Layout.preferredWidth: aiInner.implicitWidth + 14
+            Layout.minimumWidth: Math.ceil(aiInner.implicitWidth) + 16
+            Layout.preferredWidth: Math.ceil(aiInner.implicitWidth) + 16
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button
@@ -91,16 +92,15 @@ PlasmoidItem {
                 anchors.centerIn: parent
                 spacing: 5
                 Kirigami.Icon {
-                    Layout.preferredWidth: 12
-                    Layout.preferredHeight: 12
-                    source: "applications-science"
-                    isMask: true
-                    color: root.lightSurface ? "#1D4ED8" : "#B7C8FF"
+                    Layout.preferredWidth: 15
+                    Layout.preferredHeight: 15
+                    source: "k-ai-assistant"
+                    isMask: false
                 }
                 Text {
                     text: "Ai साथी"
                     color: root.fgColor
-                    font.family: "Inter"
+                    font.family: "sans-serif"
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                 }
@@ -118,7 +118,8 @@ PlasmoidItem {
         MouseArea {
             id: langPill
             Layout.preferredHeight: 24
-            Layout.preferredWidth: langText.implicitWidth + 12
+            Layout.minimumWidth: Math.ceil(langText.implicitWidth) + 16
+            Layout.preferredWidth: Math.ceil(langText.implicitWidth) + 16
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button
@@ -147,6 +148,7 @@ PlasmoidItem {
                 anchors.centerIn: parent
                 text: "हि/EN"
                 color: root.fgColor
+                font.family: "sans-serif"
                 font.pixelSize: 10
                 font.weight: Font.Medium
             }
@@ -155,7 +157,8 @@ PlasmoidItem {
         MouseArea {
             id: ctrlPill
             Layout.preferredHeight: 24
-            Layout.preferredWidth: ctrlText.implicitWidth + 14
+            Layout.minimumWidth: Math.ceil(ctrlText.implicitWidth) + 18
+            Layout.preferredWidth: Math.ceil(ctrlText.implicitWidth) + 18
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button
@@ -184,7 +187,7 @@ PlasmoidItem {
                 anchors.centerIn: parent
                 text: "Control"
                 color: root.fgColor
-                font.family: "Inter"
+                font.family: "sans-serif"
                 font.pixelSize: 11
                 font.weight: Font.Medium
             }

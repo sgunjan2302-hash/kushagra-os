@@ -2926,8 +2926,7 @@ def main() -> int:
     app.setApplicationName("Ai साथी")
     app.setOrganizationName("Kushagra OS")
     app.setDesktopFileName("k-ai-drawer")
-    base_font = QFont("Inter")
-    base_font.setFamilies(["Inter", "Noto Sans Devanagari", "sans-serif"])
+    base_font = QFont("sans-serif")
     app.setFont(base_font)
     _install_signal_handlers(app)
 
