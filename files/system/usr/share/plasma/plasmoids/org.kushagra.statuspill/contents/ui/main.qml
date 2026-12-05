@@ -63,6 +63,8 @@ PlasmoidItem {
             Layout.preferredWidth: aiInner.implicitWidth + 14
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Open Ai साथी Drawer"
             onClicked: root.runDetached("/usr/bin/k-ai-drawer")
 
             PlasmaCore.ToolTipArea {
@@ -88,10 +90,12 @@ PlasmoidItem {
                 id: aiInner
                 anchors.centerIn: parent
                 spacing: 5
-                Text {
-                    text: "✦"
+                Kirigami.Icon {
+                    Layout.preferredWidth: 12
+                    Layout.preferredHeight: 12
+                    source: "applications-science"
+                    isMask: true
                     color: root.lightSurface ? "#1D4ED8" : "#B7C8FF"
-                    font.pixelSize: 11
                 }
                 Text {
                     text: "Ai साथी"
@@ -117,6 +121,8 @@ PlasmoidItem {
             Layout.preferredWidth: langText.implicitWidth + 12
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Toggle Input Language (Fcitx5)"
             onClicked: root.runDetached("sh -c '/usr/bin/fcitx5-remote -t >/dev/null 2>&1 || /usr/bin/dbus-send --session --type=method_call --dest=org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1.Toggle >/dev/null 2>&1'")
 
             PlasmaCore.ToolTipArea {
@@ -152,6 +158,8 @@ PlasmoidItem {
             Layout.preferredWidth: ctrlText.implicitWidth + 14
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Open Kushagra Control Center"
             onClicked: root.runDetached("/usr/bin/kushagra-control-center")
 
             PlasmaCore.ToolTipArea {

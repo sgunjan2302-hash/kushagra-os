@@ -38,6 +38,8 @@ PlasmoidItem {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
+        Accessible.role: Accessible.Button
+        Accessible.name: "Search apps, files and web"
         onClicked: {
             root.cmdSeq = (root.cmdSeq + 1) % 100000;
             execSource.connectSource("sh -c 'dbus-send --session --type=method_call --dest=org.kde.krunner /App org.kde.krunner.App.toggleDisplay || nohup /usr/bin/krunner >/dev/null 2>&1 &' # kseq=" + root.cmdSeq);

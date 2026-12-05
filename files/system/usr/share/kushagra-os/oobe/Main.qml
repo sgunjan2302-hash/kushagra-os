@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
 
 Window {
     id: root
@@ -79,6 +80,7 @@ Window {
 
     component GlassCheckBox: CheckBox {
         id: cbControl
+        Accessible.name: cbControl.text
         implicitHeight: 32
         spacing: 10
         hoverEnabled: true
@@ -111,6 +113,7 @@ Window {
 
     component GlassSwitch: Switch {
         id: swControl
+        Accessible.name: swControl.text
         implicitHeight: 32
         spacing: 10
         hoverEnabled: true
@@ -145,6 +148,7 @@ Window {
 
     component GlassButton: Button {
         id: btnControl
+        Accessible.name: btnControl.text
         implicitHeight: 38
         leftPadding: 18
         rightPadding: 18
@@ -336,6 +340,8 @@ Window {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Select English (India) language"
                                 onClicked: root.selectedLanguage = "en_IN"
                             }
                         }
@@ -363,6 +369,8 @@ Window {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Select Hindi (India) language"
                                 onClicked: root.selectedLanguage = "hi_IN"
                             }
                         }
@@ -472,6 +480,8 @@ Window {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Select Wi-Fi network " + (modelData.ssid || "")
                                     onClicked: {
                                         root.selectedSsid = modelData.ssid
                                         root.selectedSsidSecured = modelData.secured
@@ -503,6 +513,7 @@ Window {
                         TextField {
                             id: wifiPasswordField
                             Layout.fillWidth: true
+                            Accessible.name: isHindi ? "Wi-Fi पासवर्ड" : "Wi-Fi Password"
                             placeholderText: isHindi ? (root.selectedSsid + " का पासवर्ड डालें") : ("Enter password for " + root.selectedSsid)
                             placeholderTextColor: "#94A3B8"
                             echoMode: TextInput.Password
@@ -610,6 +621,8 @@ Window {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Select Familiar Mode (Windows 11 layout)"
                                 onClicked: root.selectedWorkspace = "windows-11"
                             }
                         }
@@ -677,6 +690,8 @@ Window {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Select Studio Mode (Mac-Glass layout)"
                                 onClicked: root.selectedWorkspace = "mac-glass"
                             }
                         }
@@ -716,6 +731,7 @@ Window {
                             TextField {
                                 id: fullNameField
                                 Layout.fillWidth: true
+                                Accessible.name: isHindi ? "पूरा नाम" : "Full Name"
                                 placeholderText: "e.g. Kushagra Sharma"
                                 placeholderTextColor: "#94A3B8"
                                 color: "#FFFFFF"
@@ -739,6 +755,7 @@ Window {
                             TextField {
                                 id: usernameField
                                 Layout.fillWidth: true
+                                Accessible.name: isHindi ? "यूज़रनेम" : "Username"
                                 placeholderText: "e.g. kushagra"
                                 placeholderTextColor: "#94A3B8"
                                 color: "#FFFFFF"
@@ -759,6 +776,7 @@ Window {
                             TextField {
                                 id: passwordField
                                 Layout.fillWidth: true
+                                Accessible.name: isHindi ? "पासवर्ड" : "Password"
                                 echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
                                 color: "#FFFFFF"
                                 background: Rectangle {
@@ -779,6 +797,7 @@ Window {
                             TextField {
                                 id: confirmField
                                 Layout.fillWidth: true
+                                Accessible.name: isHindi ? "पासवर्ड दोहराएं" : "Confirm Password"
                                 echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
                                 color: "#FFFFFF"
                                 background: Rectangle {

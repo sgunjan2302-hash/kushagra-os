@@ -113,6 +113,8 @@ PlasmoidItem {
                     height: 22
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Dismiss welcome card"
                     onClicked: {
                         Plasmoid.configuration.dismissed = true;
                         Plasmoid.configuration.writeConfig();
@@ -172,16 +174,18 @@ PlasmoidItem {
 
                 Repeater {
                     model: [
-                        { "id": "sathi", "label": "✦ Ask Ai साथी", "accent": true },
-                        { "id": "theme", "label": "◐ Light / Dark", "accent": false },
-                        { "id": "ctrl",  "label": "⚙ Settings", "accent": false }
+                        { "id": "sathi", "label": "Ask Ai साथी", "icon": "applications-science", "accent": true },
+                        { "id": "theme", "label": "Light / Dark", "icon": "preferences-desktop-theme", "accent": false },
+                        { "id": "ctrl",  "label": "Settings", "icon": "configure", "accent": false }
                     ]
                     delegate: MouseArea {
                         required property var modelData
-                        width: chipTxt.implicitWidth + 18
+                        width: chipRow.implicitWidth + 18
                         height: 24
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.Button
+                        Accessible.name: modelData.label
                         onClicked: {
                             root.cmdSeq = (root.cmdSeq + 1) % 100000;
                             if (modelData.id === "sathi") {
@@ -203,14 +207,25 @@ PlasmoidItem {
                             border.color: modelData.accent ? Qt.rgba(1.0, 0.60, 0.20, 0.72) : Qt.rgba(1, 1, 1, 0.22)
                         }
 
-                        Text {
-                            id: chipTxt
+                        RowLayout {
+                            id: chipRow
                             anchors.centerIn: parent
-                            text: modelData.label
-                            color: "#F7F9FF"
-                            font.family: "Inter"
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
+                            spacing: 5
+                            Kirigami.Icon {
+                                Layout.preferredWidth: 12
+                                Layout.preferredHeight: 12
+                                source: modelData.icon
+                                isMask: true
+                                color: "#F7F9FF"
+                            }
+                            Text {
+                                id: chipTxt
+                                text: modelData.label
+                                color: "#F7F9FF"
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                            }
                         }
                     }
                 }
@@ -243,6 +258,8 @@ PlasmoidItem {
                     Layout.preferredWidth: exploreLabel.implicitWidth + 12
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Explore Kushagra Control Center"
                     onClicked: {
                         root.cmdSeq = (root.cmdSeq + 1) % 100000;
                         execSource.connectSource("nohup /usr/bin/kushagra-control-center >/dev/null 2>&1 & # kseq=" + root.cmdSeq);

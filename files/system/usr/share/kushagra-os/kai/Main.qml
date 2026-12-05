@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
 
 Window {
     id: root
@@ -60,6 +61,7 @@ Window {
     palette.base: root.isLight ? "#FFFFFF" : "#0F172A"
 
     readonly property var slashCatalog: [
+        { "insert": "/study", "label": "/study [on|off]", "desc": "Toggle Offline Socratic Tutor (Study Mode)" },
         { "insert": "/health", "label": "/health", "desc": "System health diagnostics" },
         { "insert": "/glass ", "label": "/glass [status|on|off]", "desc": "Toggle or inspect Liquid Glass" },
         { "insert": "/win11", "label": "/win11", "desc": "Switch desktop to Windows 11 layout" },
@@ -92,7 +94,7 @@ Window {
             var docs = kaiBackend.listLocalDocs(dq);
             var out = [];
             for (var j = 0; j < docs.length; j++) {
-                out.push({ "kind": "at", "insert": "", "label": "📄 " + docs[j].name, "desc": docs[j].rel, "path": docs[j].path });
+                out.push({ "kind": "at", "insert": "", "icon": "text-x-generic", "label": docs[j].name, "desc": docs[j].rel, "path": docs[j].path });
             }
             root.suggestMode = out.length > 0 ? "at" : "";
             root.suggestItems = out;
@@ -128,12 +130,15 @@ Window {
 
     component GlassButton: Button {
         id: btnControl
+        property string iconName: ""
+        property color iconColor: btnControl.highlighted ? "#060913" : root.textPrimary
         implicitHeight: 34
         leftPadding: 12
         rightPadding: 12
         topPadding: 6
         bottomPadding: 6
         hoverEnabled: true
+        Accessible.name: btnControl.text.length > 0 ? btnControl.text : btnControl.iconName
 
         background: Rectangle {
             radius: 9
@@ -157,17 +162,33 @@ Window {
             border.width: 1
         }
 
-        contentItem: Text {
-            text: btnControl.text
-            font.pixelSize: 12
-            font.weight: btnControl.highlighted ? Font.Bold : Font.Medium
-            color: {
-                if (!btnControl.enabled) return root.textMuted
-                return btnControl.highlighted ? "#060913" : root.textPrimary
+        contentItem: RowLayout {
+            spacing: btnControl.text.length > 0 && btnControl.iconName.length > 0 ? 5 : 0
+            Item { Layout.fillWidth: btnControl.text.length === 0 }
+            Kirigami.Icon {
+                visible: btnControl.iconName.length > 0
+                source: btnControl.iconName
+                isMask: true
+                color: !btnControl.enabled ? root.textMuted : btnControl.iconColor
+                Layout.preferredWidth: 13
+                Layout.preferredHeight: 13
+                Layout.alignment: Qt.AlignVCenter
             }
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
+            Text {
+                visible: btnControl.text.length > 0
+                Layout.fillWidth: btnControl.text.length > 0
+                text: btnControl.text
+                font.pixelSize: 12
+                font.weight: btnControl.highlighted ? Font.Bold : Font.Medium
+                color: {
+                    if (!btnControl.enabled) return root.textMuted
+                    return btnControl.highlighted ? "#060913" : root.textPrimary
+                }
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
+            Item { Layout.fillWidth: btnControl.text.length === 0 }
         }
     }
 
@@ -369,6 +390,7 @@ Window {
 
                 GlassButton {
                     text: root.isHindi ? "EN" : "हिन्दी"
+                    Accessible.name: root.isHindi ? "Switch to English" : "हिन्दी में बदलें"
                     implicitHeight: 28
                     leftPadding: 10
                     rightPadding: 10
@@ -377,6 +399,7 @@ Window {
 
                 GlassButton {
                     text: root.isHindi ? "API की" : "API Key"
+                    Accessible.name: root.isHindi ? "Cloud API Key settings" : "Cloud API Key settings"
                     implicitHeight: 28
                     leftPadding: 10
                     rightPadding: 10
@@ -384,7 +407,9 @@ Window {
                 }
 
                 GlassButton {
-                    text: "✕"
+                    iconName: "window-close"
+                    text: ""
+                    Accessible.name: root.isHindi ? "Ai साथी बंद करें" : "Close Ai साथी"
                     implicitWidth: 28
                     implicitHeight: 28
                     leftPadding: 0
@@ -476,7 +501,9 @@ Window {
                         }
 
                         GlassButton {
-                            text: "↻"
+                            iconName: "view-refresh"
+                            text: ""
+                            Accessible.name: root.isHindi ? "इंजन स्थिति ताज़ा करें" : "Refresh engine status"
                             implicitWidth: 26
                             implicitHeight: 24
                             leftPadding: 0
@@ -616,6 +643,7 @@ Window {
                                 rightPadding: 10
                                 hoverEnabled: true
                                 text: modelData
+                                Accessible.name: modelData
                                 onClicked: kaiBackend.submitMessage(modelData)
                                 background: Rectangle {
                                     radius: 13
@@ -707,7 +735,9 @@ Window {
                                         id: copyMsgBtn
                                         property bool copied: false
                                         visible: !model.streaming && model.text.length > 0
-                                        text: copied ? "✓" : "📋"
+                                        iconName: copied ? "dialog-ok-apply" : "edit-copy"
+                                        text: ""
+                                        Accessible.name: copied ? "Copied message" : "Copy message"
                                         implicitHeight: 20
                                         implicitWidth: 28
                                         leftPadding: 2
@@ -730,9 +760,11 @@ Window {
                                     GlassButton {
                                         visible: model.role === "assistant" && !model.streaming && model.text.length > 0
                                         enabled: !kaiBackend.ttsSpeaking
-                                        text: kaiBackend.ttsSpeaking ? "🔊..." : "🔊"
+                                        iconName: "audio-volume-high"
+                                        text: kaiBackend.ttsSpeaking ? "..." : ""
+                                        Accessible.name: root.isHindi ? "उत्तर बोलकर सुनें" : "Read response aloud"
                                         implicitHeight: 20
-                                        implicitWidth: 28
+                                        implicitWidth: kaiBackend.ttsSpeaking ? 36 : 28
                                         leftPadding: 2
                                         rightPadding: 2
                                         topPadding: 0
@@ -772,7 +804,8 @@ Window {
                                             topPadding: 2
                                             bottomPadding: 2
                                             hoverEnabled: true
-                                            text: "📄 " + (modelData.label || (modelData.filename + " · p." + modelData.page))
+                                            text: modelData.label || (modelData.filename + " · p." + modelData.page)
+                                            Accessible.name: "Open cited document " + text
                                             onClicked: kaiBackend.openRagSource(modelData.path || "")
                                             background: Rectangle {
                                                 radius: 11
@@ -780,12 +813,22 @@ Window {
                                                 border.color: parent.hovered ? "#38BDF8" : "#5538BDF8"
                                                 border.width: 1
                                             }
-                                            contentItem: Text {
-                                                text: parent.text
-                                                color: "#BAE6FD"
-                                                font.pixelSize: 10
-                                                font.weight: Font.Medium
-                                                verticalAlignment: Text.AlignVCenter
+                                            contentItem: RowLayout {
+                                                spacing: 4
+                                                Kirigami.Icon {
+                                                    Layout.preferredWidth: 11
+                                                    Layout.preferredHeight: 11
+                                                    source: "text-x-generic"
+                                                    isMask: true
+                                                    color: "#BAE6FD"
+                                                }
+                                                Text {
+                                                    text: parent.parent.text
+                                                    color: "#BAE6FD"
+                                                    font.pixelSize: 10
+                                                    font.weight: Font.Medium
+                                                    verticalAlignment: Text.AlignVCenter
+                                                }
                                             }
                                         }
                                     }
@@ -993,7 +1036,9 @@ Window {
                                         anchors.top: parent.top
                                         anchors.right: parent.right
                                         anchors.margins: 4
-                                        text: copied ? "✓" : "📋"
+                                        iconName: copied ? "dialog-ok-apply" : "edit-copy"
+                                        text: ""
+                                        Accessible.name: copied ? "Copied command output" : "Copy command output"
                                         implicitWidth: 26
                                         implicitHeight: 22
                                         leftPadding: 0
@@ -1017,8 +1062,8 @@ Window {
                 }
             }
 
-            // Voice & RAG Mode Toggles ("Ask My Docs", Voice Lang, TTS Read-Aloud)
-            RowLayout {
+            // Voice, RAG & Study Mode Toggles ("Ask My Docs", "Study Mode", Voice Lang, TTS Read-Aloud)
+            Flow {
                 Layout.fillWidth: true
                 spacing: 6
 
@@ -1028,7 +1073,8 @@ Window {
                     leftPadding: 10
                     rightPadding: 10
                     hoverEnabled: true
-                    text: (kaiBackend.askMyDocs ? "✓ " : "") + (root.isHindi ? "मेरे दस्तावेज़ (RAG)" : "Ask My Docs")
+                    text: root.isHindi ? "मेरे दस्तावेज़ (RAG)" : "Ask My Docs"
+                    Accessible.name: text
                     onClicked: kaiBackend.setAskMyDocs(!kaiBackend.askMyDocs)
                     background: Rectangle {
                         radius: 13
@@ -1036,12 +1082,56 @@ Window {
                         border.color: kaiBackend.askMyDocs ? "#38BDF8" : root.cardBorder
                         border.width: 1
                     }
-                    contentItem: Text {
-                        text: askDocsBtn.text
-                        color: kaiBackend.askMyDocs ? (root.isLight ? "#0369A1" : "#BAE6FD") : root.textSecondary
-                        font.pixelSize: 11
-                        font.weight: kaiBackend.askMyDocs ? Font.Bold : Font.Medium
-                        verticalAlignment: Text.AlignVCenter
+                    contentItem: RowLayout {
+                        spacing: 5
+                        Kirigami.Icon {
+                            Layout.preferredWidth: 12
+                            Layout.preferredHeight: 12
+                            source: kaiBackend.askMyDocs ? "dialog-ok-apply" : "document-open"
+                            isMask: true
+                            color: kaiBackend.askMyDocs ? (root.isLight ? "#0369A1" : "#BAE6FD") : root.textSecondary
+                        }
+                        Text {
+                            text: askDocsBtn.text
+                            color: kaiBackend.askMyDocs ? (root.isLight ? "#0369A1" : "#BAE6FD") : root.textSecondary
+                            font.pixelSize: 11
+                            font.weight: kaiBackend.askMyDocs ? Font.Bold : Font.Medium
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                }
+
+                Button {
+                    id: studyModeBtn
+                    implicitHeight: 26
+                    leftPadding: 10
+                    rightPadding: 10
+                    hoverEnabled: true
+                    text: root.isHindi ? "अध्ययन मोड" : "Study Mode"
+                    Accessible.name: root.isHindi ? "अध्ययन मोड (Socratic Tutor) बदलें" : "Toggle Study Mode (Offline Socratic Tutor)"
+                    onClicked: kaiBackend.setStudyMode(!kaiBackend.studyMode)
+                    background: Rectangle {
+                        radius: 13
+                        color: kaiBackend.studyMode ? "#33FF9933" : (studyModeBtn.hovered ? (root.isLight ? "#180F172A" : "#22FFFFFF") : root.cardSurface)
+                        border.color: kaiBackend.studyMode ? root.accentColor : root.cardBorder
+                        border.width: 1
+                    }
+                    contentItem: RowLayout {
+                        spacing: 5
+                        Kirigami.Icon {
+                            Layout.preferredWidth: 12
+                            Layout.preferredHeight: 12
+                            source: "help-contents"
+                            isMask: true
+                            color: kaiBackend.studyMode ? (root.isLight ? "#9A3412" : "#FFBD73") : root.textSecondary
+                        }
+                        Text {
+                            text: studyModeBtn.text
+                            color: kaiBackend.studyMode ? (root.isLight ? "#9A3412" : "#FFBD73") : root.textSecondary
+                            font.pixelSize: 11
+                            font.weight: kaiBackend.studyMode ? Font.Bold : Font.Medium
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                 }
 
@@ -1051,7 +1141,8 @@ Window {
                     leftPadding: 10
                     rightPadding: 10
                     hoverEnabled: true
-                    text: (kaiBackend.ttsAutoRead ? "🔊 " : "🔇 ") + (root.isHindi ? "बोलकर सुनें" : "Read Aloud")
+                    text: root.isHindi ? "बोलकर सुनें" : "Read Aloud"
+                    Accessible.name: text
                     onClicked: kaiBackend.setTtsAutoRead(!kaiBackend.ttsAutoRead)
                     background: Rectangle {
                         radius: 13
@@ -1059,16 +1150,24 @@ Window {
                         border.color: kaiBackend.ttsAutoRead ? "#22C55E" : root.cardBorder
                         border.width: 1
                     }
-                    contentItem: Text {
-                        text: ttsToggleBtn.text
-                        color: kaiBackend.ttsAutoRead ? (root.isLight ? "#15803D" : "#BBF7D0") : root.textSecondary
-                        font.pixelSize: 11
-                        font.weight: kaiBackend.ttsAutoRead ? Font.Bold : Font.Medium
-                        verticalAlignment: Text.AlignVCenter
+                    contentItem: RowLayout {
+                        spacing: 5
+                        Kirigami.Icon {
+                            Layout.preferredWidth: 12
+                            Layout.preferredHeight: 12
+                            source: kaiBackend.ttsAutoRead ? "audio-volume-high" : "audio-volume-muted"
+                            isMask: true
+                            color: kaiBackend.ttsAutoRead ? (root.isLight ? "#15803D" : "#BBF7D0") : root.textSecondary
+                        }
+                        Text {
+                            text: ttsToggleBtn.text
+                            color: kaiBackend.ttsAutoRead ? (root.isLight ? "#15803D" : "#BBF7D0") : root.textSecondary
+                            font.pixelSize: 11
+                            font.weight: kaiBackend.ttsAutoRead ? Font.Bold : Font.Medium
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                 }
-
-                Item { Layout.fillWidth: true }
 
                 Button {
                     id: voiceLangBtn
@@ -1076,7 +1175,8 @@ Window {
                     leftPadding: 9
                     rightPadding: 9
                     hoverEnabled: true
-                    text: "🌐 " + kaiBackend.voiceLang.toUpperCase()
+                    text: kaiBackend.voiceLang.toUpperCase()
+                    Accessible.name: "Cycle voice recognition language (" + text + ")"
                     onClicked: kaiBackend.cycleVoiceLang()
                     background: Rectangle {
                         radius: 13
@@ -1084,12 +1184,22 @@ Window {
                         border.color: root.cardBorder
                         border.width: 1
                     }
-                    contentItem: Text {
-                        text: voiceLangBtn.text
-                        color: root.textSecondary
-                        font.pixelSize: 10
-                        font.weight: Font.Medium
-                        verticalAlignment: Text.AlignVCenter
+                    contentItem: RowLayout {
+                        spacing: 5
+                        Kirigami.Icon {
+                            Layout.preferredWidth: 12
+                            Layout.preferredHeight: 12
+                            source: "preferences-desktop-locale"
+                            isMask: true
+                            color: root.textSecondary
+                        }
+                        Text {
+                            text: voiceLangBtn.text
+                            color: root.textSecondary
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                 }
             }
@@ -1118,6 +1228,7 @@ Window {
 
                     Repeater {
                         model: [
+                            "/study",
                             "/health",
                             "/glass status",
                             "/win11",
@@ -1145,6 +1256,7 @@ Window {
                             rightPadding: 10
                             hoverEnabled: true
                             text: modelData
+                            Accessible.name: "Quick command " + modelData
                             onClicked: {
                                 if (modelData !== "/scan" && modelData !== "/convert") {
                                     kaiBackend.submitMessage(modelData)
@@ -1222,7 +1334,9 @@ Window {
 
                     GlassButton {
                         visible: !kaiBackend.voiceRecording && !kaiBackend.voiceBusy
-                        text: "✕"
+                        iconName: "window-close"
+                        text: ""
+                        Accessible.name: "Dismiss voice transcript"
                         implicitWidth: 24
                         implicitHeight: 22
                         leftPadding: 0
@@ -1253,8 +1367,15 @@ Window {
                             id: docRow
                             anchors.centerIn: parent
                             spacing: 5
+                            Kirigami.Icon {
+                                Layout.preferredWidth: 12
+                                Layout.preferredHeight: 12
+                                source: "text-x-generic"
+                                isMask: true
+                                color: root.isLight ? "#0369A1" : "#BAE6FD"
+                            }
                             Text {
-                                text: "📄 " + (modelData.name || "doc")
+                                text: modelData.name || "doc"
                                 color: root.isLight ? "#0369A1" : "#BAE6FD"
                                 font.pixelSize: 11
                                 font.weight: Font.Medium
@@ -1263,12 +1384,16 @@ Window {
                                 width: 14
                                 height: 14
                                 cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Remove attached document " + (modelData.name || "doc")
                                 onClicked: kaiBackend.removeAttachedDoc(modelData.path || "")
-                                Text {
+                                Kirigami.Icon {
                                     anchors.centerIn: parent
-                                    text: "✕"
+                                    width: 10
+                                    height: 10
+                                    source: "window-close"
+                                    isMask: true
                                     color: root.isLight ? "#0369A1" : "#BAE6FD"
-                                    font.pixelSize: 10
                                 }
                             }
                         }
@@ -1301,7 +1426,9 @@ Window {
                     }
 
                     GlassButton {
-                        text: "✕"
+                        iconName: "window-close"
+                        text: ""
+                        Accessible.name: "Clear attached context"
                         implicitWidth: 24
                         implicitHeight: 22
                         leftPadding: 0
@@ -1335,6 +1462,8 @@ Window {
                         height: 30
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.MenuItem
+                        Accessible.name: (modelData.label || "") + " " + (modelData.desc || "")
                         onEntered: root.suggestIndex = index
                         onClicked: root.applySuggestion(index)
 
@@ -1351,6 +1480,14 @@ Window {
                             anchors.leftMargin: 8
                             anchors.rightMargin: 8
                             spacing: 8
+                            Kirigami.Icon {
+                                visible: (modelData.icon || "").length > 0
+                                Layout.preferredWidth: 13
+                                Layout.preferredHeight: 13
+                                source: modelData.icon || ""
+                                isMask: true
+                                color: root.textSecondary
+                            }
                             Text {
                                 text: modelData.label || ""
                                 color: root.textPrimary
@@ -1386,6 +1523,7 @@ Window {
 
                     TextArea {
                         id: promptInput
+                        Accessible.name: root.isHindi ? "Ai साथी को संदेश लिखें" : "Message Ai साथी"
                         placeholderText: root.isHindi
                             ? "संदेश लिखें, `@` से फ़ाइल या `/` से कमांड चुनें..."
                             : "Ask Ai साथी, type `@` for docs or `/` for commands..."
@@ -1440,10 +1578,13 @@ Window {
                     hoverEnabled: true
                     enabled: !kaiBackend.voiceBusy && !kaiBackend.chatBusy
                     text: kaiBackend.voiceRecording
-                          ? (root.isHindi ? "⏹ रोकें" : "⏹ Stop")
+                          ? (root.isHindi ? "रोकें" : "Stop")
                           : (kaiBackend.voiceBusy
                              ? (root.isHindi ? "लिख रहा..." : "STT...")
-                             : (root.isHindi ? "🎙 बोलें" : "🎙 Mic"))
+                             : (root.isHindi ? "बोलें" : "Mic"))
+                    Accessible.name: kaiBackend.voiceRecording
+                        ? (root.isHindi ? "वॉइस रिकॉर्डिंग रोकें" : "Stop voice recording")
+                        : (root.isHindi ? "पुश-टू-टॉक वॉइस इनपुट" : "Push to talk microphone")
                     onClicked: kaiBackend.toggleVoiceRecording()
                     background: Rectangle {
                         radius: 9
@@ -1453,13 +1594,23 @@ Window {
                         border.color: kaiBackend.voiceRecording ? "#FCA5A5" : root.cardBorder
                         border.width: 1
                     }
-                    contentItem: Text {
-                        text: pttBtn.text
-                        font.pixelSize: 12
-                        font.weight: kaiBackend.voiceRecording ? Font.Bold : Font.Medium
-                        color: !pttBtn.enabled ? root.textMuted : (kaiBackend.voiceRecording ? "#FFFFFF" : root.textPrimary)
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                    contentItem: RowLayout {
+                        spacing: 5
+                        Kirigami.Icon {
+                            Layout.preferredWidth: 13
+                            Layout.preferredHeight: 13
+                            source: kaiBackend.voiceRecording ? "media-playback-stop" : "microphone-sensitivity-high"
+                            isMask: true
+                            color: !pttBtn.enabled ? root.textMuted : (kaiBackend.voiceRecording ? "#FFFFFF" : root.textPrimary)
+                        }
+                        Text {
+                            text: pttBtn.text
+                            font.pixelSize: 12
+                            font.weight: kaiBackend.voiceRecording ? Font.Bold : Font.Medium
+                            color: !pttBtn.enabled ? root.textMuted : (kaiBackend.voiceRecording ? "#FFFFFF" : root.textPrimary)
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
                     }
                 }
 
@@ -1539,7 +1690,9 @@ Window {
                         font.weight: Font.Bold
                     }
                     GlassButton {
-                        text: "✕"
+                        iconName: "window-close"
+                        text: ""
+                        Accessible.name: "Close API key modal"
                         implicitWidth: 26
                         implicitHeight: 26
                         leftPadding: 0
@@ -1561,6 +1714,7 @@ Window {
                 ComboBox {
                     id: providerBox
                     Layout.fillWidth: true
+                    Accessible.name: "Cloud AI Provider"
                     model: ["openai", "groq", "gemini", "custom"]
                     background: Rectangle {
                         radius: 8
@@ -1580,6 +1734,7 @@ Window {
                         width: providerBox.width
                         height: 32
                         highlighted: providerBox.highlightedIndex === index
+                        Accessible.name: modelData
                         contentItem: Text {
                             text: modelData
                             color: highlighted ? root.accentColor : root.textPrimary
@@ -1617,6 +1772,7 @@ Window {
                     TextField {
                         id: baseUrlInput
                         Layout.fillWidth: true
+                        Accessible.name: "Custom API Base URL"
                         implicitHeight: 34
                         leftPadding: 10
                         rightPadding: 10
@@ -1634,6 +1790,7 @@ Window {
                     TextField {
                         id: cloudModelInput
                         Layout.preferredWidth: 120
+                        Accessible.name: "Custom Cloud Model ID"
                         implicitHeight: 34
                         leftPadding: 10
                         rightPadding: 10
@@ -1656,6 +1813,7 @@ Window {
                     TextField {
                         id: apiKeyInput
                         Layout.fillWidth: true
+                        Accessible.name: "Cloud API Key"
                         implicitHeight: 34
                         leftPadding: 10
                         rightPadding: 10

@@ -717,6 +717,21 @@ class V090OfflineUnitTests(unittest.TestCase):
                 self.assertTrue(kai_b.isHindi)
                 kai_b.setHindi(False)
                 self.assertEqual(cc_mod.read_appearance_prefs()["language"], "en")
+
+                # Verify Study Mode (Jane Street Socratic Tutor) KV-cache byte-stable prefix & 0 MB idle
+                study_prompt = kai_mod.load_study_mode_prompt()
+                self.assertIn("Socratic Tutor (Study Mode)", study_prompt)
+                self.assertNotIn("kv_cache_prefix_invariant", study_prompt)
+                p_no_rag = kai_mod._build_system_prompt(False, {}, has_rag_sources=False, study_mode=True, study_prompt=study_prompt)
+                p_with_rag = kai_mod._build_system_prompt(True, {"health_report": {}}, has_rag_sources=True, study_mode=True, study_prompt=study_prompt)
+                self.assertTrue(p_no_rag.startswith(study_prompt))
+                self.assertTrue(p_with_rag.startswith(study_prompt))
+                self.assertEqual(p_no_rag[: len(study_prompt)], p_with_rag[: len(study_prompt)])
+                self.assertFalse(kai_b.studyMode)
+                kai_b.submitMessage("/study on")
+                self.assertTrue(kai_b.studyMode)
+                kai_b.submitMessage("/study off")
+                self.assertFalse(kai_b.studyMode)
             finally:
                 if old_home is not None:
                     os.environ["HOME"] = old_home

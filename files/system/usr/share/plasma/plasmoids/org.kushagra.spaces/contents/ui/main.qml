@@ -71,6 +71,8 @@ PlasmoidItem {
                 Layout.preferredHeight: 24
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
+                Accessible.role: Accessible.Button
+                Accessible.name: "Switch to Space " + (index + 1)
                 onClicked: root.runDetached(
                     "/usr/bin/dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.setCurrentDesktop int32:" + (index + 1)
                 )
@@ -113,6 +115,8 @@ PlasmoidItem {
             Layout.preferredHeight: 24
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Add virtual desktop space"
             onClicked: root.runDetached(
                 "/usr/bin/dbus-send --session --type=method_call --dest=org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager.createDesktop uint32:" + virtualDesktopInfo.numberOfDesktops + " string:\"Space " + (virtualDesktopInfo.numberOfDesktops + 1) + "\""
             )

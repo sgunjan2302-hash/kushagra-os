@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
 
 Window {
     id: root
@@ -31,6 +32,7 @@ Window {
 
     component GlassButton: Button {
         id: btn
+        Accessible.name: btn.text
         implicitWidth: Math.max(64, btnLabel.implicitWidth + leftPadding + rightPadding)
         implicitHeight: 40
         leftPadding: 16
@@ -63,6 +65,7 @@ Window {
 
     component GlassCheckBox: CheckBox {
         id: cb
+        Accessible.name: cb.text
         spacing: 12
         font.pixelSize: 13
 
@@ -481,8 +484,20 @@ Window {
                                             Rectangle {
                                                 visible: modelData.isLiveMedia
                                                 radius: 6; color: "#44EF4444"; border.color: "#EF4444"
-                                                implicitWidth: liveLockLbl.implicitWidth + 14; implicitHeight: 24
-                                                Text { id: liveLockLbl; anchors.centerIn: parent; text: "🔒 " + modelData.lockedReason; color: "#FCA5A5"; font.pixelSize: 11; font.weight: Font.Bold }
+                                                implicitWidth: liveLockRow.implicitWidth + 14; implicitHeight: 24
+                                                RowLayout {
+                                                    id: liveLockRow
+                                                    anchors.centerIn: parent
+                                                    spacing: 4
+                                                    Kirigami.Icon {
+                                                        Layout.preferredWidth: 12
+                                                        Layout.preferredHeight: 12
+                                                        source: "lock"
+                                                        isMask: true
+                                                        color: "#FCA5A5"
+                                                    }
+                                                    Text { id: liveLockLbl; text: modelData.lockedReason; color: "#FCA5A5"; font.pixelSize: 11; font.weight: Font.Bold }
+                                                }
                                             }
                                         }
 
@@ -507,17 +522,21 @@ Window {
                                             }
                                         }
 
-                                        // Clickable Partition / Free-Space Cards
+                                        // Clickable Partition / Free-Space List Rows
                                         Repeater {
                                             model: modelData.segments || []
-                                            delegate: Rectangle {
+                                            delegate: Item {
                                                 Layout.fillWidth: true
                                                 height: 54
-                                                radius: 10
                                                 property bool isSelected: root.selectedTarget !== null && root.selectedTarget.id === modelData.id
-                                                color: isSelected ? "#26FF9933" : (modelData.selectable ? "#14FFFFFF" : "#0AFFFFFF")
-                                                border.color: isSelected ? "#FF9933" : (modelData.isLocked ? "#22FFFFFF" : "#33FFFFFF")
-                                                border.width: isSelected ? 2 : 1
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    radius: 10
+                                                    color: isSelected ? "#26FF9933" : (modelData.selectable ? "#14FFFFFF" : "#0AFFFFFF")
+                                                    border.color: isSelected ? "#FF9933" : "transparent"
+                                                    border.width: isSelected ? 2 : 0
+                                                }
 
                                                 RowLayout {
                                                     anchors.fill: parent
@@ -539,15 +558,27 @@ Window {
                                                             color: modelData.selectable ? "#FFFFFF" : "#94A3B8"
                                                             font.pixelSize: 13; font.weight: Font.Medium
                                                         }
-                                                        Text {
+                                                        RowLayout {
                                                             Layout.fillWidth: true
-                                                            elide: Text.ElideRight
-                                                            text: (modelData.isLocked ? "🔒 " : (modelData.recommended ? "★ " : "• "))
-                                                                  + modelData.badgeText
-                                                                  + (modelData.fstype && modelData.fstype !== "free" ? (" (" + modelData.fstype + ")") : "")
-                                                                  + (modelData.isEsp && modelData.espFreeMib !== null && modelData.espFreeMib !== undefined ? (" · " + modelData.espFreeMib + " MiB free") : "")
-                                                            color: modelData.recommended ? "#4ADE80" : (modelData.isEsp && modelData.espLowSpace ? "#FBBF24" : "#94A3B8")
-                                                            font.pixelSize: 11
+                                                            spacing: 4
+                                                            Kirigami.Icon {
+                                                                visible: modelData.isLocked || modelData.recommended
+                                                                Layout.preferredWidth: 11
+                                                                Layout.preferredHeight: 11
+                                                                source: modelData.isLocked ? "lock" : "favorite"
+                                                                isMask: true
+                                                                color: modelData.recommended ? "#4ADE80" : "#94A3B8"
+                                                            }
+                                                            Text {
+                                                                Layout.fillWidth: true
+                                                                elide: Text.ElideRight
+                                                                text: ((modelData.isLocked || modelData.recommended) ? "" : "• ")
+                                                                      + modelData.badgeText
+                                                                      + (modelData.fstype && modelData.fstype !== "free" ? (" (" + modelData.fstype + ")") : "")
+                                                                      + (modelData.isEsp && modelData.espFreeMib !== null && modelData.espFreeMib !== undefined ? (" · " + modelData.espFreeMib + " MiB free") : "")
+                                                                color: modelData.recommended ? "#4ADE80" : (modelData.isEsp && modelData.espLowSpace ? "#FBBF24" : "#94A3B8")
+                                                                font.pixelSize: 11
+                                                            }
                                                         }
                                                     }
 
@@ -562,6 +593,8 @@ Window {
                                                     anchors.fill: parent
                                                     enabled: modelData.selectable
                                                     cursorShape: modelData.selectable ? Qt.PointingHandCursor : Qt.ForbiddenCursor
+                                                    Accessible.role: Accessible.Button
+                                                    Accessible.name: (modelData.displayName || "Partition") + " " + (modelData.sizeLabel || "") + (modelData.isLocked ? " locked" : "")
                                                     onClicked: {
                                                         root.selectedTarget = modelData
                                                         root.confirmChecked = false
@@ -569,6 +602,44 @@ Window {
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                            }
+
+                            // Explicit Empty / Scanning State for Drive List
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: emptyDiskCol.implicitHeight + 32
+                                visible: installerBackend.disks.length === 0
+                                radius: 14
+                                color: "#12FFFFFF"
+                                border.color: "#26FFFFFF"
+
+                                ColumnLayout {
+                                    id: emptyDiskCol
+                                    anchors.centerIn: parent
+                                    width: parent.width - 48
+                                    spacing: 10
+                                    Text {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.WordWrap
+                                        color: "#FFFFFF"
+                                        font.pixelSize: 14
+                                        font.weight: Font.Bold
+                                        text: installerBackend.scanning
+                                            ? (isHindi ? "स्टोरेज ड्राइव स्कैन किए जा रहे हैं..." : "Scanning storage drives...")
+                                            : (isHindi ? "कोई उपयुक्त स्टोरेज ड्राइव नहीं मिली" : "No eligible storage drives detected")
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.WordWrap
+                                        color: "#94A3B8"
+                                        font.pixelSize: 12
+                                        text: installerBackend.scanning
+                                            ? (isHindi ? "कृपया प्रतीक्षा करें..." : "Checking internal NVMe/SATA disks and Windows partitions...")
+                                            : (isHindi ? "ड्राइव दोबारा जांचने के लिए 'रीफ्रेश ड्राइव' दबाएं।" : "Ensure an internal disk is attached and click Refresh Drives.")
                                     }
                                 }
                             }
@@ -792,6 +863,7 @@ Window {
                             anchors.margins: 8
                             TextArea {
                                 readOnly: true
+                                Accessible.name: isHindi ? "इंस्टॉलेशन लॉग आउटपुट" : "Installation log output"
                                 text: installerBackend.installLogsText
                                 color: "#CBD5E1"
                                 font.family: "monospace"

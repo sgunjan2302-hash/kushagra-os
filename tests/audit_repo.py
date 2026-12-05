@@ -122,12 +122,17 @@ lf_targets = (
     + glob.glob('files/system/usr/share/kushagra-os/kai/*.qml')
     + glob.glob('files/system/usr/share/kushagra-os/control-center/*.py')
     + glob.glob('files/system/usr/share/kushagra-os/control-center/*.qml')
+    + glob.glob('files/system/usr/share/plasma/plasmoids/*/contents/ui/*.qml')
     + glob.glob('files/system/usr/share/kushagra-os/layouts/*.js')
     + glob.glob('files/system/usr/share/color-schemes/*.colors')
     + glob.glob('files/system/etc/skel/.config/panel-colorizer/presets/*/settings.json')
     + glob.glob('files/system/usr/share/wallpapers/Kushagra*/metadata.json')
     + glob.glob('files/system/usr/share/wallpapers/Kushagra*/contents/images/*.svg')
     + [
+        'DESIGN.md',
+        '.agents/rules/kushagra-architecture.md',
+        '.gemini/skills/socratic-tutor/SKILL.md',
+        'files/system/usr/share/kushagra-os/kai/modes/socratic-tutor.md',
         'files/system/usr/libexec/kushagra-podman-compat-bin/podman',
         'files/system/etc/distrobox/distrobox.conf',
         'files/system/etc/fonts/conf.d/65-kushagra-typography.conf',
@@ -2082,5 +2087,242 @@ try:
         record('v0.9.0 (v1.0-RC) UX, Control Center, Option 5 AI Tuning & Distrobox Compat Contract', 'FAIL', f'recipes={has_v9_recipes}, ux={has_v9_ux}, cc={has_v9_cc}, ai={has_v9_ai}, compat={has_v9_compat}, gates={has_v9_gates}, shell_true={v9_shell_true}')
 except Exception as e:
     record('v0.9.0 (v1.0-RC) UX, Control Center, Option 5 AI Tuning & Distrobox Compat Contract', 'FAIL', str(e))
+
+# 32. v1.0 DESIGN.md, Offline Study Mode (Socratic Tutor), Config Protection & Static QML Quality/A11y Audit
+try:
+    design_md = open('DESIGN.md', 'r', encoding='utf-8').read()
+    arch_md = open('.agents/rules/kushagra-architecture.md', 'r', encoding='utf-8').read()
+    skill_md = open('.gemini/skills/socratic-tutor/SKILL.md', 'r', encoding='utf-8').read()
+    mode_md = open('files/system/usr/share/kushagra-os/kai/modes/socratic-tutor.md', 'r', encoding='utf-8').read()
+    kai_py_v10 = open('files/system/usr/share/kushagra-os/kai/main.py', 'r', encoding='utf-8').read()
+    kai_qml_v10 = open('files/system/usr/share/kushagra-os/kai/Main.qml', 'r', encoding='utf-8').read()
+    tuning_v10 = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
+
+    has_design_doc = all(tok in design_md for tok in [
+        'Mica', '94', '95%', '80%', '85%', 'APCA', '80',
+        '100×100', 'r=22.5', 's=0.6', 'क',
+        'Inter', 'Noto Sans Devanagari', '1.45', '1.6',
+        'Kirigami.Units', 'Breeze', 'Union',
+    ])
+    has_arch_refs = (
+        'DESIGN.md' in arch_md
+        and 'config-protection' in arch_md
+        and '--no-verify' in arch_md
+        and 'tests/audit_repo.py' in arch_md
+        and 'tests/check_bash.sh' in arch_md
+    )
+    has_socratic_mode = (
+        'name: "socratic-tutor"' in skill_md
+        and 'Socratic Tutor' in skill_md
+        and 'MIT' in mode_md
+        and 'Study Mode' in mode_md
+        and 'kv_cache_prefix_invariant: true' in mode_md
+        and 'load_study_mode_prompt' in kai_py_v10
+        and 'socratic-tutor.md' in kai_py_v10
+        and '/usr/share/kushagra-os/kai/modes/socratic-tutor.md' in tuning_v10
+        and 'studyMode' in kai_qml_v10
+        and 'Study Mode' in kai_qml_v10
+    )
+
+    def _strip_qml_comments(src):
+        out, i, n, in_str = [], 0, len(src), None
+        while i < n:
+            ch = src[i]
+            if in_str:
+                out.append(ch)
+                if ch == '\\' and i + 1 < n:
+                    out.append(src[i + 1])
+                    i += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+                i += 1
+            elif ch in ('"', "'"):
+                in_str = ch
+                out.append(ch)
+                i += 1
+            elif src[i:i+2] == '//':
+                while i < n and src[i] != '\n':
+                    i += 1
+            elif src[i:i+2] == '/*':
+                i += 2
+                while i < n and src[i:i+2] != '*/':
+                    if src[i] == '\n':
+                        out.append('\n')
+                    i += 1
+                i += 2
+            else:
+                out.append(ch)
+                i += 1
+        return ''.join(out)
+
+    def _parse_qml_blocks(code):
+        blocks, stack, i, n, in_str, line = [], [], 0, len(code), None, 1
+        while i < n:
+            ch = code[i]
+            if ch == '\n':
+                line += 1
+            if in_str:
+                if ch == '\\' and i + 1 < n:
+                    if code[i+1] == '\n':
+                        line += 1
+                    i += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+                i += 1
+                continue
+            if ch in ('"', "'"):
+                in_str = ch
+                i += 1
+                continue
+            if ch == '{':
+                prefix = code[max(0, i - 80):i].rstrip()
+                m = re.search(r'(?:component\s+\w+\s*:\s*)?([A-Za-z_][A-Za-z0-9_.]*)\s*$', prefix)
+                is_js = bool(re.search(r'(?:\)|=>|:|=|\belse|\btry|\bcatch|\bfinally)\s*$', prefix))
+                tname = None if is_js else (m.group(1) if m else None)
+                cm = re.search(r'component\s+(\w+)\s*:\s*[A-Za-z_][A-Za-z0-9_.]*\s*$', prefix)
+                blk = {'type': tname, 'comp_def': cm.group(1) if cm else None, 'start_line': line, 'start': i, 'end': -1, 'children': []}
+                if stack:
+                    stack[-1]['children'].append(blk)
+                stack.append(blk)
+                blocks.append(blk)
+            elif ch == '}':
+                if stack:
+                    stack.pop()['end'] = i
+            i += 1
+        return blocks
+
+    def _top_props(clean_src, blk):
+        chars = list(clean_src[blk['start'] + 1:blk['end']])
+        depth, s_in, top_chars, k = 0, None, [], 0
+        while k < len(chars):
+            c = chars[k]
+            if s_in:
+                top_chars.append(c)
+                if c == '\\' and k + 1 < len(chars):
+                    top_chars.append(chars[k + 1])
+                    k += 2
+                    continue
+                if c == s_in:
+                    s_in = None
+            elif c in ('"', "'"):
+                s_in = c
+                top_chars.append(c)
+            elif c == '{':
+                depth += 1
+            elif c == '}':
+                depth -= 1
+            elif depth == 0:
+                top_chars.append(c)
+            k += 1
+        return ''.join(top_chars)
+
+    qml_emoji_re = re.compile(r'[\U0001F300-\U0001FAFF\u23e9-\u23fa\u2699\u26a0\u26a1\u25d0\u2726\u2728]')
+    interactive_qml_types = {
+        'Button', 'GlassButton', 'ItemDelegate', 'Switch', 'GlassSwitch',
+        'CheckBox', 'GlassCheckBox', 'ComboBox', 'TextField', 'TextArea', 'MouseArea',
+    }
+    qml_files = sorted(glob.glob('files/system/**/*.qml', recursive=True))
+    qml_emoji_hits = []
+    qml_missing_acc = []
+    qml_triple_cards = []
+    qml_missing_states = []
+
+    for qpath in qml_files:
+        qraw = open(qpath, 'r', encoding='utf-8').read()
+        qclean = _strip_qml_comments(qraw)
+        rel_q = qpath.replace('\\', '/')
+
+        # Rule 1: No raw emoji icons instead of Kirigami.Icon
+        for lno, ln in enumerate(qclean.splitlines(), 1):
+            if qml_emoji_re.search(ln):
+                qml_emoji_hits.append(f'{rel_q}:{lno}')
+
+        # Rule 2 & 3: Accessible.name on interactive controls & zero triple-nested cards
+        blocks = _parse_qml_blocks(qclean)
+        comp_with_acc = {
+            b['comp_def'] for b in blocks
+            if b['comp_def'] and b['end'] > b['start'] and 'Accessible.name' in qclean[b['start']:b['end'] + 1]
+        }
+        for b in blocks:
+            t = b['type']
+            if t not in interactive_qml_types or b['comp_def'] or b['end'] <= b['start']:
+                continue
+            body = qclean[b['start'] + 1:b['end']]
+            if t == 'MouseArea' and 'onClicked' not in body:
+                continue
+            has_acc = 'Accessible.name' in body
+            if not has_acc and t in comp_with_acc and not re.search(r'(?<!\.)\btext\s*:\s*""', body):
+                has_acc = True
+            if not has_acc:
+                qml_missing_acc.append(f'{rel_q}:{b["start_line"]}({t})')
+
+        def _is_card_block(blk, parent_type):
+            t = blk['type']
+            if t == 'Kirigami.Card':
+                return True
+            if t not in ('Rectangle', 'Kirigami.ShadowedRectangle') or blk['end'] <= blk['start']:
+                return False
+            if parent_type in ('Window', 'ApplicationWindow', 'PlasmoidItem', None):
+                return False
+            tp = _top_props(qclean, blk)
+            if re.search(r'\bid\s*:\s*(glassFrame|glassCard)\b', tp) or 'z: 20' in tp:
+                return False
+            hm = re.search(r'\b(?:implicitHeight|height)\s*:\s*(\d+(?:\.\d+)?)\b', tp)
+            wm = re.search(r'\b(?:implicitWidth|width)\s*:\s*(\d+(?:\.\d+)?)\b', tp)
+            if (hm and float(hm.group(1)) <= 36) or (wm and float(wm.group(1)) <= 48):
+                return False
+            has_frame = ('border.' in tp) or (t == 'Kirigami.ShadowedRectangle')
+            has_layout = any(c['type'] in ('ColumnLayout', 'RowLayout', 'GridLayout', 'ListView', 'ScrollView', 'Flow') for c in blk['children'])
+            return has_frame and has_layout
+
+        def _walk_cards(blk, parent_type, chain):
+            is_c = _is_card_block(blk, parent_type)
+            nxt = chain + ([f'{blk["type"]}@{blk["start_line"]}'] if is_c else [])
+            if is_c and len(nxt) >= 3:
+                qml_triple_cards.append(f'{rel_q}:{"->".join(nxt)}')
+            for ch in blk['children']:
+                _walk_cards(ch, blk['type'], nxt)
+
+        roots = [b for b in blocks if not any(b in p['children'] for p in blocks)]
+        for r in roots:
+            _walk_cards(r, None, [])
+
+        # Rule 4: Dynamic views / backend-driven apps must handle empty & error states
+        has_dynamic_list = any(
+            b['type'] in ('ListView', 'GridView')
+            and not re.search(r'\bmodel\s*:\s*(?:root\.navItems|\d+|\[)', _top_props(qclean, b))
+            and 'delegateModel' not in _top_props(qclean, b)
+            for b in blocks if b['end'] > b['start']
+        ) or bool(re.search(r'\bmodel\s*:\s*(?:installerBackend|oobeBackend|controlBackend|kaiBackend)\.', qclean))
+        if has_dynamic_list:
+            has_empty_state = any(tok in qclean for tok in ['.length === 0', 'count === 0', '.length > 0', 'placeholderText'])
+            if not has_empty_state:
+                qml_missing_states.append(f'{rel_q}:empty-state')
+        if rel_q.endswith('/Main.qml'):
+            has_error_state = any(tok in qclean for tok in ['Error', 'statusLevel', 'cardOk', 'notice', 'offline'])
+            if not has_error_state:
+                qml_missing_states.append(f'{rel_q}:error-state')
+
+    if (
+        has_design_doc and has_arch_refs and has_socratic_mode
+        and qml_files and not qml_emoji_hits and not qml_missing_acc
+        and not qml_triple_cards and not qml_missing_states
+    ):
+        record(
+            'v1.0 DESIGN.md, Study Mode (Socratic Tutor), Config Protection & QML Quality/A11y Contract',
+            'PASS',
+            f'DESIGN.md, ECC config-protection, byte-stable Study Mode & {len(qml_files)} QML files (0 emoji icons, 0 missing Accessible.name, 0 triple-nested cards, empty/error states) verified',
+        )
+    else:
+        record(
+            'v1.0 DESIGN.md, Study Mode (Socratic Tutor), Config Protection & QML Quality/A11y Contract',
+            'FAIL',
+            f'design={has_design_doc}, arch={has_arch_refs}, socratic={has_socratic_mode}, '
+            f'emojis={qml_emoji_hits}, missing_acc={qml_missing_acc}, triple_cards={qml_triple_cards}, states={qml_missing_states}',
+        )
+except Exception as e:
+    record('v1.0 DESIGN.md, Study Mode (Socratic Tutor), Config Protection & QML Quality/A11y Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

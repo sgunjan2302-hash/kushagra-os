@@ -206,10 +206,12 @@ ApplicationWindow {
         footer: DialogButtonBox {
             Button {
                 text: root.t("Cancel", "रद्द करें")
+                Accessible.name: text
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
             Button {
                 text: root.t("Reboot to Windows Now", "अभी Windows पर रीबूट करें")
+                Accessible.name: text
                 highlighted: true
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
@@ -318,6 +320,7 @@ ApplicationWindow {
                         id: navBtn
                         width: sidebarList.width
                         highlighted: root.currentPage === index
+                        Accessible.name: modelData.title + ": " + modelData.subtitle
                         onClicked: {
                             root.currentPage = index
                         }
@@ -370,6 +373,7 @@ ApplicationWindow {
                     text: controlBackend.busy
                         ? root.t("Refreshing...", "ताज़ा हो रहा है...")
                         : root.t("Refresh All Probes", "सभी स्टेटस ताज़ा करें")
+                    Accessible.name: text
                     icon.name: "view-refresh"
                     enabled: !controlBackend.busy
                     onClicked: {
@@ -382,6 +386,7 @@ ApplicationWindow {
                     text: root.showOutputDrawer
                         ? root.t("Hide Command Log", "कमांड लॉग छुपाएं")
                         : root.t("Show Command Log", "कमांड लॉग देखें")
+                    Accessible.name: text
                     icon.name: "utilities-log-viewer"
                     onClicked: {
                         root.showOutputDrawer = !root.showOutputDrawer
@@ -466,6 +471,7 @@ ApplicationWindow {
 
                     Button {
                         text: root.isHindi ? "EN" : "हिन्दी"
+                        Accessible.name: root.isHindi ? "Switch interface to English" : "इंटरफ़ेस को हिन्दी में बदलें"
                         flat: false
                         onClicked: controlBackend.setHindi(!root.isHindi)
                     }
@@ -586,6 +592,7 @@ ApplicationWindow {
                                     highlighted: true
                                     enabled: !controlBackend.busy
                                     text: root.t("Apply Recommended Setup", "अनुशंसित सेटअप लागू करें")
+                                    Accessible.name: text
                                     onClicked: controlBackend.applyRecommendedProfile()
                                 }
                             }
@@ -642,17 +649,19 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: "Mac Glass"
+                                            Accessible.name: "Switch to Mac Glass UI mode"
                                             highlighted: root.uiMode === "mac-glass"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setUiMode("mac-glass")
                                         }
                                         Button {
                                             text: "Windows 11"
+                                            Accessible.name: "Switch to Windows 11 UI mode"
                                             highlighted: root.uiMode === "windows-11"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setUiMode("windows-11")
                                         }
-                                        Button { flat: true; text: "More →"; onClicked: root.currentPage = 1 }
+                                        Button { flat: true; text: "More →"; Accessible.name: "More Desktop and Glass settings"; onClicked: root.currentPage = 1 }
                                     }
                                 }
                             }
@@ -698,15 +707,17 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: controlBackend.uiStatus.reduce_transparency ? "Enable Glass" : "Reduce Transparency"
+                                            Accessible.name: text
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setReduceTransparency(!controlBackend.uiStatus.reduce_transparency)
                                         }
                                         Button {
                                             text: controlBackend.uiStatus.low_ram_mode ? "Standard RAM" : "Low-RAM Mode"
+                                            Accessible.name: text
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setLowRamMode(!controlBackend.uiStatus.low_ram_mode)
                                         }
-                                        Button { flat: true; text: "Customize →"; onClicked: root.currentPage = 1 }
+                                        Button { flat: true; text: "Customize →"; Accessible.name: "Customize Wallpapers and Accessibility"; onClicked: root.currentPage = 1 }
                                     }
                                 }
                             }
@@ -753,15 +764,17 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: "Unload Model"
+                                            Accessible.name: "Unload local K-AI model"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.unloadKaiModel()
                                         }
                                         Button {
                                             text: "AI Bench"
+                                            Accessible.name: "Run synthetic AI benchmark"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.runAiBenchmark(true)
                                         }
-                                        Button { flat: true; text: "Tune →"; onClicked: root.currentPage = 2 }
+                                        Button { flat: true; text: "Tune →"; Accessible.name: "Open K-AI tuning page"; onClicked: root.currentPage = 2 }
                                     }
                                 }
                             }
@@ -810,16 +823,18 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: "Open Bazaar"
+                                            Accessible.name: "Open Bazaar Flatpak Store"
                                             highlighted: true
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.launchBazaar()
                                         }
                                         Button {
                                             text: controlBackend.flathubStatus.unfiltered ? "Verified Only" : "Unfilter Flathub"
+                                            Accessible.name: text
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.toggleUnfilteredFlathub()
                                         }
-                                        Button { flat: true; text: "Details →"; onClicked: root.currentPage = 3 }
+                                        Button { flat: true; text: "Details →"; Accessible.name: "Open Apps and Flathub details"; onClicked: root.currentPage = 3 }
                                     }
                                 }
                             }
@@ -869,10 +884,11 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: "Launch Phone Mirror"
+                                            Accessible.name: "Launch Android Phone Mirror"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.launchPhoneMirror()
                                         }
-                                        Button { flat: true; text: "Continuity →"; onClicked: root.currentPage = 4 }
+                                        Button { flat: true; text: "Continuity →"; Accessible.name: "Open Phone and OTP Continuity settings"; onClicked: root.currentPage = 4 }
                                     }
                                 }
                             }
@@ -921,15 +937,17 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: "Run DPI Doctor"
+                                            Accessible.name: "Run India DPI Doctor diagnostics"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.runDpiDoctor()
                                         }
                                         Button {
                                             text: "Tally Setup"
+                                            Accessible.name: "Launch TallyPrime Bottles Setup"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.launchTallySetup()
                                         }
-                                        Button { flat: true; text: "Open →"; onClicked: root.currentPage = 5 }
+                                        Button { flat: true; text: "Open →"; Accessible.name: "Open India DPI and Tally page"; onClicked: root.currentPage = 5 }
                                     }
                                 }
                             }
@@ -979,10 +997,11 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: "Run Compat Self-Test"
+                                            Accessible.name: "Run Podman Distrobox compatibility self-test"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.testPodmanCompat()
                                         }
-                                        Button { flat: true; text: "Inspect →"; onClicked: root.currentPage = 6 }
+                                        Button { flat: true; text: "Inspect →"; Accessible.name: "Open Containers compatibility page"; onClicked: root.currentPage = 6 }
                                     }
                                 }
                             }
@@ -1032,6 +1051,7 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Button {
                                             text: "Run Health Check"
+                                            Accessible.name: "Run Kushagra OS System Health Check"
                                             highlighted: true
                                             enabled: !controlBackend.busy
                                             onClicked: {
@@ -1041,10 +1061,11 @@ ApplicationWindow {
                                         }
                                         Button {
                                             text: "Windows Dry-Run"
+                                            Accessible.name: "Test Windows BootNext reboot dry-run"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.rebootToWindows(false)
                                         }
-                                        Button { flat: true; text: "Viewer →"; onClicked: root.currentPage = 7 }
+                                        Button { flat: true; text: "Viewer →"; Accessible.name: "Open System and Health page"; onClicked: root.currentPage = 7 }
                                     }
                                 }
                             }
@@ -1102,6 +1123,7 @@ ApplicationWindow {
                                     Button {
                                         Layout.fillWidth: true
                                         text: "Mac Glass (mac-glass)"
+                                        Accessible.name: text
                                         icon.name: "computer-laptop"
                                         highlighted: root.uiMode === "mac-glass"
                                         enabled: !controlBackend.busy
@@ -1111,6 +1133,7 @@ ApplicationWindow {
                                     Button {
                                         Layout.fillWidth: true
                                         text: "Windows 11 (windows-11)"
+                                        Accessible.name: text
                                         icon.name: "preferences-desktop-display"
                                         highlighted: root.uiMode === "windows-11"
                                         enabled: !controlBackend.busy
@@ -1164,6 +1187,7 @@ ApplicationWindow {
                                             enabled: !controlBackend.busy
                                             highlighted: root.uiWallpaper === modelData.id
                                             text: modelData.name
+                                            Accessible.name: "Select wallpaper " + modelData.name
                                             onClicked: controlBackend.setWallpaper(modelData.id)
 
                                             contentItem: Rectangle {
@@ -1188,12 +1212,12 @@ ApplicationWindow {
                                                     radius: 9
                                                     color: "#CC0B1220"
 
-                                                    Label {
+                                                    Kirigami.Icon {
                                                         anchors.centerIn: parent
-                                                        text: "✓"
-                                                        font.family: "Inter"
-                                                        font.pixelSize: 11
-                                                        font.bold: true
+                                                        width: 12
+                                                        height: 12
+                                                        source: "dialog-ok-apply"
+                                                        isMask: true
                                                         color: "#F7F9FF"
                                                     }
                                                 }
@@ -1250,12 +1274,14 @@ ApplicationWindow {
                                         Label { text: "Mica Theme:"; font.family: "Inter"; font.weight: Font.Medium }
                                         Button {
                                             text: "Light Mica"
+                                            Accessible.name: "Select Light Mica theme"
                                             highlighted: root.uiMicaTheme === "light"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setMicaTheme("light")
                                         }
                                         Button {
                                             text: "Dark Mica"
+                                            Accessible.name: "Select Dark Mica theme"
                                             highlighted: root.uiMicaTheme === "dark"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setMicaTheme("dark")
@@ -1267,12 +1293,14 @@ ApplicationWindow {
                                         Label { text: "Glass Tint:"; font.family: "Inter"; font.weight: Font.Medium }
                                         Button {
                                             text: "Tinted"
+                                            Accessible.name: "Select Tinted Glass effect"
                                             highlighted: root.uiGlassTint === "tinted"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setGlassTint("tinted")
                                         }
                                         Button {
                                             text: "Clear"
+                                            Accessible.name: "Select Clear Glass effect"
                                             highlighted: root.uiGlassTint === "clear"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setGlassTint("clear")
@@ -1285,6 +1313,7 @@ ApplicationWindow {
                                 Switch {
                                     Layout.fillWidth: true
                                     text: "Reduce Transparency (disables KWin glass blur for sharp readability & battery)"
+                                    Accessible.name: text
                                     checked: Boolean(controlBackend.uiStatus.reduce_transparency)
                                     enabled: !controlBackend.busy
                                     onToggled: controlBackend.setReduceTransparency(checked)
@@ -1293,6 +1322,7 @@ ApplicationWindow {
                                 Switch {
                                     Layout.fillWidth: true
                                     text: "Increase Contrast 1px (Breeze high-contrast palette, opaque surfaces & 1px borders)"
+                                    Accessible.name: text
                                     checked: Boolean(controlBackend.uiStatus.high_contrast)
                                     enabled: !controlBackend.busy
                                     onToggled: controlBackend.setHighContrast(checked)
@@ -1301,6 +1331,7 @@ ApplicationWindow {
                                 Switch {
                                     Layout.fillWidth: true
                                     text: "Low-RAM Survival Mode (disables Baloo indexing, blur, halves animations)"
+                                    Accessible.name: text
                                     checked: Boolean(controlBackend.uiStatus.low_ram_mode)
                                     enabled: !controlBackend.busy
                                     onToggled: controlBackend.setLowRamMode(checked)
@@ -1309,6 +1340,7 @@ ApplicationWindow {
                                 Switch {
                                     Layout.fillWidth: true
                                     text: "KWin Zoom Magnifier (Meta+= / Meta+- / Meta+0)"
+                                    Accessible.name: text
                                     checked: Boolean(controlBackend.uiStatus.magnifier_enabled)
                                     enabled: !controlBackend.busy
                                     onToggled: controlBackend.setMagnifier(checked)
@@ -1317,6 +1349,7 @@ ApplicationWindow {
                                 Switch {
                                     Layout.fillWidth: true
                                     text: "AT-SPI2 Screen Reader (Orca + speech-dispatcher, Meta+Alt+S)"
+                                    Accessible.name: text
                                     checked: Boolean(controlBackend.uiStatus.screen_reader_enabled)
                                     enabled: !controlBackend.busy
                                     onToggled: controlBackend.setScreenReader(checked)
@@ -1406,26 +1439,31 @@ ApplicationWindow {
 
                                     Button {
                                         text: "Unload Local Model (0 MB)"
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.unloadKaiModel()
                                     }
                                     Button {
                                         text: "Run Synthetic AI Benchmark"
+                                        Accessible.name: text
                                         highlighted: true
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.runAiBenchmark(true)
                                     }
                                     Button {
                                         text: "Run Live Benchmark"
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.runAiBenchmark(false)
                                     }
                                     Button {
                                         text: "Open Ai साथी"
+                                        Accessible.name: text
                                         onClicked: controlBackend.launchKaiDrawer()
                                     }
                                     Button {
                                         text: "Refresh"
+                                        Accessible.name: "Refresh K-AI engine status"
                                         icon.name: "view-refresh"
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.getKaiStatus()
@@ -1466,6 +1504,8 @@ ApplicationWindow {
                                         wrapMode: TextArea.Wrap
                                         font.family: "monospace"
                                         font.pixelSize: 12
+                                        Accessible.name: "AI and Voice Benchmark Output"
+                                        placeholderText: "No benchmark run yet — click Run Synthetic AI Benchmark or Run Live Benchmark."
                                         text: controlBackend.kaiBenchOutput
                                     }
                                 }
@@ -1547,6 +1587,7 @@ ApplicationWindow {
 
                                     Button {
                                         text: "Launch Bazaar Store"
+                                        Accessible.name: text
                                         icon.name: "system-software-install"
                                         highlighted: true
                                         enabled: !controlBackend.busy
@@ -1554,11 +1595,13 @@ ApplicationWindow {
                                     }
                                     Button {
                                         text: controlBackend.flathubStatus.unfiltered ? "Restore Verified-Only Flathub" : "Enable Unfiltered Flathub (Polkit)"
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.toggleUnfilteredFlathub()
                                     }
                                     Button {
                                         text: "Refresh"
+                                        Accessible.name: "Refresh Bazaar and Flathub status"
                                         icon.name: "view-refresh"
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.getFlathubStatus()
@@ -1648,17 +1691,20 @@ ApplicationWindow {
 
                                     Button {
                                         text: "Launch Phone Mirror"
+                                        Accessible.name: text
                                         highlighted: true
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.launchPhoneMirror()
                                     }
                                     Button {
                                         text: controlBackend.continuityStatus.otp_watch_status === "active" ? "Stop OTP Watcher" : "Start OTP Watcher"
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.toggleOtpWatch(controlBackend.continuityStatus.otp_watch_status !== "active")
                                     }
                                     Button {
                                         text: "Refresh"
+                                        Accessible.name: "Refresh phone continuity and OTP status"
                                         icon.name: "view-refresh"
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.getContinuityStatus()
@@ -1749,22 +1795,26 @@ ApplicationWindow {
 
                                     Button {
                                         text: "Run DPI Doctor"
+                                        Accessible.name: text
                                         highlighted: true
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.runDpiDoctor()
                                     }
                                     Button {
                                         text: "Setup PKCS#11 Bridge"
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.setupIndiaDpi()
                                     }
                                     Button {
                                         text: "Launch TallyPrime Bottles Setup"
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.launchTallySetup()
                                     }
                                     Button {
                                         text: "Refresh"
+                                        Accessible.name: "Refresh India DPI and Tally status"
                                         icon.name: "view-refresh"
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.getDpiStatus()
@@ -1835,12 +1885,14 @@ ApplicationWindow {
 
                                     Button {
                                         text: "Run Podman Compat Self-Test"
+                                        Accessible.name: text
                                         highlighted: true
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.testPodmanCompat()
                                     }
                                     Button {
                                         text: "Refresh Lists"
+                                        Accessible.name: "Refresh Toolbox and Distrobox container lists"
                                         icon.name: "view-refresh"
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.getContainerStatus()
@@ -1859,6 +1911,7 @@ ApplicationWindow {
                                         wrapMode: TextArea.Wrap
                                         font.family: "monospace"
                                         font.pixelSize: 12
+                                        Accessible.name: "Toolbox and Distrobox container output"
                                         text: "=== Toolbox ===\n" + (controlBackend.containerStatus.toolbox_output || "(none)")
                                               + "\n\n=== Distrobox ===\n" + (controlBackend.containerStatus.distrobox_output || "(none)")
                                     }
@@ -1944,27 +1997,32 @@ ApplicationWindow {
 
                                     Button {
                                         text: "Run Health Check"
+                                        Accessible.name: "Run Kushagra OS System Health Check"
                                         highlighted: true
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.runHealthCheck()
                                     }
                                     Button {
                                         text: "Check bootc Updates"
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.checkSystemUpdate()
                                     }
                                     Button {
                                         text: "Windows Dry-Run"
+                                        Accessible.name: "Test Windows BootNext reboot dry-run"
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.rebootToWindows(false)
                                     }
                                     Button {
                                         text: "Reboot to Windows..."
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: windowsRebootDialog.open()
                                     }
                                     Button {
                                         text: "Refresh"
+                                        Accessible.name: "Refresh bootc and health status"
                                         icon.name: "view-refresh"
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.getBootcStatus()
@@ -2013,6 +2071,8 @@ ApplicationWindow {
                                         wrapMode: TextArea.Wrap
                                         font.family: "monospace"
                                         font.pixelSize: 12
+                                        Accessible.name: "Live kushagra-health-check output"
+                                        placeholderText: "No health check output recorded yet — click Run Health Check."
                                         text: controlBackend.healthLog
                                     }
                                 }
@@ -2054,6 +2114,7 @@ ApplicationWindow {
                         Button {
                             flat: true
                             text: root.t("Close", "बंद करें")
+                            Accessible.name: root.t("Close command log", "कमांड लॉग बंद करें")
                             onClicked: root.showOutputDrawer = false
                         }
                     }
@@ -2068,6 +2129,7 @@ ApplicationWindow {
                             wrapMode: TextArea.Wrap
                             font.family: "monospace"
                             font.pixelSize: 11
+                            Accessible.name: root.t("Latest command output log", "नवीनतम कमांड आउटपुट लॉग")
                             text: controlBackend.liveOutput.length > 0
                                 ? controlBackend.liveOutput
                                 : "No command output recorded yet."

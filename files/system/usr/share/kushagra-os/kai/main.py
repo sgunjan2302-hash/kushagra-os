@@ -61,6 +61,10 @@ ENGINE_BASE_URL = os.environ.get("K_AI_ENGINE_URL", "http://127.0.0.1:11435").rs
 VOICE_BASE_URL = os.environ.get("K_AI_VOICE_URL", "http://127.0.0.1:11436").rstrip("/")
 RAG_BASE_URL = os.environ.get("K_AI_RAG_URL", "http://127.0.0.1:11437").rstrip("/")
 ACTIONS_JSON_PATH = Path("/usr/share/kushagra-os/kai/actions.json")
+STUDY_MODE_PATHS = (
+    Path("/usr/share/kushagra-os/kai/modes/socratic-tutor.md"),
+    Path(__file__).resolve().parent / "modes" / "socratic-tutor.md",
+)
 MAX_HISTORY_TURNS = 12
 PTT_MAX_SECONDS = 45.0
 
@@ -808,11 +812,36 @@ def _detect_tts_lang(text: str, prefer_hindi: bool) -> str:
     return "hi" if (prefer_hindi and not text.isascii()) else "en"
 
 
+def load_study_mode_prompt() -> str:
+    """Load byte-stable offline Socratic Tutor (Study Mode) system prompt without frontmatter."""
+    for cand in STUDY_MODE_PATHS:
+        if not cand.is_file():
+            continue
+        try:
+            raw = cand.read_text(encoding="utf-8").replace("\r\n", "\n")
+        except OSError:
+            continue
+        if raw.startswith("---\n"):
+            end_idx = raw.find("\n---\n", 4)
+            if end_idx != -1:
+                raw = raw[end_idx + 5 :]
+        body = raw.strip()
+        if body:
+            return body
+    return (
+        "You are Ai साथी (SATHI) running in Kushagra OS Offline Study Mode (Socratic Tutor). "
+        "Teach via one focused Socratic question at a time, run a 3-5 question diagnostic, "
+        "track a 0-5 ASCII skill map, and never give away answers prematurely."
+    )
+
+
 def _build_system_prompt(
     is_hindi: bool,
     registry: dict[str, dict[str, Any]],
     *,
     has_rag_sources: bool = False,
+    study_mode: bool = False,
+    study_prompt: str = "",
 ) -> str:
     actions_desc = ", ".join(f"{aid}" for aid in sorted(registry.keys())) or "none"
     lang_hint = (
@@ -826,6 +855,18 @@ def _build_system_prompt(
         if has_rag_sources
         else ""
     )
+    if study_mode:
+        # Keep the Socratic Tutor Study Mode prompt strictly first as a byte-stable KV-cache prefix
+        # for llama.cpp --cache-reuse 256; append variable runtime hints only after the separator.
+        stable_prefix = (study_prompt or load_study_mode_prompt()).strip()
+        runtime_tail = (
+            f"{lang_hint}{rag_hint} "
+            f"Allowed system actions in registry ({ACTIONS_JSON_PATH}): [{actions_desc}]. "
+            "If the user explicitly requests a system action from that registry, propose it ONLY as a JSON object "
+            'like {"k_ai_action": "<action_id>", "args": {...}} and wait for explicit user approval. '
+            "Never claim an action has already run."
+        )
+        return f"{stable_prefix}\n\n---\nRuntime Context:\n{runtime_tail}"
     return (
         "You are Ai साथी, the privacy-first desktop assistant of Kushagra OS (Fedora Atomic Kinoite 45, "
         "KDE Plasma 6 Wayland). "
@@ -1171,6 +1212,8 @@ class ChatWorker(QThread):
         is_hindi: bool = False,
         actions_registry: dict[str, dict[str, Any]] | None = None,
         attached_doc_paths: list[str] | None = None,
+        study_mode: bool = False,
+        study_prompt: str = "",
         preview_mode: bool = False,
         parent=None,
     ):
@@ -1183,6 +1226,8 @@ class ChatWorker(QThread):
         self.is_hindi = is_hindi
         self.actions_registry = actions_registry or {}
         self.attached_doc_paths = list(attached_doc_paths or [])
+        self.study_mode = study_mode
+        self.study_prompt = study_prompt
         self.preview_mode = preview_mode
         self._cancelled = False
 
@@ -1377,7 +1422,11 @@ class ChatWorker(QThread):
             )
             if self.messages and self.messages[0].get("role") == "system":
                 self.messages[0]["content"] = _build_system_prompt(
-                    self.is_hindi, self.actions_registry, has_rag_sources=True
+                    self.is_hindi,
+                    self.actions_registry,
+                    has_rag_sources=True,
+                    study_mode=self.study_mode,
+                    study_prompt=self.study_prompt,
                 )
             if self.messages and self.messages[-1].get("role") == "user":
                 orig_q = self.messages[-1]["content"]
@@ -1387,14 +1436,23 @@ class ChatWorker(QThread):
                 )
 
         if self.preview_mode:
+            mode_prefix = (
+                "Study Mode (Socratic Tutor) preview active: "
+                if self.study_mode
+                else "Preview mode active (local k-ai-engine not queried). "
+            )
             demo = (
-                "Preview mode active (local k-ai-engine not queried). "
+                mode_prefix
                 + (
                     "Grounded with preview local document citation [kushagra-notes.pdf · p.2]. "
                     if citations
                     else ""
                 )
-                + "Try `/health`, `/rag_reindex incremental`, `/voice_model_pull recommended`, or Push-to-Talk Mic."
+                + (
+                    "Want a quick answer, or should I actually teach you this properly?"
+                    if self.study_mode
+                    else "Try `/health`, `/study`, `/rag_reindex incremental`, `/voice_model_pull recommended`, or Push-to-Talk Mic."
+                )
             )
             self.chunkReceived.emit(self.msg_id, demo)
             self.finishedReply.emit(self.msg_id, demo, True, "")
@@ -1684,6 +1742,7 @@ class KaiBackend(QObject):
     showTriggered = pyqtSignal()
     keyFeedbackChanged = pyqtSignal()
     languageChanged = pyqtSignal()
+    studyModeChanged = pyqtSignal()
 
     messageAdded = pyqtSignal(dict)
     messageUpdated = pyqtSignal(str, str, bool)
@@ -1715,6 +1774,8 @@ class KaiBackend(QObject):
         self._tts_auto_read = False
         self._tts_speaking = False
         self._ask_my_docs = False
+        self._study_mode = False
+        self._study_prompt_cache = ""
 
         self._attached_context = ""
         self._attached_docs: list[dict[str, str]] = []
@@ -1904,6 +1965,19 @@ class KaiBackend(QObject):
         if self._ask_my_docs != bool(val):
             self._ask_my_docs = bool(val)
             self.ragChanged.emit()
+
+    @pyqtProperty(bool, notify=studyModeChanged)
+    def studyMode(self) -> bool:
+        return self._study_mode
+
+    @pyqtSlot(bool)
+    def setStudyMode(self, val: bool) -> None:
+        target = bool(val)
+        if self._study_mode != target:
+            self._study_mode = target
+            if target and not self._study_prompt_cache:
+                self._study_prompt_cache = load_study_mode_prompt()
+            self.studyModeChanged.emit()
 
     @pyqtProperty(bool, notify=busyChanged)
     def chatBusy(self) -> bool:
@@ -2116,9 +2190,9 @@ class KaiBackend(QObject):
         self._voice_recording = True
         self._voice_busy = False
         self._voice_transcript_preview = (
-            f"🎙 सुन रहा हूँ ({self._voice_lang}) — रोकने के लिए फिर दबाएं..."
+            f"सुन रहा हूँ ({self._voice_lang}) — रोकने के लिए फिर दबाएं..."
             if self._is_hindi
-            else f"🎙 Listening ({self._voice_lang}) — click Mic to stop..."
+            else f"Listening ({self._voice_lang}) — click Mic to stop..."
         )
         self.voiceChanged.emit()
 
@@ -2387,6 +2461,29 @@ class KaiBackend(QObject):
                 )
                 self._emit_message(role="system", msg_type="notice", text=msg_txt, card_ok=True)
                 return
+            if lc == "study":
+                arg = tokens[0].lower() if tokens else "toggle"
+                if arg in ("on", "enable", "start"):
+                    self.setStudyMode(True)
+                elif arg in ("off", "disable", "stop"):
+                    self.setStudyMode(False)
+                elif arg != "status":
+                    self.setStudyMode(not self._study_mode)
+                msg_txt = (
+                    (
+                        "अध्ययन मोड (Socratic Tutor) चालू है — विषय लिखें (जैसे 'teach me Rust ownership')।"
+                        if self._study_mode
+                        else "अध्ययन मोड बंद है (सामान्य Ai साथी मोड सक्रिय)।"
+                    )
+                    if self._is_hindi
+                    else (
+                        "Study Mode (Offline Socratic Tutor) enabled — tell me what topic you want to master."
+                        if self._study_mode
+                        else "Study Mode disabled — returned to standard Ai साथी mode."
+                    )
+                )
+                self._emit_message(role="system", msg_type="notice", text=msg_txt, card_ok=True)
+                return
             self._propose_action_card(cmd, {}, tokens)
             return
 
@@ -2432,7 +2529,17 @@ class KaiBackend(QObject):
         self._chat_busy = True
         self.busyChanged.emit()
 
-        sys_prompt = _build_system_prompt(self._is_hindi, self._actions_registry)
+        study_prompt = ""
+        if self._study_mode:
+            if not self._study_prompt_cache:
+                self._study_prompt_cache = load_study_mode_prompt()
+            study_prompt = self._study_prompt_cache
+        sys_prompt = _build_system_prompt(
+            self._is_hindi,
+            self._actions_registry,
+            study_mode=self._study_mode,
+            study_prompt=study_prompt,
+        )
         messages = [{"role": "system", "content": sys_prompt}, *self._history]
         model_hint = str(self._status.get("model") or self._tier.get("recommendedModel") or "")
 
@@ -2445,6 +2552,8 @@ class KaiBackend(QObject):
             is_hindi=self._is_hindi,
             actions_registry=self._actions_registry,
             attached_doc_paths=doc_paths,
+            study_mode=self._study_mode,
+            study_prompt=study_prompt,
             preview_mode=self._preview_mode,
             parent=self,
         )

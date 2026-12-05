@@ -79,6 +79,7 @@ for cfg in \
     /usr/share/kushagra-os/kai/actions.json \
     /usr/share/kushagra-os/kai/main.py \
     /usr/share/kushagra-os/kai/Main.qml \
+    /usr/share/kushagra-os/kai/modes/socratic-tutor.md \
     /usr/share/kushagra-os/kai/voice_manifest.json \
     /usr/share/kushagra-os/kai/rag_schema.sql \
     /usr/share/kushagra-os/kai/rag_parsers.py \
@@ -155,6 +156,7 @@ done
 
 for shared_dir in \
     /usr/share/kushagra-os/kai \
+    /usr/share/kushagra-os/kai/modes \
     /usr/share/kushagra-os/continuity \
     /usr/share/kushagra-os/dpi \
     /usr/share/kushagra-os/business \

@@ -97,6 +97,8 @@ PlasmoidItem {
             Layout.preferredWidth: brandInner.implicitWidth + 10
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Open Kushagra Control Center"
             onClicked: root.runDetached("/usr/bin/kushagra-control-center")
 
             PlasmaCore.ToolTipArea {
@@ -162,6 +164,8 @@ PlasmoidItem {
             Layout.preferredWidth: Math.min(200, appText.implicitWidth + 14)
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            Accessible.role: Accessible.Button
+            Accessible.name: "Active application: " + root.activeAppLabel + ". Open Desktop Overview"
             onClicked: {
                 root.cmdSeq = (root.cmdSeq + 1) % 100000;
                 execSource.connectSource("sh -c '/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:Overview || /usr/bin/dbus-send --session --type=method_call --dest=org.kde.krunner /App org.kde.krunner.App.toggleDisplay' >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
@@ -222,6 +226,8 @@ PlasmoidItem {
                     Layout.fillHeight: true
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.Button
+                    Accessible.name: (root.isPlayingMedia ? "Pause " : "Play ") + (root.activePlayer ? (root.activePlayer.track || "Media") : "Media")
                     onClicked: {
                         if (root.activePlayer && root.activePlayer.canControl) {
                             root.activePlayer.PlayPause();
@@ -239,10 +245,12 @@ PlasmoidItem {
                     RowLayout {
                         anchors.fill: parent
                         spacing: 5
-                        Text {
-                            text: root.isPlayingMedia ? "❚❚" : "▶"
+                        Kirigami.Icon {
+                            Layout.preferredWidth: 12
+                            Layout.preferredHeight: 12
+                            source: root.isPlayingMedia ? "media-playback-pause" : "media-playback-start"
+                            isMask: true
                             color: root.lightSurface ? "#1D4ED8" : "#34D399"
-                            font.pixelSize: 9
                         }
                         Text {
                             Layout.fillWidth: true
@@ -264,18 +272,22 @@ PlasmoidItem {
                     Layout.fillHeight: true
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Next media track"
                     onClicked: {
                         if (root.activePlayer && root.activePlayer.canGoNext) {
                             root.activePlayer.Next();
                         }
                     }
 
-                    Text {
+                    Kirigami.Icon {
                         anchors.centerIn: parent
-                        text: "⏭"
+                        width: 12
+                        height: 12
+                        source: "media-skip-forward"
+                        isMask: true
                         color: root.fgColor
                         opacity: mediaNextArea.containsMouse ? 1.0 : 0.72
-                        font.pixelSize: 10
                     }
                 }
             }
