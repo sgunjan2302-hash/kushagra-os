@@ -35,11 +35,29 @@ BUILD_DEPS=(
 
 echo "Installing ephemeral Vulkan llama.cpp build dependencies via dnf5..."
 dnf5 install -y --setopt=install_weak_deps=False "${BUILD_DEPS[@]}"
+# Sync spirv-tools-libs with glslc (unversioned libSPIRV-Tools-opt.so dep can leave F45 base spirv-tools-libs behind, crashing -O on capability 5447)
+dnf5 upgrade -y --setopt=install_weak_deps=False spirv-tools-libs libshaderc glslc spirv-headers-devel || true
 
 # 3. Shallow-clone pinned ggml-org/llama.cpp release tag
 rm -rf -- "${SRC_DIR}"
 echo "Cloning ${LLAMA_REPO} (${LLAMA_TAG})..."
 GIT_TERMINAL_PROMPT=0 git clone --depth 1 --branch "${LLAMA_TAG}" "${LLAMA_REPO}" "${SRC_DIR}"
+
+# Guard against mirror lag leaving spirv-opt unable to optimize GL_NV_cooperative_matrix_decode_vector (5447)
+if command -v glslc >/dev/null 2>&1 && [ -f "${SRC_DIR}/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_cm2.comp" ]; then
+    TMP_CM2_SPV="$(mktemp /tmp/vk_cm2_XXXXXX.spv)"
+    if ! glslc -fshader-stage=compute --target-env=vulkan1.3 -O \
+        -DACC_TYPE=float -DACC_TYPEV2=vec2 -DACC_TYPEV4=vec4 \
+        -DDATA_A_IQ4_NL=1 -DD_TYPE=float -DD_TYPEV4=vec4 -DFA_BIAS_STAGE=1 \
+        -DFLOAT16=1 -DFLOAT_TYPE=float16_t -DFLOAT_TYPEV2=f16vec2 -DFLOAT_TYPEV4=f16vec4 \
+        '-DFLOAT_TYPE_MAX=float16_t(65504.0)' -DQ_TYPE=float \
+        "${SRC_DIR}/ggml/src/ggml-vulkan/vulkan-shaders/flash_attn_cm2.comp" -o "${TMP_CM2_SPV}" >/dev/null 2>&1; then
+        echo "Notice: glslc -O failed on flash_attn_cm2.comp (spirv-opt capability skew); disabling -O for _cm2 shaders only..."
+        sed -i 's/name\.find("_dot2") == std::string::npos)/name.find("_dot2") == std::string::npos \&\& name.find("_cm2") == std::string::npos)/' \
+            "${SRC_DIR}/ggml/src/ggml-vulkan/vulkan-shaders/vulkan-shaders-gen.cpp"
+    fi
+    rm -f -- "${TMP_CM2_SPV}"
+fi
 
 # 4. Configure ONLY llama-server with Vulkan + CPU backends (zero native-CPU assumptions, zero ROCm/CUDA/WebUI fetch)
 echo "Configuring llama.cpp (${LLAMA_TAG}) with CMake..."
