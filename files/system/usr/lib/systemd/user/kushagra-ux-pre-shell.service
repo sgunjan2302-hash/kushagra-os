@@ -1,0 +1,15 @@
+[Unit]
+Description=Kushagra OS Pre-Shell UX Config & Preset Synchronizer
+ConditionUser=!liveuser
+ConditionUser=!kushagra-oobe
+ConditionKernelCommandLine=!rd.live.image
+Before=plasma-plasmashell.service
+PartOf=graphical-session-pre.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/kushagra-ux-migrate --pre-shell
+Slice=background.slice
+
+[Install]
+WantedBy=plasma-workspace.target plasma-workspace-wayland.target

@@ -40,8 +40,17 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 
+_PATHS_BOOTSTRAPPED = False
+_SQLITE_VEC_MOD: Any = None
+_SQLITE_VEC_CHECKED = False
+_RAG_PARSERS_MOD: Any = None
+
+
 def _bootstrap_paths() -> None:
-    """Attach /usr/lib/kushagra-rag-venv and K-AI share directory to sys.path."""
+    """Attach /usr/lib/kushagra-rag-venv and K-AI share directory to sys.path lazily."""
+    global _PATHS_BOOTSTRAPPED
+    if _PATHS_BOOTSTRAPPED:
+        return
     for sp in sorted(glob.glob("/usr/lib*/kushagra-rag-venv/lib*/python*/site-packages")):
         if os.path.isdir(sp):
             site.addsitedir(sp)
@@ -52,19 +61,35 @@ def _bootstrap_paths() -> None:
     for d in kai_dirs:
         if d.is_dir() and str(d) not in sys.path:
             sys.path.insert(0, str(d))
+    _PATHS_BOOTSTRAPPED = True
 
 
-_bootstrap_paths()
+def _get_sqlite_vec() -> Any:
+    """Import sqlite_vec only on demand (never at module load for 0 MB CLI status)."""
+    global _SQLITE_VEC_MOD, _SQLITE_VEC_CHECKED
+    if not _SQLITE_VEC_CHECKED:
+        _bootstrap_paths()
+        try:
+            import sqlite_vec  # type: ignore[import-not-found]
+            _SQLITE_VEC_MOD = sqlite_vec
+        except Exception:
+            _SQLITE_VEC_MOD = None
+        _SQLITE_VEC_CHECKED = True
+    return _SQLITE_VEC_MOD
 
-try:
-    import sqlite_vec  # type: ignore[import-not-found]
-except Exception:
-    sqlite_vec = None  # type: ignore[assignment]
 
-import rag_parsers  # noqa: E402
+def _get_rag_parsers() -> Any:
+    """Import rag_parsers only on demand during discovery/indexing."""
+    global _RAG_PARSERS_MOD
+    if _RAG_PARSERS_MOD is None:
+        _bootstrap_paths()
+        import rag_parsers  # noqa: E402
+        _RAG_PARSERS_MOD = rag_parsers
+    return _RAG_PARSERS_MOD
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 11437
+DEFAULT_IDLE_TIMEOUT = 300
 DEFAULT_ENGINE_URL = "http://127.0.0.1:11435"
 DEFAULT_RRF_K = 60
 DEFAULT_POLL_INTERVAL = 300
@@ -491,7 +516,8 @@ def discover_watch_files(
                 if fname.startswith(".") or fname.startswith("~$"):
                     continue
                 fpath = Path(cur_real) / fname
-                if fpath.suffix.lower() not in rag_parsers.SUPPORTED_EXTENSIONS:
+                rag_parsers_mod = _get_rag_parsers()
+                if fpath.suffix.lower() not in rag_parsers_mod.SUPPORTED_EXTENSIONS:
                     continue
                 rel_file = f"{rel_dir_posix}/{fname}" if rel_dir_posix else fname
                 if _matches_ignore(rel_file, fname, False, local_patterns):
@@ -986,10 +1012,11 @@ class RagStore:
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA busy_timeout = 5000;")
-        if sqlite_vec is not None:
+        svec = _get_sqlite_vec()
+        if svec is not None:
             try:
                 conn.enable_load_extension(True)
-                sqlite_vec.load(conn)
+                svec.load(conn)
                 conn.enable_load_extension(False)
                 self.sqlite_vec_loaded = True
             except Exception:
@@ -1396,6 +1423,20 @@ class RagDaemonState:
         self.last_run_summary: dict[str, Any] = {}
         self.server_running = False
         self.listen_port = DEFAULT_PORT
+        self.socket_activated = False
+        self.idle_timeout = DEFAULT_IDLE_TIMEOUT
+        self.last_http_activity = time.monotonic()
+
+    def touch_http(self) -> None:
+        self.last_http_activity = time.monotonic()
+
+    def check_idle_expiration(self) -> bool:
+        """Return True when socket-activated server exceeded idle timeout and is not indexing."""
+        if not self.socket_activated or self.indexing_active:
+            return False
+        if self.embed_client._proc is not None and self.embed_client._proc.poll() is None:
+            return False
+        return (time.monotonic() - self.last_http_activity) >= self.idle_timeout
 
     def reload_config(self) -> None:
         self.config = load_rag_config(self.config_path)
@@ -1531,8 +1572,9 @@ class RagDaemonState:
                             skipped += 1
                             continue
 
-                    parsed = rag_parsers.parse_document(fpath, ocr_enabled=ocr_enabled)
-                    chunks = rag_parsers.chunk_pages(parsed.pages)
+                    rag_parsers_mod = _get_rag_parsers()
+                    parsed = rag_parsers_mod.parse_document(fpath, ocr_enabled=ocr_enabled)
+                    chunks = rag_parsers_mod.chunk_pages(parsed.pages)
 
                     embeddings: list[list[int]] | None = None
                     model_used = ""
@@ -1676,6 +1718,7 @@ class RagRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         state: RagDaemonState = self.server.rag_state  # type: ignore[attr-defined]
+        state.touch_http()
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             st = state.get_status()
@@ -1709,6 +1752,7 @@ class RagRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         state: RagDaemonState = self.server.rag_state  # type: ignore[attr-defined]
+        state.touch_http()
         path = urlparse(self.path).path
         payload = self._read_json_body()
         if payload is None:
@@ -1804,11 +1848,62 @@ def _local_http_request(
         return json.loads(resp.read().decode("utf-8"))
 
 
-def cmd_serve(args: argparse.Namespace, state: RagDaemonState) -> int:
-    server = RagHTTPServer((args.host, args.port), RagRequestHandler)
+def build_rag_http_server(
+    host: str,
+    port: int,
+    state: RagDaemonState,
+) -> tuple[RagHTTPServer, bool]:
+    """Create RagHTTPServer, adopting systemd LISTEN_FDS=1 socket (fileno=3) when present."""
+    listen_pid = os.environ.get("LISTEN_PID")
+    listen_fds = os.environ.get("LISTEN_FDS")
+    socket_activated = False
+    if listen_pid and listen_fds:
+        try:
+            if int(listen_pid) == os.getpid() and int(listen_fds) >= 1:
+                socket_activated = True
+        except ValueError:
+            socket_activated = False
+
+    state.socket_activated = bool(state.socket_activated or socket_activated)
+    if socket_activated:
+        server = RagHTTPServer((host, port), RagRequestHandler, bind_and_activate=False)
+        server.socket.close()
+        adopted = socket.socket(fileno=3)
+        adopted.setblocking(True)
+        server.socket = adopted
+        server.server_address = adopted.getsockname()
+    else:
+        server = RagHTTPServer((host, port), RagRequestHandler, bind_and_activate=True)
+
     server.rag_state = state
+    return server, socket_activated
+
+
+def _run_idle_watchdog(
+    server: RagHTTPServer,
+    state: RagDaemonState,
+    stop_event: threading.Event,
+    poll_seconds: float = 2.0,
+) -> None:
+    """Exit cleanly after idle timeout when socket-activated to uphold 0 MB idle RSS."""
+    while not stop_event.wait(timeout=poll_seconds):
+        if state.check_idle_expiration():
+            stop_event.set()
+            break
+    state.embed_client.unload()
+    try:
+        server.shutdown()
+    except Exception:
+        pass
+
+
+def cmd_serve(args: argparse.Namespace, state: RagDaemonState) -> int:
+    idle_timeout = int(os.environ.get("K_AI_RAG_IDLE_TIMEOUT", str(getattr(args, "idle_timeout", DEFAULT_IDLE_TIMEOUT))))
+    state.idle_timeout = max(5, idle_timeout)
+    server, socket_activated = build_rag_http_server(args.host, args.port, state)
     state.server_running = True
     state.listen_port = int(server.server_address[1])
+    state.touch_http()
     stop_event = threading.Event()
 
     def _on_signal(_signum: int, _frame: Any) -> None:
@@ -1821,14 +1916,43 @@ def cmd_serve(args: argparse.Namespace, state: RagDaemonState) -> int:
     worker = threading.Thread(target=_background_worker, args=(state, stop_event), daemon=True)
     worker.start()
 
+    watchdog: threading.Thread | None = None
+    if socket_activated:
+        watchdog = threading.Thread(
+            target=_run_idle_watchdog,
+            args=(server, state, stop_event, min(2.0, max(0.5, state.idle_timeout / 10.0))),
+            daemon=True,
+        )
+        watchdog.start()
+
     try:
         server.serve_forever(poll_interval=0.5)
     finally:
         stop_event.set()
         state.embed_client.unload()
         worker.join(timeout=3.0)
+        if watchdog is not None:
+            watchdog.join(timeout=3.0)
         server.server_close()
     return 0
+
+
+def _is_user_ragd_service_active() -> bool:
+    """Return True only when user k-ai-ragd.service is already running (avoids socket wakeup)."""
+    systemctl_bin = shutil.which("systemctl")
+    if not systemctl_bin:
+        return False
+    try:
+        res = subprocess.run(
+            [systemctl_bin, "--user", "is-active", "--quiet", "k-ai-ragd.service"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+            check=False,
+        )
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1843,6 +1967,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=int(os.environ.get("K_AI_RAG_PORT", str(DEFAULT_PORT))),
         help="Bind port (default: 11437).",
+    )
+    parser.add_argument(
+        "--idle-timeout",
+        type=int,
+        default=DEFAULT_IDLE_TIMEOUT,
+        help="Socket-activated idle shutdown timeout in seconds (default: 300).",
     )
     parser.add_argument("--status", action="store_true", help="Print RAG daemon & index status.")
     parser.add_argument("--reindex", action="store_true", help="Index watched document folders.")
@@ -1941,7 +2071,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if effective_mode == "status":
         info = None
-        if not custom_paths:
+        if not custom_paths and ((args.port != DEFAULT_PORT) or _is_user_ragd_service_active()):
             try:
                 info = _local_http_request("GET", "/v1/status", port=args.port, timeout=2.0)
             except Exception:

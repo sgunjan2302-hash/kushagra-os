@@ -551,6 +551,8 @@ def normalize_status_info(raw: dict[str, Any] | None, online: bool) -> dict[str,
             "model": "",
             "provider": "",
             "cloudConfigured": False,
+            "modelsCount": 0,
+            "modelsDir": "",
         }
 
     model_loaded = bool(raw.get("model_loaded", False))
@@ -563,6 +565,13 @@ def normalize_status_info(raw: dict[str, Any] | None, online: bool) -> dict[str,
         or raw.get("has_api_key")
         or False
     )
+    avail = raw.get("available_models")
+    try:
+        models_count = int(raw.get("models_count") if raw.get("models_count") is not None else (len(avail) if isinstance(avail, list) else 0))
+    except (TypeError, ValueError):
+        models_count = 0
+    models_dir = str(raw.get("models_dir") or "")
+    local_enabled = bool(raw.get("local_enabled", True))
 
     ram_val = raw.get("rss_mb")
     if ram_val is None:
@@ -577,6 +586,9 @@ def normalize_status_info(raw: dict[str, Any] | None, online: bool) -> dict[str,
         if cloud_ok and provider:
             en_txt = f"Cloud Ready ({provider}) • 0 MB"
             hi_txt = f"क्लाउड तैयार ({provider}) • 0 MB"
+        elif local_enabled and models_count == 0:
+            en_txt = "Idle • 0 MB (No GGUF model)"
+            hi_txt = "आइडल • 0 MB (GGUF मॉडल नहीं)"
         else:
             en_txt = "Idle • 0 MB RAM"
             hi_txt = "आइडल • 0 MB RAM"
@@ -596,6 +608,8 @@ def normalize_status_info(raw: dict[str, Any] | None, online: bool) -> dict[str,
         "model": model,
         "provider": provider,
         "cloudConfigured": cloud_ok,
+        "modelsCount": models_count,
+        "modelsDir": models_dir,
     }
 
 
@@ -958,16 +972,74 @@ class StatusWorker(QThread):
             except Exception:
                 pass
 
-        online, raw_status = _http_get_json(f"{ENGINE_BASE_URL}/v1/status", timeout=2.5)
+        # Engine status: query HTTP only when k-ai-engine.service is already running;
+        # otherwise use zero-wakeup CLI status so polling never wakes 127.0.0.1:11435.
+        engine_sock_active = _is_user_unit_active("k-ai-engine.socket")
+        engine_svc_active = _is_user_unit_active("k-ai-engine.service")
+        if not engine_sock_active and self.allow_autostart:
+            if _try_start_user_unit("k-ai-engine.socket"):
+                engine_sock_active = _is_user_unit_active("k-ai-engine.socket")
 
-        # RAG daemon status (k-ai-ragd on 127.0.0.1:11437)
-        rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/v1/status", timeout=2.0)
-        if not rag_online:
-            rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/health", timeout=1.5)
-        if not rag_online and self.allow_autostart:
-            if _try_start_user_unit("k-ai-ragd.service"):
-                self.msleep(450)
-                rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/v1/status", timeout=2.0)
+        online = False
+        raw_status = None
+        if engine_svc_active:
+            online, raw_status = _http_get_json(f"{ENGINE_BASE_URL}/v1/status", timeout=2.5)
+        if raw_status is None:
+            engine_bin = "/usr/bin/k-ai-engine"
+            if not os.path.exists(engine_bin):
+                engine_bin = shutil.which("k-ai-engine") or ""
+            if engine_bin:
+                try:
+                    eres = subprocess.run(
+                        [engine_bin, "status", "--json"],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=4,
+                        check=False,
+                    )
+                    if eres.returncode == 0 and eres.stdout.strip():
+                        parsed_e = json.loads(eres.stdout)
+                        if isinstance(parsed_e, dict):
+                            raw_status = parsed_e
+                            online = bool(engine_svc_active or engine_sock_active)
+                except Exception:
+                    pass
+
+        # RAG daemon status: keep 0 MB idle via CLI --status unless k-ai-ragd.service is active
+        rag_sock_active = _is_user_unit_active("k-ai-ragd.socket")
+        rag_svc_active = _is_user_unit_active("k-ai-ragd.service")
+        if not rag_sock_active and self.allow_autostart:
+            if _try_start_user_unit("k-ai-ragd.socket"):
+                rag_sock_active = _is_user_unit_active("k-ai-ragd.socket")
+
+        rag_online = False
+        raw_rag = None
+        if rag_svc_active:
+            rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/v1/status", timeout=2.0)
+            if not rag_online:
+                rag_online, raw_rag = _http_get_json(f"{RAG_BASE_URL}/health", timeout=1.5)
+        if raw_rag is None:
+            rag_bin = "/usr/libexec/k-ai-ragd"
+            if not os.path.exists(rag_bin):
+                rag_bin = shutil.which("k-ai-ragd") or ""
+            if rag_bin:
+                try:
+                    rres = subprocess.run(
+                        [rag_bin, "--status", "--json"],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=4,
+                        check=False,
+                    )
+                    if rres.returncode == 0 and rres.stdout.strip():
+                        parsed_r = json.loads(rres.stdout)
+                        if isinstance(parsed_r, dict):
+                            raw_rag = parsed_r
+                            rag_online = bool(rag_svc_active or rag_sock_active)
+                except Exception:
+                    pass
 
         # Voice status: avoid waking socket-activated 0 MB k-ai-voice.service unless
         # already active or no systemd socket is managing it.
@@ -1250,7 +1322,7 @@ class ChatWorker(QThread):
 
         payload = {"query": self.rag_query, "top_k": 4}
         code, data, err = _http_post_json(f"{RAG_BASE_URL}/v1/query", payload, timeout=20.0)
-        if code == 0 and _try_start_user_unit("k-ai-ragd.service"):
+        if code == 0 and (_try_start_user_unit("k-ai-ragd.socket") or _try_start_user_unit("k-ai-ragd.service")):
             self.msleep(600)
             code, data, err = _http_post_json(f"{RAG_BASE_URL}/v1/query", payload, timeout=20.0)
 

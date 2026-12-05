@@ -173,6 +173,7 @@ chmod -R a+rX "${VENV_DIR}"
 for f in \
     /usr/share/kushagra-os/kai/rag_schema.sql \
     /usr/share/kushagra-os/kai/rag_parsers.py \
+    /usr/lib/systemd/user/k-ai-ragd.socket \
     /usr/lib/systemd/user/k-ai-ragd.service \
     /etc/xdg/baloofilerc; do
     if [ -f "$f" ]; then

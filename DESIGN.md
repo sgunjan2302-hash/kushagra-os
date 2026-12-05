@@ -45,7 +45,7 @@ Verified across `files/system/usr/share/color-schemes/*.colors`, `files/system/e
 
 ### Tinted Glass Floating Chrome (80%/85% Opaque, APCA `|Lc| >= 80`)
 
-- **Floating Glass Opacity:** `80%` (`0xCC` / `#CC0F172A`) to `85%` (`0xD9` / `#D90F172A`) for floating dialogs/sidebars (`#E80B1120` drawer frame, `#E6FFFFFF` light panel, `#800E1629` Welcome card over desktop blur); Panel Colorizer Top HUD (`alpha: 0.28`, `#0C1323`, `blurBehind: true`) and Floating Dock (`alpha: 0.58`, `#121A2D`, `blurBehind: true`).
+- **Floating Glass Opacity:** `80%` (`0xCC` / `#CC0F172A`) to `85%` (`0xD9` / `#D90F172A`) for floating dialogs/sidebars (`#E80B1120` drawer frame, `#E6FFFFFF` light panel, `#800E1629` Welcome card over desktop blur); Panel Colorizer Top HUD (`alpha: 0.82`, `#0C1323`, `blurBehind: true`), Spaces (`alpha: 0.82`, `#111A2D`, `blurBehind: true`), and Floating Dock (`alpha: 0.82`, `#121A2D`, `blurBehind: true`).
 - **APCA Contrast Floor:** All primary text and interactive labels on Tinted Glass floating chrome MUST achieve **APCA `|Lc| >= 80`** (`#F7F9FF` / `#FFFFFF` on dark glass; `#0F172A` / `#181D27` on light glass).
 - **Blur Shader Calibration (`kushagra-glass-toggle`):**
   - `Tinted` (default): `BlurStrength=6`, `NoiseStrength=2`, `Contrast=1.15`, `Brightness=0.96`, `Saturation=1.15`.
@@ -63,7 +63,7 @@ Defined in `files/system/etc/fonts/conf.d/65-kushagra-typography.conf`, `files/s
   - `monospace`: `Cascadia Code` -> `Cascadia Mono` -> `Noto Sans Mono` -> `Noto Sans Devanagari` -> `Lohit Devanagari`
   - Fontconfig rendering: `antialias=true`, `hinting=true`, `hintstyle=hintslight`, `rgba=rgb`, `lcdfilter=lcddefault`.
 - **Type Scale & Line Height:**
-  - `font=Inter,10,-1,5,50,0,0,0,0,0` (standard UI), `smallestReadableFont=Inter,8,-1,5,50,0,0,0,0,0`.
+  - `font=sans-serif,10,-1,5,50,0,0,0,0,0` (`smallestReadableFont=sans-serif,8,-1,5,50,0,0,0,0,0`) resolving cleanly via Fontconfig (`55-kushagra-font-priority.conf` + `65-kushagra-typography.conf`) to `Inter` -> `Noto Sans Devanagari` (avoiding Qt HarfBuzz `script 11` warnings).
   - **Line Height (`1.45–1.6`):** All body copy, descriptions, error notices, and Devanagari text MUST use `lineHeight: 1.45` to `1.6` (e.g., `1.5` in Welcome prose) so Devanagari *matras* and vowel marks never clip.
   - **Numeric Discipline:** All telemetry, RAM/VRAM readouts, percentages, and clocks MUST enable tabular numerals (`font.features: ({ "tnum": 1 })`), and Plasma digital clock MUST set `autoFontAndSize=false`, `fontSize=10`, `fontWeight=600`.
 

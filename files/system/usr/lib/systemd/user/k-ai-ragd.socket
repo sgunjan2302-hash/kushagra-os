@@ -1,0 +1,11 @@
+[Unit]
+Description=Kushagra OS K-AI Privacy-First Local Document RAG Socket (127.0.0.1:11437)
+Documentation=https://github.com/kushagra-os
+
+[Socket]
+ListenStream=127.0.0.1:11437
+Accept=no
+NoDelay=true
+
+[Install]
+WantedBy=sockets.target

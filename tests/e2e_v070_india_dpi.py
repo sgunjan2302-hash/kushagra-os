@@ -362,7 +362,8 @@ def build_guest_verification_script() -> str:
         echo "KAI_VOICE_SVC=$(su_run systemctl --user is-active k-ai-voice.service 2>/dev/null || true)"
         echo "KAI_ENGINE_SOCK=$(su_run systemctl --user is-active k-ai-engine.socket 2>/dev/null || true)"
         echo "KAI_ENGINE_SVC=$(su_run systemctl --user is-active k-ai-engine.service 2>/dev/null || true)"
-        echo "KAI_RAGD_EN=$(su_run systemctl --user is-enabled k-ai-ragd.service 2>/dev/null || true)"
+        echo "KAI_RAGD_SOCK=$(su_run systemctl --user is-active k-ai-ragd.socket 2>/dev/null || true)"
+        echo "KAI_RAGD_SVC=$(su_run systemctl --user is-active k-ai-ragd.service 2>/dev/null || true)"
 
         echo "# HEALTH_CHECK_START"
         S kushagra-health-check 2>&1
@@ -561,7 +562,8 @@ def assert_guest_output(out: str, vt_banner: str) -> None:
     assert harness.extract_kv(core_blk, "KAI_VOICE_SVC") == "inactive", "k-ai-voice.service must be 0 MB idle"
     assert harness.extract_kv(core_blk, "KAI_ENGINE_SOCK") == "active", "k-ai-engine.socket not active"
     assert harness.extract_kv(core_blk, "KAI_ENGINE_SVC") == "inactive", "k-ai-engine.service must be 0 MB idle"
-    assert harness.extract_kv(core_blk, "KAI_RAGD_EN") == "enabled", "k-ai-ragd.service not enabled"
+    assert harness.extract_kv(core_blk, "KAI_RAGD_SOCK") == "active", "k-ai-ragd.socket not active"
+    assert harness.extract_kv(core_blk, "KAI_RAGD_SVC") == "inactive", "k-ai-ragd.service must be 0 MB idle"
 
     hc_blk = harness.extract_block(core_blk, "# HEALTH_CHECK_START", "# HEALTH_CHECK_END")
     assert harness.extract_kv(core_blk, "HEALTH_CHECK_RC") == "0", f"kushagra-health-check exited non-zero:\n{hc_blk}"

@@ -10,3 +10,4 @@ Categories=Utility;Accessibility;
 Keywords=ai;translate;summarize;grammar;explain;followalong;k-ai;
 NoDisplay=false
 StartupNotify=false
+StartupWMClass=k-ai-followalong

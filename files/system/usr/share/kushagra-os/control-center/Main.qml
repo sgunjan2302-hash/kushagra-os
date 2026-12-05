@@ -1429,7 +1429,11 @@ ApplicationWindow {
                                     font.pixelSize: 12
                                     font.features: ({ "tnum": 1 }) // Tabular figures (tnum)
                                     text: "Recommended Model: " + (controlBackend.kaiStatus.recommended_model || "Cloud API")
-                                          + "  |  Currently Loaded: " + (controlBackend.kaiStatus.loaded_model || "None (0 MB idle)")
+                                          + "  |  Installed: "
+                                          + ((controlBackend.kaiStatus.available_models && controlBackend.kaiStatus.available_models.length > 0)
+                                             ? controlBackend.kaiStatus.available_models.length + " GGUF"
+                                             : "0 (place GGUF in " + (controlBackend.kaiStatus.models_dir || "~/.local/share/k-ai/models") + ")")
+                                          + "  |  Loaded: " + (controlBackend.kaiStatus.loaded_model || "None (0 MB idle)")
                                           + "  |  Cloud Key: " + (controlBackend.kaiStatus.cloud_configured ? controlBackend.kaiStatus.cloud_provider : "Not set")
                                 }
 

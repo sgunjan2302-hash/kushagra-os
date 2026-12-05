@@ -20,7 +20,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.0.0)"
+      PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.0.1)"
 
   - type: signing
 

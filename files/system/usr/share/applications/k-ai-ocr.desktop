@@ -10,3 +10,4 @@ Categories=Utility;Accessibility;
 Keywords=ocr;screen;text;hindi;english;k-ai;
 NoDisplay=false
 StartupNotify=true
+StartupWMClass=k-ai-ocr

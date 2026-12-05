@@ -203,14 +203,14 @@ seed_panel_colorizer_presets() {
 }
 
 enforce_desktop_defaults() {
-    # SingleClick=false, Inter + Noto Sans Devanagari typography, Breeze widget style (zero Union), KWin Meta+T & 3 Spaces
+    # SingleClick=false, sans-serif font stack (resolving Inter + Noto Sans Devanagari), Breeze widget style (zero Union), KWin Meta+T & 3 Spaces
     ini_set "${KDEGLOBALS}" "KDE" "SingleClick" "false"
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
-    ini_set "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "desktopFont" "Inter,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "menuFont" "Inter,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "toolBarFont" "Inter,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "smallestReadableFont" "Inter,8,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "font" "sans-serif,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "desktopFont" "sans-serif,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "menuFont" "sans-serif,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "toolBarFont" "sans-serif,10,-1,5,50,0,0,0,0,0"
+    ini_set "${KDEGLOBALS}" "General" "smallestReadableFont" "sans-serif,8,-1,5,50,0,0,0,0,0"
     ini_set "${KDEGLOBALS}" "General" "AccentColor" "255,153,51"
     ini_set "${KDEGLOBALS}" "General" "accentColorFromWallpaper" "false"
 
@@ -260,6 +260,7 @@ GenericName=File Manager
 Comment=Browse local files and folders
 Exec=dolphin %u
 Icon=org.kde.dolphin
+StartupWMClass=org.kde.dolphin
 Terminal=false
 Categories=System;FileTools;FileManager;
 EOF
@@ -274,6 +275,7 @@ GenericName=Web Browser
 Comment=Browse the web cleanly
 Exec=firefox %u
 Icon=firefox
+StartupWMClass=firefox
 Terminal=false
 Categories=Network;WebBrowser;
 EOF
@@ -288,6 +290,7 @@ GenericName=Local & Cloud AI Assistant
 Comment=Ask questions, capture screen text, or run approved actions
 Exec=/usr/bin/k-ai-drawer
 Icon=k-ai-assistant
+StartupWMClass=k-ai-drawer
 Terminal=false
 Categories=Utility;
 EOF
@@ -302,6 +305,7 @@ GenericName=System & Continuity Controls
 Comment=Manage wallpapers, Liquid Glass, Ai साथी, and system health
 Exec=/usr/bin/kushagra-control-center
 Icon=kushagra-control-center
+StartupWMClass=kushagra-control-center
 Terminal=false
 Categories=Settings;DesktopSettings;
 EOF
@@ -517,7 +521,7 @@ payload = {
     "high_contrast": high_contrast == "true",
     "color_scheme": color_scheme,
     "single_click": False,
-    "font": "Inter,10,-1,5,50,0,0,0,0,0",
+    "font": "sans-serif,10,-1,5,50,0,0,0,0,0",
     "panel_colorizer_backend": colorizer_backend,
     "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
 }
@@ -589,7 +593,7 @@ PYEOF
     fi
 
     single_click="$(ini_get "${KDEGLOBALS}" "KDE" "SingleClick" "false")"
-    font_val="$(ini_get "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,50,0,0,0,0,0")"
+    font_val="$(ini_get "${KDEGLOBALS}" "General" "font" "sans-serif,10,-1,5,50,0,0,0,0,0")"
 
     if [ "${json_mode}" -eq 1 ]; then
         if command -v python3 >/dev/null 2>&1; then

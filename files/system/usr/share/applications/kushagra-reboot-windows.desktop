@@ -10,3 +10,4 @@ Terminal=false
 Categories=System;
 Keywords=Windows;Reboot;Dual-Boot;BootNext;UEFI;
 StartupNotify=false
+StartupWMClass=kushagra-reboot-windows

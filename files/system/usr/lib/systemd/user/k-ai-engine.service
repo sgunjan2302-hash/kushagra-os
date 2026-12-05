@@ -5,7 +5,6 @@ After=k-ai-engine.socket
 
 [Service]
 Type=simple
-ExecStartPre=-/usr/libexec/k-ai-gpu-profile compute
 ExecStart=/usr/bin/k-ai-engine serve
 ExecStopPost=-/usr/libexec/k-ai-gpu-profile auto
 Restart=on-failure

@@ -74,6 +74,7 @@ for py in \
     files/system/usr/bin/kushagra-sealed-upgrade \
     files/system/usr/libexec/k-ai-gpu-profile \
     files/system/usr/share/kushagra-os/control-center/*.py \
+    files/system/usr/share/kconf_update/*.py \
     tests/audit_repo.py \
     tests/e2e_v060_f45.py \
     tests/e2e_v070_india_dpi.py \

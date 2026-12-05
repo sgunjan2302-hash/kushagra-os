@@ -121,27 +121,14 @@ PlasmoidItem {
                 anchors.centerIn: parent
                 spacing: 8
 
-                Rectangle {
-                    width: 20
-                    height: 20
-                    radius: 6
-                    color: "#003366"
-                    border.width: 1
-                    border.color: "#FF9933"
-
-                    // Use read-only TextEdit so Panel Colorizer foreground walk keeps high-contrast white क
-                    TextEdit {
-                        anchors.centerIn: parent
-                        readOnly: true
-                        enabled: false
-                        selectByMouse: false
-                        activeFocusOnPress: false
-                        text: "क"
-                        color: "#FFFFFF"
-                        font.family: "Noto Sans Devanagari"
-                        font.pixelSize: 12
-                        font.weight: Font.Bold
-                    }
+                Image {
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 20
+                    source: "file:///usr/share/kushagra-os/branding/logo-symbol.svg"
+                    sourceSize.width: 24
+                    sourceSize.height: 24
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
                 }
 
                 Text {

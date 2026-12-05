@@ -577,6 +577,7 @@ def probe_kai_status() -> dict[str, Any]:
         "vulkan_available": vulkan_avail,
         "local_enabled": bool(engine_data.get("local_enabled", detect_data.get("local_enabled", False))),
         "recommended_model": str(engine_data.get("recommended_model") or detect_data.get("recommended_model") or "Cloud API"),
+        "models_dir": str(engine_data.get("models_dir") or detect_data.get("models_dir") or "~/.local/share/k-ai/models"),
         "available_models": list(engine_data.get("available_models") or []),
         "model_loaded": model_loaded,
         "loaded_model": loaded_model,

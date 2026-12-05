@@ -382,10 +382,15 @@ echo -n "Checking Baloo lock & K-AI Semantic RAG daemon... "
 if [ -f "/etc/xdg/baloofilerc" ] \
     && grep -q 'only basic indexing=true' /etc/xdg/baloofilerc \
     && [ -x "/usr/libexec/k-ai-ragd" ] \
+    && [ -f "/usr/lib/systemd/user/k-ai-ragd.socket" ] \
     && [ -f "/usr/share/kushagra-os/kai/rag_schema.sql" ] \
     && [ -f "/usr/share/kushagra-os/kai/rag_parsers.py" ] \
     && [ -d "/usr/lib/kushagra-rag-venv" ]; then
-    record_pass "Baloo locked to metadata-only; k-ai-ragd & /usr/lib/kushagra-rag-venv ready"
+    if systemctl --global is-enabled k-ai-ragd.service >/dev/null 2>&1; then
+        record_fail "k-ai-ragd.service is enabled globally (must use k-ai-ragd.socket only for 0 MB idle RAM)"
+    else
+        record_pass "Baloo locked to metadata-only; k-ai-ragd.socket & /usr/lib/kushagra-rag-venv ready"
+    fi
 else
     record_fail "Baloo lock, k-ai-ragd, or /usr/lib/kushagra-rag-venv incomplete"
 fi
@@ -535,7 +540,7 @@ fi
 echo -n "Checking Option 5 AI tuning (kargs.d, k-ai.slice, k-ai-gpu-profile)... "
 polkit_rule_ok=0
 polkit_unreadable=0
-if [ -f "/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules" ]; then
+if [ -f "/usr/share/polkit-1/rules.d/49-kushagra-kai-gpu.rules" ] || [ -f "/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules" ]; then
     polkit_rule_ok=1
 elif [ "$(id -u)" -ne 0 ] && [ -d "/etc/polkit-1/rules.d" ] && [ ! -r "/etc/polkit-1/rules.d" ]; then
     polkit_unreadable=1

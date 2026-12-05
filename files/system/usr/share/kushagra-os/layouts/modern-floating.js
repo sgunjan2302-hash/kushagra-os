@@ -56,6 +56,7 @@ topBar.addWidget("org.kushagra.statuspill");
 var tray = topBar.addWidget("org.kde.plasma.systemtray");
 tray.currentConfigGroup = ["General"];
 tray.writeConfig("showAllItems", false);
+tray.writeConfig("hiddenItems", "org.kde.plasma.keyboardlayout,org.kde.plasma.manage-inputmethod,Fcitx,Xwayland Video Bridge");
 
 var clock = topBar.addWidget("org.kde.plasma.digitalclock");
 clock.currentConfigGroup = ["Appearance"];
@@ -105,7 +106,6 @@ launcher.currentConfigGroup = ["General"];
 launcher.writeConfig("icon", "kushagra-logo");
 launcher.writeConfig("useExtraRunners", true);
 
-dock.addWidget("org.kushagra.searchpill");
 dock.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = dock.addWidget("org.kde.plasma.icontasks");

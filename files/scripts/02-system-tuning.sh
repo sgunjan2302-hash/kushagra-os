@@ -33,10 +33,10 @@ fi
 for cfg in \
     /etc/systemd/zram-generator.conf \
     /etc/environment \
-    /etc/polkit-1/rules.d/50-kushagra-oobe.rules \
-    /etc/polkit-1/rules.d/50-kushagra-installer.rules \
-    /etc/polkit-1/rules.d/50-kushagra-kavach.rules \
-    /etc/polkit-1/rules.d/50-kushagra-kai.rules \
+    /usr/share/polkit-1/rules.d/50-kushagra-oobe.rules \
+    /usr/share/polkit-1/rules.d/50-kushagra-installer.rules \
+    /usr/share/polkit-1/rules.d/50-kushagra-kavach.rules \
+    /usr/share/polkit-1/rules.d/50-kushagra-kai.rules \
     /etc/anaconda/profile.d/kushagra-os.conf \
     /etc/modules-load.d/90-kushagra-ntsync.conf \
     /etc/udev/rules.d/90-kushagra-ntsync.rules \
@@ -67,9 +67,12 @@ for cfg in \
     /usr/lib/systemd/user/k-ai-engine.service \
     /usr/lib/systemd/user/k-ai-voice.socket \
     /usr/lib/systemd/user/k-ai-voice.service \
+    /usr/lib/systemd/user/k-ai-ragd.socket \
     /usr/lib/systemd/user/k-ai-ragd.service \
     /usr/lib/systemd/system/kushagra-dualboot-detect.service \
     /usr/lib/systemd/system/kushagra-podman6-migrate.service \
+    /usr/lib/systemd/system/logrotate.service.d/10-kushagra-bootlog-selinux.conf \
+    /usr/lib/tmpfiles.d/kushagra-bootlog.conf \
     /usr/lib/tmpfiles.d/kushagra-kavach.conf \
     /usr/share/plymouth/themes/kushagra/kushagra.plymouth \
     /usr/share/plymouth/themes/kushagra/watermark.png \
@@ -133,17 +136,25 @@ for cfg in \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces/settings.json \
     /usr/lib/systemd/user/grub-boot-success.service.d/10-sealed-boot-guard.conf \
+    /usr/lib/systemd/user/kushagra-ux-pre-shell.service \
+    /usr/lib/systemd/user/wireplumber.service.d/10-kushagra-restart.conf \
     /usr/lib/systemd/system-preset/80-kushagra-desktop.preset \
+    /usr/share/kconf_update/kushagra-ux-101.upd \
     /etc/xdg/autostart/kushagra-ux-migrate.desktop \
     /usr/share/icons/hicolor/scalable/apps/kushagra-control-center.svg \
     /usr/share/icons/hicolor/scalable/apps/k-ai-assistant.svg \
     /usr/share/icons/hicolor/scalable/apps/k-ai-followalong.svg \
     /usr/share/icons/hicolor/scalable/apps/k-ai-ocr.svg \
     /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg \
+    /usr/share/kushagra-os/theme/widgets/tasks.svg \
+    /usr/share/kushagra-os/icons/squircle/firefox.svg \
+    /usr/share/kushagra-os/icons/squircle/org.kde.dolphin.svg \
+    /usr/share/kushagra-os/icons/squircle/utilities-terminal.svg \
+    /usr/share/kushagra-os/icons/squircle/systemsettings.svg \
     /usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml \
     /usr/lib/systemd/user/k-ai.slice \
     /usr/lib/systemd/user/k-ai-engine.service \
-    /etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules \
+    /usr/share/polkit-1/rules.d/49-kushagra-kai-gpu.rules \
     /etc/distrobox/distrobox.conf \
     /usr/share/applications/kushagra-control-center.desktop \
     /usr/share/kushagra-os/control-center/Main.qml \
@@ -204,19 +215,47 @@ if [ -f /usr/share/kushagra-os/branding/logo-symbol.svg ]; then
     install -D -m 0644 /usr/share/kushagra-os/branding/logo-symbol.svg /usr/share/icons/hicolor/scalable/apps/kushagra-logo.svg
 fi
 
-# Ensure Papirus themes resolve Kushagra's Bazaar squircle before Flatpak's hicolor export
-if [ -f /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg ]; then
-    for icon_theme in Papirus Papirus-Dark Papirus-Light; do
-        if [ -d "/usr/share/icons/${icon_theme}/64x64/apps" ]; then
-            install -D -m 0644 /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg \
-                "/usr/share/icons/${icon_theme}/64x64/apps/io.github.kolunmi.Bazaar.svg"
+# Ensure Papirus themes resolve Kushagra's Bazaar & pinned G2 squircle icons uniformly
+for sq_src in \
+    /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg \
+    /usr/share/icons/hicolor/scalable/apps/kushagra-control-center.svg \
+    /usr/share/icons/hicolor/scalable/apps/k-ai-assistant.svg \
+    /usr/share/icons/hicolor/scalable/apps/k-ai-followalong.svg \
+    /usr/share/icons/hicolor/scalable/apps/k-ai-ocr.svg \
+    /usr/share/icons/hicolor/scalable/apps/kushagra-logo.svg \
+    /usr/share/kushagra-os/icons/squircle/firefox.svg \
+    /usr/share/kushagra-os/icons/squircle/org.kde.dolphin.svg \
+    /usr/share/kushagra-os/icons/squircle/utilities-terminal.svg \
+    /usr/share/kushagra-os/icons/squircle/systemsettings.svg; do
+    [ -f "$sq_src" ] || continue
+    sq_name="$(basename "$sq_src")"
+    for icon_size in 32x32 48x48 64x64; do
+        target_dir="/usr/share/icons/Papirus/${icon_size}/apps"
+        if [ -d "$target_dir" ]; then
+            dst="${target_dir}/${sq_name}"
+            if [ -L "$dst" ]; then
+                resolved_dst="$(readlink -f "$dst" 2>/dev/null || true)"
+                [ -n "$resolved_dst" ] && [ -e "$resolved_dst" ] && dst="$resolved_dst"
+            fi
+            install -D -m 0644 "$sq_src" "$dst"
         fi
     done
-    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        for icon_theme in hicolor Papirus Papirus-Dark Papirus-Light; do
-            [ -f "/usr/share/icons/${icon_theme}/index.theme" ] && gtk-update-icon-cache -f -t "/usr/share/icons/${icon_theme}" >/dev/null 2>&1 || true
-        done
-    fi
+done
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    for icon_theme in hicolor Papirus Papirus-Dark Papirus-Light; do
+        [ -f "/usr/share/icons/${icon_theme}/index.theme" ] && gtk-update-icon-cache -f -t "/usr/share/icons/${icon_theme}" >/dev/null 2>&1 || true
+    done
+fi
+
+# Install frosted Kushagra active task indicator pill over Plasma default/widgets/tasks.svgz
+if [ -f /usr/share/kushagra-os/theme/widgets/tasks.svg ] && [ -d /usr/share/plasma/desktoptheme/default/widgets ]; then
+    gzip -cn /usr/share/kushagra-os/theme/widgets/tasks.svg > /usr/share/plasma/desktoptheme/default/widgets/tasks.svgz
+    chmod 0644 /usr/share/plasma/desktoptheme/default/widgets/tasks.svgz
+fi
+
+# Keep default Mac-Glass desktop canvas calm & clutter-free (~/Desktop shortcuts remain intact)
+if [ -f /usr/share/plasma/shells/org.kde.plasma.desktop/contents/defaults ]; then
+    sed -i -E 's/^Containment=org\.kde\.plasma\.folder$/Containment=org.kde.plasma.desktop/' /usr/share/plasma/shells/org.kde.plasma.desktop/contents/defaults || true
 fi
 
 # 3. Enforce executable permissions on Kushagra OS system binaries & OOBE/Installer helpers
@@ -290,7 +329,8 @@ for bin in \
     /usr/lib/greenboot/check/wanted.d/10_kushagra_desktop_sanity.sh \
     /usr/lib/greenboot/red.d/10_kushagra_failure_log.sh \
     /usr/lib/greenboot/green.d/10_kushagra_boot_ok.sh \
-    /usr/lib/systemd/system-generators/kushagra-live-plymouth-generator; do
+    /usr/lib/systemd/system-generators/kushagra-live-plymouth-generator \
+    /usr/share/kconf_update/kushagra-ux-101.py; do
     if [ -f "$bin" ]; then
         chmod 0755 "$bin"
         echo "Set 0755 permissions on $bin"
@@ -339,8 +379,9 @@ fi
 # keep gnome-keyring-daemon.socket masked so ksecretd owns org.freedesktop.secrets,
 # enable Podman 6 BoltDB->SQLite migration & kmscon with tty5 fbcon rescue.
 if command -v systemctl >/dev/null 2>&1; then
-    systemctl --global enable k-ai-engine.socket k-ai-voice.socket k-ai-ragd.service 2>/dev/null || true
-    systemctl --global disable k-ai-engine.service k-ai-voice.service 2>/dev/null || true
+    systemctl --global enable k-ai-engine.socket k-ai-voice.socket k-ai-ragd.socket 2>/dev/null || true
+    systemctl --global disable k-ai-engine.service k-ai-voice.service k-ai-ragd.service 2>/dev/null || true
+    systemctl --global enable kushagra-ux-pre-shell.service 2>/dev/null || true
     systemctl --global mask gnome-keyring-daemon.socket 2>/dev/null || true
     systemctl enable kushagra-dualboot-detect.service 2>/dev/null || true
     systemctl enable kushagra-flatpak-verified-init.service 2>/dev/null || true

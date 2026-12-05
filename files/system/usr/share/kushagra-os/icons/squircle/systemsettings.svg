@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="stBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#64748B"/>
+      <stop offset="100%" stop-color="#334155"/>
+    </linearGradient>
+  </defs>
+  <path d="M 79.68,8.00 L 48.32,8.00 C 31.95,8.00 27.15,8.00 21.76,10.75 C 17.02,13.16 13.16,17.02 10.75,21.76 C 8.00,27.15 8.00,31.95 8.00,48.32 L 8.00,79.68 C 8.00,96.05 8.00,100.85 10.75,106.24 C 13.16,110.98 17.02,114.84 21.76,117.25 C 27.15,120.00 31.95,120.00 48.32,120.00 L 79.68,120.00 C 96.05,120.00 100.85,120.00 106.24,117.25 C 110.98,114.84 114.84,110.98 117.25,106.24 C 120.00,100.85 120.00,96.05 120.00,79.68 L 120.00,48.32 C 120.00,31.95 120.00,27.15 117.25,21.76 C 114.84,17.02 110.98,13.16 106.24,10.75 C 100.85,8.00 96.05,8.00 79.68,8.00 Z" fill="url(#stBg)" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="2"/>
+  <g fill="#F8FAFC" transform="translate(64,64)">
+    <rect x="-7" y="-34" width="14" height="68" rx="5"/>
+    <rect x="-7" y="-34" width="14" height="68" rx="5" transform="rotate(60)"/>
+    <rect x="-7" y="-34" width="14" height="68" rx="5" transform="rotate(120)"/>
+    <circle cx="0" cy="0" r="24" fill="#F8FAFC"/>
+    <circle cx="0" cy="0" r="11" fill="#334155"/>
+  </g>
+</svg>

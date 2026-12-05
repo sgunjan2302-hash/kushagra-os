@@ -4,8 +4,8 @@ Documentation=https://github.com/kushagra-os
 ConditionUser=!liveuser
 ConditionUser=!kushagra-oobe
 ConditionKernelCommandLine=!rd.live.image
-After=graphical-session.target k-ai-engine.socket
-Wants=k-ai-engine.socket
+Requires=k-ai-ragd.socket
+After=k-ai-ragd.socket k-ai-engine.socket
 
 [Service]
 Type=simple
@@ -14,7 +14,9 @@ Restart=on-failure
 RestartSec=5s
 Nice=15
 IOSchedulingClass=idle
+MemoryHigh=384M
 MemoryMax=768M
+MemorySwapMax=0
 CPUWeight=20
 Slice=background.slice
 NoNewPrivileges=yes

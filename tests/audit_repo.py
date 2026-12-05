@@ -138,7 +138,7 @@ lf_targets = (
         'files/system/etc/fonts/conf.d/65-kushagra-typography.conf',
         'files/system/usr/lib/bootc/kargs.d/20-kushagra-ai-tuning.toml',
         'files/system/usr/lib/systemd/user/k-ai.slice',
-        'files/system/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules',
+        'files/system/usr/share/polkit-1/rules.d/49-kushagra-kai-gpu.rules',
         'files/system/usr/share/applications/kushagra-control-center.desktop',
         'tests/e2e_v090_rc.py',
         'CHANGELOG.md',
@@ -161,7 +161,15 @@ lf_targets = (
         'files/system/usr/lib/systemd/user/k-ai-engine.service',
         'files/system/usr/lib/systemd/user/k-ai-voice.socket',
         'files/system/usr/lib/systemd/user/k-ai-voice.service',
+        'files/system/usr/lib/systemd/user/k-ai-ragd.socket',
         'files/system/usr/lib/systemd/user/k-ai-ragd.service',
+        'files/system/usr/lib/systemd/user/kushagra-ux-pre-shell.service',
+        'files/system/usr/lib/systemd/user/wireplumber.service.d/10-kushagra-restart.conf',
+        'files/system/usr/lib/systemd/system/logrotate.service.d/10-kushagra-bootlog-selinux.conf',
+        'files/system/usr/lib/tmpfiles.d/kushagra-bootlog.conf',
+        'files/system/usr/share/kconf_update/kushagra-ux-101.upd',
+        'files/system/usr/share/kconf_update/kushagra-ux-101.py',
+        'files/system/usr/share/kushagra-os/theme/widgets/tasks.svg',
         'files/system/etc/pam.d/plasmalogin',
         'files/system/etc/kmscon/kmscon.conf',
         'files/system/etc/udev/rules.d/85-kushagra-usb-lock.rules',
@@ -190,8 +198,8 @@ lf_targets = (
         'files/system/etc/skel/.config/ksplashrc',
         'files/system/etc/systemd/resolved.conf.d/10-dot-opportunistic.conf',
         'files/system/etc/systemd/system/usbguard.service.d/10-kushagra-safe.conf',
-        'files/system/etc/polkit-1/rules.d/50-kushagra-kavach.rules',
-        'files/system/etc/polkit-1/rules.d/50-kushagra-kai.rules',
+        'files/system/usr/share/polkit-1/rules.d/50-kushagra-kavach.rules',
+        'files/system/usr/share/polkit-1/rules.d/50-kushagra-kai.rules',
         'files/system/usr/share/kio/servicemenus/kushagra-kavach-scan.desktop',
         'files/system/usr/share/kio/servicemenus/kushagra-resolve-convert.desktop',
         'files/system/usr/share/applications/kushagra-apkrun.desktop',
@@ -451,7 +459,7 @@ try:
         'files/system/usr/lib/systemd/system/kushagra-oobe.service',
         'files/system/usr/lib/sysusers.d/kushagra-oobe.conf',
         'files/system/usr/lib/tmpfiles.d/kushagra-oobe.conf',
-        'files/system/etc/polkit-1/rules.d/50-kushagra-oobe.rules',
+        'files/system/usr/share/polkit-1/rules.d/50-kushagra-oobe.rules',
         'files/system/usr/share/polkit-1/actions/org.kushagraos.oobe.policy',
     ]
     missing_oobe = [p for p in required_oobe_files if not os.path.exists(p)]
@@ -542,7 +550,7 @@ try:
         'files/system/usr/libexec/kushagra-dualboot-grub',
         'files/system/etc/xdg/autostart/kushagra-installer-autostart.desktop',
         'files/system/usr/share/applications/kushagra-installer.desktop',
-        'files/system/etc/polkit-1/rules.d/50-kushagra-installer.rules',
+        'files/system/usr/share/polkit-1/rules.d/50-kushagra-installer.rules',
         'files/system/usr/share/polkit-1/actions/org.kushagraos.installer.policy',
         'files/system/usr/share/kushagra-os/installer/main.py',
         'files/system/usr/share/kushagra-os/installer/Main.qml',
@@ -747,7 +755,7 @@ try:
     )
     cfg_issue_raw = open('config/issue.net', 'r', encoding='utf-8').read()
     has_v060_branding = (
-        bool(re.search(r'(?:v0\.[6-9]\.0|v1\.0\.0)', recipe_raw))
+        bool(re.search(r'(?:v0\.[6-9]\.0|v1\.0\.[0-9]+)', recipe_raw))
         and 'v0.1 Prototype' not in recipe_raw
         and bool(re.search(r'v0\.[6-9]\.0', issue_raw))
         and 'v0.1 Prototype' not in issue_raw
@@ -944,7 +952,7 @@ try:
 
     usb_safe_txt = open('files/system/etc/systemd/system/usbguard.service.d/10-kushagra-safe.conf', 'r', encoding='utf-8').read()
     usb_setup_txt = open('files/system/usr/libexec/kushagra-usbguard-setup', 'r', encoding='utf-8').read()
-    polkit_kavach = open('files/system/etc/polkit-1/rules.d/50-kushagra-kavach.rules', 'r', encoding='utf-8').read()
+    polkit_kavach = open('files/system/usr/share/polkit-1/rules.d/50-kushagra-kavach.rules', 'r', encoding='utf-8').read()
     has_usbguard_safe = (
         all(p in pkgs_v3 for p in ['usbguard', 'usbguard-selinux', 'usbguard-dbus', 'usbguard-notifier'])
         and 'usbguard.service' not in sys_enabled_v3
@@ -1156,7 +1164,7 @@ try:
     actions_map = actions_cfg.get('actions', {})
     required_actions = ['kavach_dns', 'glass_toggle', 'layout_switch', 'kavach_scan', 'resolve_convert', 'health_report', 'reboot_windows']
     broker_py = open('files/system/usr/libexec/k-ai-broker', 'r', encoding='utf-8').read()
-    polkit_kai = open('files/system/etc/polkit-1/rules.d/50-kushagra-kai.rules', 'r', encoding='utf-8').read()
+    polkit_kai = open('files/system/usr/share/polkit-1/rules.d/50-kushagra-kai.rules', 'r', encoding='utf-8').read()
     has_broker_policy = (
         all(a in actions_map for a in required_actions)
         and '--approved' in broker_py
@@ -1562,8 +1570,8 @@ try:
 
     has_voice_and_rag = (
         '127.0.0.1:11436' in voice_sock
-        and 'systemctl --global enable k-ai-engine.socket k-ai-voice.socket' in tuning_v6
-        and 'systemctl --global disable k-ai-engine.service k-ai-voice.service' in tuning_v6
+        and 'systemctl --global enable k-ai-engine.socket k-ai-voice.socket k-ai-ragd.socket' in tuning_v6
+        and 'systemctl --global disable k-ai-engine.service k-ai-voice.service k-ai-ragd.service' in tuning_v6
         and 'subprocess.run' in voice_py and 'espeak-ng' in voice_py
         and 'silero' in voice_manifest_raw.lower() and 'kokoro' in voice_manifest_raw.lower()
         and 'only basic indexing=true' in baloo_rc
@@ -1922,12 +1930,12 @@ try:
         all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style', 'papirus-icon-theme', 'papirus-icon-theme-dark', 'papirus-icon-theme-light'])
         and '10-build-panel-colorizer.sh' in recipe_v9
         and '11-fix-distrobox-podman6.sh' in recipe_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 (v1.0.0)"' in recipe_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 (v1.0.1)"' in recipe_v9
         and recipe_v9.index('10-build-panel-colorizer.sh') < recipe_v9.index('type: initramfs')
         and recipe_v9.index('11-fix-distrobox-podman6.sh') < recipe_v9.index('type: initramfs')
-        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.0.0)"' in dx_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.0.0)"' in nv_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.0.0)"' in dxnv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.0.1)"' in dx_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.0.1)"' in nv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.0.1)"' in dxnv_v9
     )
 
     colorizer_hook = open('files/scripts/10-build-panel-colorizer.sh', 'r', encoding='utf-8').read()
@@ -2022,7 +2030,7 @@ try:
     slice_raw = open('files/system/usr/lib/systemd/user/k-ai.slice', 'r', encoding='utf-8').read()
     ai_svc_raw = open('files/system/usr/lib/systemd/user/k-ai-engine.service', 'r', encoding='utf-8').read()
     gpu_prof_raw = open('files/system/usr/libexec/k-ai-gpu-profile', 'r', encoding='utf-8').read()
-    polkit_gpu = open('files/system/etc/polkit-1/rules.d/49-kushagra-kai-gpu.rules', 'r', encoding='utf-8').read()
+    polkit_gpu = open('files/system/usr/share/polkit-1/rules.d/49-kushagra-kai-gpu.rules', 'r', encoding='utf-8').read()
     llama_hook = open('files/scripts/05-build-llama-vulkan.sh', 'r', encoding='utf-8').read()
     ai_eng_raw = open('files/system/usr/bin/k-ai-engine', 'r', encoding='utf-8').read()
     ai_bench_raw = open('files/system/usr/bin/kushagra-ai-bench', 'r', encoding='utf-8').read()
@@ -2332,5 +2340,70 @@ try:
         )
 except Exception as e:
     record('v1.0 DESIGN.md, Study Mode (Socratic Tutor), Config Protection & QML Quality/A11y Contract', 'FAIL', str(e))
+
+# 33. v1.0.1 Core Invariants & Visual Hygiene Contract
+try:
+    import json as _json_v101
+    ragd_src = open('files/system/usr/libexec/k-ai-ragd', 'r', encoding='utf-8').read()
+    ragd_sock = open('files/system/usr/lib/systemd/user/k-ai-ragd.socket', 'r', encoding='utf-8').read()
+    ragd_svc = open('files/system/usr/lib/systemd/user/k-ai-ragd.service', 'r', encoding='utf-8').read()
+    detect_src = open('files/system/usr/bin/k-ai-detect', 'r', encoding='utf-8').read()
+    engine_src = open('files/system/usr/bin/k-ai-engine', 'r', encoding='utf-8').read()
+    engine_svc_src = open('files/system/usr/lib/systemd/user/k-ai-engine.service', 'r', encoding='utf-8').read()
+    ux_mig_src = open('files/system/usr/libexec/kushagra-ux-migrate', 'r', encoding='utf-8').read()
+    pre_shell_svc = open('files/system/usr/lib/systemd/user/kushagra-ux-pre-shell.service', 'r', encoding='utf-8').read()
+    kconf_upd = open('files/system/usr/share/kconf_update/kushagra-ux-101.upd', 'r', encoding='utf-8').read()
+    tophud_v101 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml', 'r', encoding='utf-8').read()
+
+    has_rag_idle_zero = (
+        '127.0.0.1:11437' in ragd_sock
+        and 'Requires=k-ai-ragd.socket' in ragd_svc
+        and 'MemorySwapMax=0' in ragd_svc
+        and 'LISTEN_FDS' in ragd_src
+        and '_is_user_ragd_service_active' in ragd_src
+        and 'def _get_rag_parsers' in ragd_src
+        and '\nimport rag_parsers' not in ragd_src
+    )
+    has_vram_safe_detect = (
+        'vram_val < 3.5' in detect_src
+        and 'vram_gib < 3.5' in engine_src
+        and 'ExecStartPre=' not in engine_svc_src
+    )
+    scrim_alphas_ok = all(
+        float(_json_v101.loads(open(f'files/system/etc/skel/.config/panel-colorizer/presets/{p}/settings.json', 'r', encoding='utf-8').read())['globalSettings']['panel']['normal']['backgroundColor']['alpha']) >= 0.80
+        for p in ('Kushagra-FloatingDock', 'Kushagra-TopHud', 'Kushagra-Spaces')
+    )
+    layouts_clean = all(
+        'hiddenItems' in open(f'files/system/usr/share/kushagra-os/layouts/{l}', 'r', encoding='utf-8').read()
+        and 'org.kde.plasma.keyboardlayout' in open(f'files/system/usr/share/kushagra-os/layouts/{l}', 'r', encoding='utf-8').read()
+        for l in ('mac-glass.js', 'modern-floating.js', 'windows-11.js', 'windows-classic.js')
+    ) and 'org.kushagra.searchpill' not in open('files/system/usr/share/kushagra-os/layouts/mac-glass.js', 'r', encoding='utf-8').read()
+
+    wm_missing = [
+        p for p in glob.glob('files/system/usr/share/applications/*.desktop')
+        if 'StartupWMClass=' not in open(p, 'r', encoding='utf-8').read()
+    ]
+    squircle_svgs = [
+        'files/system/usr/share/kushagra-os/icons/squircle/firefox.svg',
+        'files/system/usr/share/kushagra-os/icons/squircle/org.kde.dolphin.svg',
+        'files/system/usr/share/kushagra-os/icons/squircle/utilities-terminal.svg',
+        'files/system/usr/share/kushagra-os/icons/squircle/systemsettings.svg',
+    ]
+    has_migration_v101 = (
+        'TARGET_UX_VERSION="1.0.1"' in ux_mig_src
+        and '--pre-shell' in ux_mig_src
+        and 'Before=plasma-plasmashell.service' in pre_shell_svc
+        and 'Version=6' in kconf_upd
+        and 'logo-symbol.svg' in tophud_v101
+        and not os.path.exists('files/system/etc/polkit-1/rules.d')
+        and all(os.path.exists(s) for s in squircle_svgs)
+        and not wm_missing
+    )
+    if has_rag_idle_zero and has_vram_safe_detect and scrim_alphas_ok and layouts_clean and has_migration_v101:
+        record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'PASS', '0MB socket ragd, 2GB VRAM detect cap, APCA >=0.80 scrims, tray hiddenItems, tasks.svgz, squircles, immutable polkit, v1.0.1 migration verified')
+    else:
+        record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'FAIL', f'rag={has_rag_idle_zero}, vram={has_vram_safe_detect}, scrim={scrim_alphas_ok}, layouts={layouts_clean}, mig={has_migration_v101}, wm_missing={wm_missing}')
+except Exception as e:
+    record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

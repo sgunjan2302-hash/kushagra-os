@@ -8,5 +8,6 @@ Icon=application-x-ms-dos-executable
 Terminal=false
 NoDisplay=true
 StartupNotify=true
+StartupWMClass=kushagra-winrun
 InitialPreference=10
 MimeType=application/vnd.microsoft.portable-executable;application/x-ms-dos-executable;application/x-msdownload;application/x-dosexec;application/x-ms-ne-executable;application/x-msi;

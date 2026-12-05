@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v0.9.4)
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.0.1)
 # Automatically updates existing users' Plasma panels, Panel Colorizer presets,
-# KWin BlurEffect/Spaces/Rules defaults, and Preview 02 desktop shortcuts after bootc upgrade,
-# while preserving the user's chosen UI mode, wallpaper, Mica theme, and glass tint.
+# KWin BlurEffect/Spaces/Rules defaults, typography, and desktop containment cleanly.
 
-TARGET_UX_VERSION="0.9.4"
+TARGET_UX_VERSION="1.0.1"
+PRE_SHELL=0
+if [ "${1:-}" = "--pre-shell" ]; then
+    PRE_SHELL=1
+fi
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 STATE_DIR="${CONFIG_DIR}/kushagra"
 STAMP_FILE="${STATE_DIR}/ux-version"
@@ -59,6 +62,51 @@ is_graphical_vt_active() {
     fi
     return 0
 }
+
+if [ "${PRE_SHELL}" -eq 1 ]; then
+    rm -f "${HOME}/Desktop/liveinst.desktop" 2>/dev/null || true
+    if [ -x "${GLASS_TOGGLE_BIN}" ]; then
+        "${GLASS_TOGGLE_BIN}" repair-rules >/dev/null 2>&1 || true
+    fi
+    if [ -f /etc/skel/.config/plasma-localerc ] && { [ ! -f "${CONFIG_DIR}/plasma-localerc" ] || grep -q 'brx_IN' "${CONFIG_DIR}/plasma-localerc" 2>/dev/null; }; then
+        cp -f /etc/skel/.config/plasma-localerc "${CONFIG_DIR}/plasma-localerc" || true
+    fi
+    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
+        src_p="/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json"
+        dst_p="${CONFIG_DIR}/panel-colorizer/presets/${preset_name}/settings.json"
+        if [ -f "${src_p}" ]; then
+            mkdir -p "$(dirname "${dst_p}")"
+            cp -f "${src_p}" "${dst_p}"
+            chmod 0644 "${dst_p}" || true
+        fi
+    done
+    if [ -f "${CONFIG_DIR}/kdeglobals" ] && command -v python3 >/dev/null 2>&1; then
+        PRE_MODE=""
+        if [ -f "${CONFIG_DIR}/kushagra/ui-mode" ]; then
+            PRE_MODE="$(tr -d '[:space:]' < "${CONFIG_DIR}/kushagra/ui-mode" 2>/dev/null || true)"
+        elif [ -f "${CONFIG_DIR}/kushagra-ui-mode" ]; then
+            PRE_MODE="$(tr -d '[:space:]' < "${CONFIG_DIR}/kushagra-ui-mode" 2>/dev/null || true)"
+        fi
+        python3 - "${CONFIG_DIR}/kdeglobals" "${CONFIG_DIR}/plasma-org.kde.plasma.desktop-appletsrc" "${PRE_MODE}" <<'PYEOF' || true
+import re, sys
+from pathlib import Path
+kg = Path(sys.argv[1])
+if kg.is_file():
+    raw = kg.read_text(encoding="utf-8", errors="replace")
+    upd = re.sub(r'^((?:font|desktopFont|menuFont|toolBarFont|smallestReadableFont)=)Inter,', r'\1sans-serif,', raw, flags=re.M)
+    if upd != raw:
+        kg.write_text(upd, encoding="utf-8")
+ap = Path(sys.argv[2])
+mode = (sys.argv[3] if len(sys.argv) > 3 else "").lower()
+if ap.is_file() and mode not in ("windows-11", "windows-classic", "familiar", "windows"):
+    raw_ap = ap.read_text(encoding="utf-8", errors="replace")
+    upd_ap = re.sub(r'(\[Containments\]\[1\]\n(?:[^\n[]+\n)*?plugin=)org\.kde\.plasma\.folder\b', r'\1org.kde.plasma.desktop', raw_ap)
+    if upd_ap != raw_ap:
+        ap.write_text(upd_ap, encoding="utf-8")
+PYEOF
+    fi
+    exit 0
+fi
 
 # Guard against running off inactive VT (Plasma 6.8.3 evaluateScript crash safety)
 if [ "${KUSHAGRA_UI_FORCE_SCRIPT:-0}" != "1" ] && ! is_graphical_vt_active; then
@@ -172,6 +220,8 @@ esac
 if [ -x "${GLASS_TOGGLE_BIN}" ]; then
     "${GLASS_TOGGLE_BIN}" repair-rules >/dev/null 2>&1 || true
 fi
+
+rm -f "${HOME}/Desktop/liveinst.desktop" 2>/dev/null || true
 
 if [ -x "${UI_MODE_BIN}" ]; then
     if KUSHAGRA_REFRESH_PRESETS=1 "${UI_MODE_BIN}" "${CUR_MODE}" \

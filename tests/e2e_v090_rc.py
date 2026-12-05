@@ -128,7 +128,7 @@ class V090OfflineUnitTests(unittest.TestCase):
             # Verify enforced desktop UX defaults
             kdeglobals_user = (home / ".config/kdeglobals").read_text(encoding="utf-8")
             self.assertIn("SingleClick=false", kdeglobals_user)
-            self.assertIn("Inter", kdeglobals_user)
+            self.assertTrue("sans-serif" in kdeglobals_user or "Inter" in kdeglobals_user)
             self.assertNotIn("union", kdeglobals_user.lower())
             shortcuts_user = (home / ".config/kglobalshortcutsrc").read_text(encoding="utf-8")
             self.assertIn("Meta+T", shortcuts_user)
@@ -228,7 +228,8 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertIn("kushagra-control-center.desktop", win11_js)
             self.assertIn("org.kushagra.tophud", mac_js)
             self.assertIn("org.kushagra.statuspill", mac_js)
-            self.assertIn("org.kushagra.searchpill", mac_js)
+            self.assertNotIn("org.kushagra.searchpill", mac_js)
+            self.assertIn("hiddenItems", mac_js)
             self.assertIn("org.kushagra.welcome", mac_js)
             self.assertIn("org.kushagra.spaces", mac_js)
             self.assertIn("Kushagra-TopHud", mac_js)
@@ -586,7 +587,7 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "0.9.4")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.0.1")
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-Spaces/settings.json").is_file())
             for desk_icon in ("Files.desktop", "Browser.desktop", "K-AI.desktop", "Control-Center.desktop", "Trash.desktop"):
@@ -927,7 +928,7 @@ def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") 
 def _assert_v090_guest_telemetry(body: str, extract_block: Any, extract_kv: Any) -> None:
     """Assert v0.9.0 runtime telemetry parsed from live KVM guest."""
     os_rel = extract_block(body, "# V090_OS_RELEASE_START", "# V090_OS_RELEASE_END")
-    assert "v1.0.0" in os_rel, f"Expected v1.0.0 in /etc/os-release:\n{os_rel}"
+    assert "v1.0.1" in os_rel, f"Expected v1.0.1 in /etc/os-release:\n{os_rel}"
     assert "VERSION_ID=45" in os_rel or 'VERSION_ID="45"' in os_rel, f"Missing VERSION_ID=45:\n{os_rel}"
 
     assert extract_kv(body, "V090_DOLPHIN_FILES") == "1", "org.kde.dolphin.desktop missing Name=Files"

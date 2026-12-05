@@ -247,33 +247,50 @@ def classify_hardware(
     else:
         tier = 3
         tier_name = "local_large"
-        recommended_model = TIER3_MODEL
         local_enabled = True
-        ctx_size = 8192
-        if effective_vulkan and 0.0 < vram_val <= HYBRID_VRAM_MAX_GIB:
+        if effective_vulkan and 0.0 < vram_val < 3.5:
+            # Cap small discrete GPUs (<= 2-3 GiB VRAM, e.g. Polaris11) to 3B Q4_K_M + 4096 ctx
+            recommended_model = TIER2_MODEL
+            ctx_size = 4096
             hybrid_offload = True
-            gpu_layers = 16
+            gpu_layers = 20
             gpu_backend = "vulkan"
-            offload_note = f"hybrid Vulkan+CPU offload (gpu_layers={gpu_layers}, VRAM={vram_val:.2f} GiB)"
-        elif effective_vulkan and vram_val > HYBRID_VRAM_MAX_GIB:
-            hybrid_offload = False
-            gpu_layers = 99
-            gpu_backend = "vulkan"
-            offload_note = f"full Vulkan GPU offload (gpu_layers={gpu_layers}, VRAM={vram_val:.2f} GiB)"
-        elif effective_vulkan:
-            hybrid_offload = True
-            gpu_layers = 24
-            gpu_backend = "vulkan"
-            offload_note = f"integrated Vulkan iGPU+CPU offload (gpu_layers={gpu_layers}, shared RAM)"
+            offload_note = (
+                f"VRAM-capped hybrid Vulkan+CPU offload (gpu_layers={gpu_layers}, "
+                f"VRAM={vram_val:.2f} GiB < 3.5 GiB -> 3B class)"
+            )
+            message = (
+                f"Tier 3 (local_large, 3B VRAM-safe): 3B-4B class local model ({recommended_model}) "
+                f"selected because discrete VRAM is {vram_val:.2f} GiB (< 3.5 GiB) with ctx_size={ctx_size} "
+                f"and {offload_note}. Place GGUF models in {models_dir}."
+            )
         else:
-            hybrid_offload = False
-            gpu_layers = 0
-            gpu_backend = "cpu"
-            offload_note = "CPU-only inference (gpu_layers=0)"
-        message = (
-            f"Tier 3 (local_large): 7B-8B class local model ({recommended_model}) enabled "
-            f"with ctx_size={ctx_size} and {offload_note}. Place GGUF models in {models_dir}."
-        )
+            recommended_model = TIER3_MODEL
+            ctx_size = 8192
+            if effective_vulkan and 0.0 < vram_val <= HYBRID_VRAM_MAX_GIB:
+                hybrid_offload = True
+                gpu_layers = 16
+                gpu_backend = "vulkan"
+                offload_note = f"hybrid Vulkan+CPU offload (gpu_layers={gpu_layers}, VRAM={vram_val:.2f} GiB)"
+            elif effective_vulkan and vram_val > HYBRID_VRAM_MAX_GIB:
+                hybrid_offload = False
+                gpu_layers = 99
+                gpu_backend = "vulkan"
+                offload_note = f"full Vulkan GPU offload (gpu_layers={gpu_layers}, VRAM={vram_val:.2f} GiB)"
+            elif effective_vulkan:
+                hybrid_offload = True
+                gpu_layers = 24
+                gpu_backend = "vulkan"
+                offload_note = f"integrated Vulkan iGPU+CPU offload (gpu_layers={gpu_layers}, shared RAM)"
+            else:
+                hybrid_offload = False
+                gpu_layers = 0
+                gpu_backend = "cpu"
+                offload_note = "CPU-only inference (gpu_layers=0)"
+            message = (
+                f"Tier 3 (local_large): 7B-8B class local model ({recommended_model}) enabled "
+                f"with ctx_size={ctx_size} and {offload_note}. Place GGUF models in {models_dir}."
+            )
 
     return {
         "ram_gib": round(ram_val, 2),

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="fxBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1E2B58"/>
+      <stop offset="55%" stop-color="#2D1B4E"/>
+      <stop offset="100%" stop-color="#151936"/>
+    </linearGradient>
+    <linearGradient id="fxFlame" x1="15%" y1="10%" x2="90%" y2="95%">
+      <stop offset="0%" stop-color="#FFD166"/>
+      <stop offset="45%" stop-color="#FF7B29"/>
+      <stop offset="100%" stop-color="#E63946"/>
+    </linearGradient>
+    <linearGradient id="fxGlobe" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+  </defs>
+  <path d="M 79.68,8.00 L 48.32,8.00 C 31.95,8.00 27.15,8.00 21.76,10.75 C 17.02,13.16 13.16,17.02 10.75,21.76 C 8.00,27.15 8.00,31.95 8.00,48.32 L 8.00,79.68 C 8.00,96.05 8.00,100.85 10.75,106.24 C 13.16,110.98 17.02,114.84 21.76,117.25 C 27.15,120.00 31.95,120.00 48.32,120.00 L 79.68,120.00 C 96.05,120.00 100.85,120.00 106.24,117.25 C 110.98,114.84 114.84,110.98 117.25,106.24 C 120.00,100.85 120.00,96.05 120.00,79.68 L 120.00,48.32 C 120.00,31.95 120.00,27.15 117.25,21.76 C 114.84,17.02 110.98,13.16 106.24,10.75 C 100.85,8.00 96.05,8.00 79.68,8.00 Z" fill="url(#fxBg)" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="2"/>
+  <circle cx="65" cy="66" r="24" fill="url(#fxGlobe)"/>
+  <path d="M 96,46 C 98,66 86,94 58,96 C 36,97 26,79 30,58 C 32,46 42,35 55,30 C 48,40 48,50 56,55 C 44,61 46,79 62,81 C 76,83 86,70 84,56 C 89,54 93,50 96,46 Z" fill="url(#fxFlame)"/>
+</svg>

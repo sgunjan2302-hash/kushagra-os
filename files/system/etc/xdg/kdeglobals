@@ -2,11 +2,11 @@
 AccentColor=255,153,51
 ColorScheme=KushagraMicaDark
 accentColorFromWallpaper=false
-desktopFont=Inter,10,-1,5,50,0,0,0,0,0
-font=Inter,10,-1,5,50,0,0,0,0,0
-menuFont=Inter,10,-1,5,50,0,0,0,0,0
-smallestReadableFont=Inter,8,-1,5,50,0,0,0,0,0
-toolBarFont=Inter,10,-1,5,50,0,0,0,0,0
+desktopFont=sans-serif,10,-1,5,50,0,0,0,0,0
+font=sans-serif,10,-1,5,50,0,0,0,0,0
+menuFont=sans-serif,10,-1,5,50,0,0,0,0,0
+smallestReadableFont=sans-serif,8,-1,5,50,0,0,0,0,0
+toolBarFont=sans-serif,10,-1,5,50,0,0,0,0,0
 
 [Icons]
 Theme=Papirus-Dark

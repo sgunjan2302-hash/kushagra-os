@@ -8,5 +8,6 @@ Icon=application-vnd.android.package-archive
 Terminal=false
 NoDisplay=true
 StartupNotify=true
+StartupWMClass=kushagra-apkrun
 InitialPreference=10
 MimeType=application/vnd.android.package-archive;

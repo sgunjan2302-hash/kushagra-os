@@ -10,3 +10,4 @@ Categories=Utility;Accessibility;
 Keywords=ai;assistant;sathi;साथी;hindi;ocr;kushagra;k-ai;
 NoDisplay=false
 StartupNotify=false
+StartupWMClass=k-ai-drawer
