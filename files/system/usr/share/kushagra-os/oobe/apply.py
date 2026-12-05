@@ -13,6 +13,8 @@ OOBE_FLAG = "/var/lib/kushagra-oobe-pending"
 OOBE_DONE = "/etc/kushagra-oobe-done"
 OOBE_AUTOLOGIN_CONF = "/etc/plasmalogin.conf.d/00-kushagra-oobe.conf"
 USER_AUTOLOGIN_CONF = "/etc/plasmalogin.conf.d/10-user-autologin.conf"
+DEFAULT_TIMEZONE = "Asia/Kolkata"
+TIMEZONE_RE = re.compile(r"^[A-Za-z_+-]+/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?$")
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 RESERVED_USERS = {"root", "liveuser", "kushagra-oobe", "plasma-setup", "nobody"}
 
@@ -389,6 +391,45 @@ def run_checked(cmd, input_text=None):
     return res
 
 
+def configure_timezone(
+    timezone: str = DEFAULT_TIMEZONE,
+    *,
+    etc_localtime: str = "/etc/localtime",
+    zoneinfo_dir: str = "/usr/share/zoneinfo",
+    run_system_tools: bool = True,
+) -> str:
+    """Apply system timezone cleanly (default IST Asia/Kolkata) and enable NTP."""
+    raw_tz = (timezone or "").strip() or DEFAULT_TIMEZONE
+    if ".." in raw_tz or not TIMEZONE_RE.match(raw_tz):
+        raw_tz = DEFAULT_TIMEZONE
+
+    zone_target = os.path.join(zoneinfo_dir, *raw_tz.split("/"))
+    if not os.path.isfile(zone_target):
+        raw_tz = DEFAULT_TIMEZONE
+        zone_target = os.path.join(zoneinfo_dir, *raw_tz.split("/"))
+    if not os.path.isfile(zone_target):
+        return ""
+
+    if run_system_tools and etc_localtime == "/etc/localtime" and shutil.which("timedatectl"):
+        subprocess.run(["timedatectl", "set-timezone", raw_tz], check=False, capture_output=True, text=True)
+        subprocess.run(["timedatectl", "set-ntp", "true"], check=False, capture_output=True, text=True)
+
+    parent_dir = os.path.dirname(etc_localtime)
+    if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+    try:
+        cur_real = os.path.realpath(etc_localtime) if os.path.lexists(etc_localtime) else ""
+        if cur_real != os.path.realpath(zone_target):
+            tmp_link = f"{etc_localtime}.tmp.{os.getpid()}"
+            if os.path.lexists(tmp_link):
+                os.unlink(tmp_link)
+            os.symlink(zone_target, tmp_link)
+            os.replace(tmp_link, etc_localtime)
+    except OSError:
+        pass
+    return raw_tz
+
+
 def configure_fcitx5(home_dir: str, language: str) -> None:
     """Provision Fcitx5 Wayland input method profile with Hindi m17n support."""
     fcitx_dir = os.path.join(home_dir, ".config", "fcitx5")
@@ -484,6 +525,7 @@ def main() -> int:
     autologin = bool(payload.get("autologin", False))
     workspace_style = str(payload.get("workspaceStyle", "mac-glass")).strip()
     language = str(payload.get("language", "en_IN")).strip()
+    timezone = str(payload.get("timezone", DEFAULT_TIMEZONE)).strip() or DEFAULT_TIMEZONE
 
     if not USERNAME_RE.match(username) or username in RESERVED_USERS:
         print(f"Invalid or reserved username: {username}", file=sys.stderr)
@@ -532,10 +574,11 @@ def main() -> int:
         if os.path.exists(liveinst_shortcut):
             os.remove(liveinst_shortcut)
 
-        # 2. Apply locale & Fcitx5 Indic configuration
+        # 2. Apply locale, IST timezone (Asia/Kolkata default) & Fcitx5 Indic configuration
         target_locale = "hi_IN.UTF-8" if language == "hi_IN" else "en_IN.UTF-8"
         if shutil.which("localectl"):
             subprocess.run(["localectl", "set-locale", f"LANG={target_locale}"], check=False)
+        configure_timezone(timezone)
         configure_fcitx5(home_dir, language)
 
         # 3. Stage selected Plasma 6 workspace layout (Familiar vs Studio)

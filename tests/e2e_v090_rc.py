@@ -766,6 +766,17 @@ class V090OfflineUnitTests(unittest.TestCase):
                 self.assertTrue(kai_b.studyMode)
                 kai_b.submitMessage("/study off")
                 self.assertFalse(kai_b.studyMode)
+
+                # Verify OOBE defaults IST timezone (Asia/Kolkata) and rejects path traversal
+                oobe_apply_mod = _load_py_module("kushagra_oobe_apply_v2", SYSTEM_DIR / "usr/share/kushagra-os/oobe/apply.py")
+                tz_link = tmp2 / "etc/localtime"
+                applied_tz = oobe_apply_mod.configure_timezone("Asia/Kolkata", etc_localtime=str(tz_link), run_system_tools=False)
+                self.assertEqual(applied_tz, "Asia/Kolkata")
+                self.assertTrue(os.path.islink(tz_link))
+                self.assertEqual(os.path.realpath(tz_link), os.path.realpath("/usr/share/zoneinfo/Asia/Kolkata"))
+                safe_tz = oobe_apply_mod.configure_timezone("../../etc/passwd", etc_localtime=str(tz_link), run_system_tools=False)
+                self.assertEqual(safe_tz, "Asia/Kolkata")
+                self.assertIn('"timezone": "Asia/Kolkata"', (SYSTEM_DIR / "usr/share/kushagra-os/oobe/main.py").read_text(encoding="utf-8"))
             finally:
                 if old_home is not None:
                     os.environ["HOME"] = old_home

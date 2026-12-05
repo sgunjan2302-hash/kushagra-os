@@ -319,6 +319,7 @@ class OobeBackend(QObject):
             "autologin": bool(autologin),
             "workspaceStyle": workspace_style,
             "language": language,
+            "timezone": "Asia/Kolkata",
         }
         worker = ApplyWorker(payload, preview_mode=self.preview_mode, parent=self)
         worker.finishedApply.connect(self._on_apply_done)

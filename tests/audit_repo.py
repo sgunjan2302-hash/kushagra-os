@@ -500,6 +500,10 @@ try:
         and 'kushagra-oobe-handoff' in oobe_apply_txt
         and 'systemctl stop plasmalogin.service' in oobe_apply_txt
         and 'systemctl start plasmalogin.service' in oobe_apply_txt
+        and 'configure_timezone' in oobe_apply_txt
+        and 'Asia/Kolkata' in oobe_apply_txt
+        and 'Asia/Kolkata' in oobe_main_txt
+        and 'Asia/Kolkata' in tuning_text
         and 'qdbus-qt6' in layout_sh_txt
         and '(`wheel`)' not in qml_text
         and 'focusPolicy: Qt.NoFocus' in qml_text

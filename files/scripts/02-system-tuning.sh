@@ -385,6 +385,10 @@ systemctl enable livesys.service livesys-late.service || true
 echo "Preparing Kushagra OS First-Boot OOBE Wizard..."
 # Do not bake runtime /var/lib/kushagra-oobe-pending state into the container image; K-Installer %post creates it on install
 mkdir -p /etc/plasmalogin.conf.d
+# Default India Standard Time (Asia/Kolkata) in base image if /etc/localtime is unset
+if [ ! -e /etc/localtime ] && [ -f /usr/share/zoneinfo/Asia/Kolkata ]; then
+    ln -sfn /usr/share/zoneinfo/Asia/Kolkata /etc/localtime
+fi
 
 # Inhibit Fedora upstream plasma-setup.service so kushagra-oobe runs exclusively
 touch /etc/plasma-setup-done
