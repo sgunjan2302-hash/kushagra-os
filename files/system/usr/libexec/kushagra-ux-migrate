@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.0.1)
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.0.2)
 # Automatically updates existing users' Plasma panels, Panel Colorizer presets,
 # KWin BlurEffect/Spaces/Rules defaults, typography, and desktop containment cleanly.
 
-TARGET_UX_VERSION="1.0.1"
+TARGET_UX_VERSION="1.0.2"
 PRE_SHELL=0
 if [ "${1:-}" = "--pre-shell" ]; then
     PRE_SHELL=1
@@ -98,9 +98,20 @@ if kg.is_file():
         kg.write_text(upd, encoding="utf-8")
 ap = Path(sys.argv[2])
 mode = (sys.argv[3] if len(sys.argv) > 3 else "").lower()
-if ap.is_file() and mode not in ("windows-11", "windows-classic", "familiar", "windows"):
+if ap.is_file():
     raw_ap = ap.read_text(encoding="utf-8", errors="replace")
-    upd_ap = re.sub(r'(\[Containments\]\[1\]\n(?:[^\n[]+\n)*?plugin=)org\.kde\.plasma\.folder\b', r'\1org.kde.plasma.desktop', raw_ap)
+    if mode not in ("windows-11", "windows-classic", "familiar", "windows"):
+        upd_ap = re.sub(
+            r'(\[Containments\]\[1\]\n(?:[^\n[]+\n)*?plugin=)org\.kde\.(?:plasma\.folder|plasma\.desktop)\b',
+            r'\1org.kde.desktopcontainment',
+            raw_ap,
+        )
+    else:
+        upd_ap = re.sub(
+            r'(\[Containments\]\[1\]\n(?:[^\n[]+\n)*?plugin=)org\.kde\.plasma\.desktop\b',
+            r'\1org.kde.plasma.folder',
+            raw_ap,
+        )
     if upd_ap != raw_ap:
         ap.write_text(upd_ap, encoding="utf-8")
 PYEOF

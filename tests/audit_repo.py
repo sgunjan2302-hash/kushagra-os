@@ -1930,12 +1930,12 @@ try:
         all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style', 'papirus-icon-theme', 'papirus-icon-theme-dark', 'papirus-icon-theme-light'])
         and '10-build-panel-colorizer.sh' in recipe_v9
         and '11-fix-distrobox-podman6.sh' in recipe_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 (v1.0.1)"' in recipe_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 (v1.0.2)"' in recipe_v9
         and recipe_v9.index('10-build-panel-colorizer.sh') < recipe_v9.index('type: initramfs')
         and recipe_v9.index('11-fix-distrobox-podman6.sh') < recipe_v9.index('type: initramfs')
-        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.0.1)"' in dx_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.0.1)"' in nv_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.0.1)"' in dxnv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.0.2)"' in dx_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.0.2)"' in nv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.0.2)"' in dxnv_v9
     )
 
     colorizer_hook = open('files/scripts/10-build-panel-colorizer.sh', 'r', encoding='utf-8').read()
@@ -2354,6 +2354,7 @@ try:
     pre_shell_svc = open('files/system/usr/lib/systemd/user/kushagra-ux-pre-shell.service', 'r', encoding='utf-8').read()
     kconf_upd = open('files/system/usr/share/kconf_update/kushagra-ux-101.upd', 'r', encoding='utf-8').read()
     tophud_v101 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    tuning_v102 = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
 
     has_rag_idle_zero = (
         '127.0.0.1:11437' in ragd_sock
@@ -2390,7 +2391,11 @@ try:
         'files/system/usr/share/kushagra-os/icons/squircle/systemsettings.svg',
     ]
     has_migration_v101 = (
-        'TARGET_UX_VERSION="1.0.1"' in ux_mig_src
+        'TARGET_UX_VERSION="1.0.2"' in ux_mig_src
+        and 'org.kde.desktopcontainment' in ux_mig_src
+        and 'Containment=org.kde.desktopcontainment' in tuning_v102
+        and 'Containment=org.kde.plasma.desktop' not in tuning_v102
+        and r'\1org.kde.plasma.desktop' not in ux_mig_src
         and '--pre-shell' in ux_mig_src
         and 'Before=plasma-plasmashell.service' in pre_shell_svc
         and 'Version=6' in kconf_upd

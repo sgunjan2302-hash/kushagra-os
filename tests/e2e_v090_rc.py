@@ -587,7 +587,7 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.0.1")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.0.2")
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-Spaces/settings.json").is_file())
             for desk_icon in ("Files.desktop", "Browser.desktop", "K-AI.desktop", "Control-Center.desktop", "Trash.desktop"):
@@ -609,6 +609,15 @@ class V090OfflineUnitTests(unittest.TestCase):
             r2 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
             self.assertFalse(qdbus_log.exists(), "Second run of kushagra-ux-migrate should be idempotent")
+
+            # 4) Verify --pre-shell heals invalid org.kde.plasma.desktop -> org.kde.desktopcontainment in mac-glass mode
+            (kcfg_dir / "ux-version").write_text("1.0.1\n", encoding="utf-8")
+            (kcfg_dir / "ui-mode").write_text("mac-glass\n", encoding="utf-8")
+            applets_f = cfg / "plasma-org.kde.plasma.desktop-appletsrc"
+            applets_f.write_text("[Containments][1]\nplugin=org.kde.plasma.desktop\nwallpaperplugin=org.kde.image\n", encoding="utf-8")
+            r_pre = subprocess.run([migrate_bin, "--pre-shell"], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(r_pre.returncode, 0, r_pre.stderr + r_pre.stdout)
+            self.assertIn("plugin=org.kde.desktopcontainment", applets_f.read_text(encoding="utf-8"))
 
         apply_txt = (LIBEXEC_DIR / "kushagra-apply-user-layout").read_text(encoding="utf-8")
         self.assertIn("--mica dark --tint tinted --wallpaper aurora --seed-desktop", apply_txt)
@@ -928,7 +937,7 @@ def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") 
 def _assert_v090_guest_telemetry(body: str, extract_block: Any, extract_kv: Any) -> None:
     """Assert v0.9.0 runtime telemetry parsed from live KVM guest."""
     os_rel = extract_block(body, "# V090_OS_RELEASE_START", "# V090_OS_RELEASE_END")
-    assert "v1.0.1" in os_rel, f"Expected v1.0.1 in /etc/os-release:\n{os_rel}"
+    assert "v1.0.2" in os_rel, f"Expected v1.0.2 in /etc/os-release:\n{os_rel}"
     assert "VERSION_ID=45" in os_rel or 'VERSION_ID="45"' in os_rel, f"Missing VERSION_ID=45:\n{os_rel}"
 
     assert extract_kv(body, "V090_DOLPHIN_FILES") == "1", "org.kde.dolphin.desktop missing Name=Files"

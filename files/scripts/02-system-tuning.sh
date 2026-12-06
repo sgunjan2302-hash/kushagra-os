@@ -255,7 +255,7 @@ fi
 
 # Keep default Mac-Glass desktop canvas calm & clutter-free (~/Desktop shortcuts remain intact)
 if [ -f /usr/share/plasma/shells/org.kde.plasma.desktop/contents/defaults ]; then
-    sed -i -E 's/^Containment=org\.kde\.plasma\.folder$/Containment=org.kde.plasma.desktop/' /usr/share/plasma/shells/org.kde.plasma.desktop/contents/defaults || true
+    sed -i -E 's/^Containment=org\.kde\.(plasma\.folder|plasma\.desktop)$/Containment=org.kde.desktopcontainment/' /usr/share/plasma/shells/org.kde.plasma.desktop/contents/defaults || true
 fi
 
 # 3. Enforce executable permissions on Kushagra OS system binaries & OOBE/Installer helpers
