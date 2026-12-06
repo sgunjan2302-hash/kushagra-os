@@ -29,7 +29,7 @@ DEFAULT_LAUNCHER_PATH = Path("/usr/bin/kushagra-control-center")
 QML_IMPORT_PATHS = ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml")
 
 VALID_UI_MODES = ("mac-glass", "windows-11")
-VALID_WALLPAPERS = ("aurora", "sunrise", "forest", "silver")
+VALID_WALLPAPERS = ("goldengate", "aurora", "sunrise", "forest", "silver")
 VALID_MICA_THEMES = ("light", "dark")
 VALID_GLASS_TINTS = ("tinted", "clear")
 
@@ -375,7 +375,7 @@ def read_appearance_prefs() -> dict[str, str]:
     """Read persisted UI appearance preferences from ~/.config/kushagra/ui-appearance.conf."""
     pref_path = get_config_dir() / "kushagra" / "ui-appearance.conf"
     return {
-        "wallpaper": ini_get(pref_path, "Appearance", "Wallpaper", "aurora"),
+        "wallpaper": ini_get(pref_path, "Appearance", "Wallpaper", "goldengate"),
         "glass_tint": ini_get(pref_path, "Appearance", "GlassTint", "tinted"),
         "mica_theme": ini_get(pref_path, "Appearance", "MicaTheme", ""),
         "ui_mode": ini_get(pref_path, "Appearance", "UiMode", ""),
@@ -392,7 +392,7 @@ def write_appearance_pref(key: str, value: str) -> None:
 def find_wallpaper_asset(name: str) -> Path | None:
     """Locate a Kushagra wallpaper image or Plasma wallpaper bundle on disk."""
     clean = name.strip().lower()
-    cap = clean.capitalize()
+    cap = {"goldengate": "GoldenGate"}.get(clean, clean.capitalize())
     candidates = [
         Path(f"/usr/share/wallpapers/Kushagra{cap}"),
         Path(f"/usr/share/wallpapers/kushagra-{clean}"),
@@ -496,7 +496,7 @@ def probe_ui_status() -> dict[str, Any]:
                 color_scheme = str(cs)
 
     if not color_scheme and Path("/etc/xdg/kdeglobals").is_file():
-        color_scheme = ini_get(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraMicaDark")
+        color_scheme = ini_get(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraGoldenGateDark")
 
     mica_theme = prefs.get("mica_theme") or (
         "light" if "light" in color_scheme.lower() else "dark"
@@ -510,7 +510,7 @@ def probe_ui_status() -> dict[str, Any]:
 
     return {
         "mode": mode,
-        "wallpaper": prefs.get("wallpaper") or "aurora",
+        "wallpaper": prefs.get("wallpaper") or "goldengate",
         "mica_theme": mica_theme if mica_theme in VALID_MICA_THEMES else "dark",
         "glass_tint": glass_tint,
         "glass_enabled": glass_enabled,
@@ -520,7 +520,7 @@ def probe_ui_status() -> dict[str, Any]:
         "magnifier_enabled": magnifier_enabled,
         "screen_reader_enabled": screen_reader_enabled,
         "low_ram_mode": low_ram_mode,
-        "color_scheme": color_scheme or "KushagraMicaDark",
+        "color_scheme": color_scheme or "KushagraGoldenGateDark",
         "ui_mode_cli_available": bool(ui_mode_bin and Path(ui_mode_bin).is_file()),
         "summary": f"Mode: {mode} · Mica: {mica_theme} · Glass: {'Off' if not glass_enabled else 'On'}",
     }
@@ -1185,7 +1185,7 @@ class KushagraControlBackend(QObject):
 
         self._ui_status: dict[str, Any] = {
             "mode": "unknown",
-            "wallpaper": "aurora",
+            "wallpaper": "goldengate",
             "mica_theme": "dark",
             "glass_tint": "tinted",
             "glass_enabled": True,
@@ -1621,7 +1621,7 @@ class KushagraControlBackend(QObject):
     def setWallpaper(self, name: str) -> None:
         clean = name.strip().lower()
         if clean not in VALID_WALLPAPERS:
-            self._set_status("fail", f"Unknown wallpaper '{name}' (expected aurora, sunrise, forest, or silver)")
+            self._set_status("fail", f"Unknown wallpaper '{name}' (expected goldengate, aurora, sunrise, forest, or silver)")
             return
 
         def _work() -> dict[str, Any]:
@@ -1677,12 +1677,15 @@ class KushagraControlBackend(QObject):
 
         def _work() -> dict[str, Any]:
             cfg = get_config_dir()
-            scheme = "KushagraMicaLight" if clean == "light" else "KushagraMicaDark"
-            icon_theme = (
-                ("Papirus-Light" if Path("/usr/share/icons/Papirus-Light").is_dir() else "breeze")
-                if clean == "light"
-                else ("Papirus-Dark" if Path("/usr/share/icons/Papirus-Dark").is_dir() else "breeze-dark")
-            )
+            scheme = "KushagraGoldenGateLight" if clean == "light" else "KushagraGoldenGateDark"
+            if Path("/usr/share/icons/KushagraSpatial").is_dir():
+                icon_theme = "KushagraSpatial"
+            else:
+                icon_theme = (
+                    ("Papirus-Light" if Path("/usr/share/icons/Papirus-Light").is_dir() else "breeze")
+                    if clean == "light"
+                    else ("Papirus-Dark" if Path("/usr/share/icons/Papirus-Dark").is_dir() else "breeze-dark")
+                )
             lnf = "org.kde.breeze.desktop" if clean == "light" else "org.kde.breezedark.desktop"
             logs: list[str] = []
 

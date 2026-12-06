@@ -82,6 +82,8 @@ class V090OfflineUnitTests(unittest.TestCase):
             {
                 "HOME": str(home),
                 "XDG_CONFIG_HOME": str(cfg),
+                "XDG_DATA_HOME": str(home / ".local" / "share"),
+                "XDG_CACHE_HOME": str(home / ".cache"),
                 "XDG_STATE_HOME": str(state),
                 "DBUS_SESSION_BUS_ADDRESS": "",
                 "WAYLAND_DISPLAY": "",
@@ -89,6 +91,9 @@ class V090OfflineUnitTests(unittest.TestCase):
                 "KUSHAGRA_LAYOUT_DIR": str(SYSTEM_DIR / "usr/share/kushagra-os/layouts"),
                 "KUSHAGRA_WALLPAPER_DIR": str(SYSTEM_DIR / "usr/share/wallpapers"),
                 "KUSHAGRA_SKEL_PRESETS_DIR": str(SYSTEM_DIR / "etc/skel/.config/panel-colorizer/presets"),
+                "KUSHAGRA_SKEL_KXMLGUI_DIR": str(SYSTEM_DIR / "etc/skel/.local/share/kxmlgui6"),
+                "KUSHAGRA_SYSTEM_KONSOLE_DIR": str(SYSTEM_DIR / "usr/share/konsole"),
+                "KUSHAGRA_SYSTEM_XDG_DIR": str(SYSTEM_DIR / "etc/xdg"),
                 "KUSHAGRA_GLASS_TOGGLE_BIN": str(BIN_DIR / "kushagra-glass-toggle"),
                 "KUSHAGRA_GLASS_BACKEND_FILE": str(glass_backend),
                 "KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE": str(colorizer_backend),
@@ -115,6 +120,9 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertTrue(status.get("presets_seeded"))
 
             home = Path(env["HOME"])
+            self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-GG27-Top/settings.json").is_file())
+            self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-GG27-Top-Frosted/settings.json").is_file())
+            self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-GG27-Dock/settings.json").is_file())
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json").is_file())
             self.assertTrue((home / ".config/panel-colorizer/presets/Kushagra-DockedBar/settings.json").is_file())
@@ -125,16 +133,17 @@ class V090OfflineUnitTests(unittest.TestCase):
             kwinrc_user = (home / ".config/kwinrc").read_text(encoding="utf-8")
             self.assertIn("Number=3", kwinrc_user)
 
-            # Verify enforced desktop UX defaults
+            # Verify enforced desktop UX defaults (strict 19-field Qt6 Inter Regular font + ShowIconsInMenuItems=false)
             kdeglobals_user = (home / ".config/kdeglobals").read_text(encoding="utf-8")
             self.assertIn("SingleClick=false", kdeglobals_user)
-            self.assertTrue("sans-serif" in kdeglobals_user or "Inter" in kdeglobals_user)
+            self.assertIn("ShowIconsInMenuItems=false", kdeglobals_user)
+            self.assertIn("Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0", kdeglobals_user)
             self.assertNotIn("union", kdeglobals_user.lower())
             shortcuts_user = (home / ".config/kglobalshortcutsrc").read_text(encoding="utf-8")
             self.assertIn("Meta+T", shortcuts_user)
 
-            # 2) Cycle wallpapers, Mica Light, Clear tint, Reduce Transparency & High Contrast
-            for wp in ("sunrise", "forest", "silver", "aurora"):
+            # 2) Cycle wallpapers, Golden Gate Light, Clear tint, Reduce Transparency & High Contrast
+            for wp in ("sunrise", "forest", "silver", "aurora", "goldengate"):
                 r_wp = subprocess.run(
                     [ui_mode, "wallpaper", wp, "--json"],
                     env=env, capture_output=True, text=True, check=False,
@@ -151,9 +160,9 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertEqual(d_light["mode"], "windows-11")
             self.assertEqual(d_light["mica_theme"], "light")
             self.assertEqual(d_light["tint"], "clear")
-            self.assertEqual(d_light["color_scheme"], "KushagraMicaLight")
+            self.assertEqual(d_light["color_scheme"], "KushagraGoldenGateLight")
 
-            # High Contrast on + off must restore MicaLight cleanly
+            # High Contrast on + off must restore GoldenGateLight cleanly
             glass_bin = str(BIN_DIR / "kushagra-glass-toggle")
             r_hc_on = subprocess.run(
                 [ui_mode, "--high-contrast", "on", "--reduce-transparency", "on", "--json"],
@@ -176,7 +185,7 @@ class V090OfflineUnitTests(unittest.TestCase):
             d_hc_off = json.loads(r_hc_off.stdout)
             self.assertFalse(d_hc_off["high_contrast"])
             self.assertFalse(d_hc_off["reduce_transparency"])
-            self.assertEqual(d_hc_off["color_scheme"], "KushagraMicaLight")
+            self.assertEqual(d_hc_off["color_scheme"], "KushagraGoldenGateLight")
             r_g_off = subprocess.run([glass_bin, "status", "--json"], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_g_off.returncode, 0, r_g_off.stderr)
             self.assertEqual(json.loads(r_g_off.stdout)["mica_opacity_active"], 95)
@@ -193,13 +202,24 @@ class V090OfflineUnitTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             st = json.loads(res.stdout)
-            self.assertEqual(st["blur_strength"], 6)
+            self.assertEqual(st["blur_strength"], 12)
             self.assertEqual(st["noise_strength"], 2)
-            self.assertAlmostEqual(float(st["contrast"]), 1.15, places=2)
+            self.assertAlmostEqual(float(st["contrast"]), 1.14, places=2)
             self.assertTrue(st["blur_decorations"])
             self.assertTrue(st["translucency_disabled"])
             self.assertEqual(st["blur_enabled_config"], "false")
             self.assertEqual(st["plugin_enabled_config"], "true")
+
+            # Verify kushagra-liquid-glass slider mutates dock/top preset alphas, blur, and Konsole opacity deterministically
+            lg_bin = str(BIN_DIR / "kushagra-liquid-glass")
+            for lvl, exp_dock, exp_blur in ((0, 0.22, 10), (100, 0.76, 14), (50, 0.36, 12)):
+                r_lg = subprocess.run([lg_bin, str(lvl)], env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(r_lg.returncode, 0, r_lg.stderr + r_lg.stdout)
+                dock_cfg = json.loads((Path(env["XDG_CONFIG_HOME"]) / "panel-colorizer/presets/Kushagra-GG27-Dock/settings.json").read_text(encoding="utf-8"))
+                self.assertAlmostEqual(dock_cfg["globalSettings"]["panel"]["normal"]["backgroundColor"]["alpha"], exp_dock, places=2)
+                self.assertIn(f"blur={exp_blur}", r_lg.stdout)
+                konsole_cs = (Path(env["XDG_DATA_HOME"]) / "konsole/KushagraGG27.colorscheme").read_text(encoding="utf-8")
+                self.assertIn("Opacity=", konsole_cs)
 
             r_rep = subprocess.run([glass_bin, "repair-rules", "--json"], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_rep.returncode, 0, r_rep.stderr)
@@ -214,7 +234,8 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertIn("opacityactive=100", kwinrules)
 
             kwinrc_user = (Path(env["HOME"]) / ".config/kwinrc").read_text(encoding="utf-8")
-            self.assertIn("DockCornerRadius=19", kwinrc_user)
+            self.assertIn("DockCornerRadius=20", kwinrc_user)
+            self.assertIn("TopCornerRadius=13", kwinrc_user)
             self.assertIn("MenuCornerRadius=12", kwinrc_user)
             self.assertIn("UseDeclaredCornerRadius=true", kwinrc_user)
 
@@ -223,20 +244,28 @@ class V090OfflineUnitTests(unittest.TestCase):
                 ln for ln in mac_js.splitlines() if not ln.lstrip().startswith("//")
             )
             win11_js = (SYSTEM_DIR / "usr/share/kushagra-os/layouts/windows-11.js").read_text(encoding="utf-8")
-            self.assertNotIn("org.kde.plasma.appmenu", mac_non_comment)
-            self.assertIn("kushagra-control-center.desktop", mac_js)
+            self.assertIn("org.kde.plasma.appmenu", mac_non_comment)
             self.assertIn("kushagra-control-center.desktop", win11_js)
             self.assertIn("org.kushagra.tophud", mac_js)
-            self.assertIn("org.kushagra.statuspill", mac_js)
+            self.assertIn("org.kushagra.spotlight", mac_js)
+            self.assertIn("org.kushagra.aiorb", mac_js)
+            self.assertIn("org.kushagra.controlpill", mac_js)
+            self.assertIn("org.kushagra.dockdivider", mac_js)
+            self.assertIn("org.kushagra.docktrash", mac_js)
             self.assertNotIn("org.kushagra.searchpill", mac_js)
+            self.assertNotIn("org.kushagra.spaces", mac_non_comment)
             self.assertIn("hiddenItems", mac_js)
             self.assertIn("org.kushagra.welcome", mac_js)
-            self.assertIn("org.kushagra.spaces", mac_js)
-            self.assertIn("Kushagra-TopHud", mac_js)
-            self.assertIn("Kushagra-Spaces", mac_js)
+            self.assertIn("Kushagra-GG27-Top", mac_js)
+            self.assertIn("Kushagra-GG27-Top-Frosted", mac_js)
+            self.assertIn("Kushagra-GG27-Dock", mac_js)
             self.assertIn("dateDisplayFormat", mac_js)
 
-            for pl_id in ("org.kushagra.tophud", "org.kushagra.statuspill", "org.kushagra.searchpill", "org.kushagra.welcome", "org.kushagra.spaces"):
+            for pl_id in (
+                "org.kushagra.tophud", "org.kushagra.spotlight", "org.kushagra.aiorb",
+                "org.kushagra.controlpill", "org.kushagra.dockdivider", "org.kushagra.docktrash",
+                "org.kushagra.statuspill", "org.kushagra.searchpill", "org.kushagra.welcome", "org.kushagra.spaces",
+            ):
                 pl_root = SYSTEM_DIR / "usr/share/plasma/plasmoids" / pl_id
                 meta = json.loads((pl_root / "metadata.json").read_text(encoding="utf-8"))
                 self.assertEqual(meta["KPackageStructure"], "Plasma/Applet")
@@ -281,6 +310,7 @@ class V090OfflineUnitTests(unittest.TestCase):
                     "from PyQt6.QtCore import QUrl; from PyQt6.QtGui import QGuiApplication; "
                     "from PyQt6.QtQml import QQmlEngine, QQmlComponent; "
                     "app = QGuiApplication(sys.argv); eng = QQmlEngine(); "
+                    "[eng.addImportPath(p) for p in ('/usr/lib64/qt6/qml', '/usr/lib/qt6/qml') if os.path.isdir(p)]; "
                     "bad = []; "
                     "[bad.append((p, [e.toString() for e in c.errors()])) for p in sys.argv[1:] for c in [QQmlComponent(eng, QUrl.fromLocalFile(p))] if c.isError()]; "
                     "assert not bad, bad"
@@ -289,6 +319,12 @@ class V090OfflineUnitTests(unittest.TestCase):
                 str(SYSTEM_DIR / "usr/share/kushagra-os/kai/Main.qml"),
                 str(SYSTEM_DIR / "usr/share/kushagra-os/oobe/Main.qml"),
                 str(SYSTEM_DIR / "usr/share/kushagra-os/installer/Main.qml"),
+                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml"),
+                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.spotlight/contents/ui/main.qml"),
+                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.aiorb/contents/ui/main.qml"),
+                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml"),
+                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.dockdivider/contents/ui/main.qml"),
+                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.docktrash/contents/ui/main.qml"),
             ],
             capture_output=True, text=True, check=False,
         )
@@ -302,6 +338,10 @@ class V090OfflineUnitTests(unittest.TestCase):
                 os.environ["HOME"] = td
                 os.environ["XDG_CONFIG_HOME"] = str(Path(td) / ".config")
                 os.environ["KUSHAGRA_UI_MODE_BIN"] = str(BIN_DIR / "kushagra-ui-mode")
+                os.environ["KUSHAGRA_WALLPAPER_DIR"] = str(SYSTEM_DIR / "usr/share/wallpapers")
+                wp_gg = mod.find_wallpaper_asset("goldengate")
+                self.assertIsNotNone(wp_gg)
+                self.assertIn("KushagraGoldenGate", str(wp_gg))
                 wp = mod.find_wallpaper_asset("aurora")
                 self.assertIsNotNone(wp)
                 self.assertIn("KushagraAurora", str(wp))
@@ -587,13 +627,15 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.0.2")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.1.0")
+            self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-GG27-Top/settings.json").is_file())
+            self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-GG27-Dock/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-Spaces/settings.json").is_file())
             for desk_icon in ("Files.desktop", "Browser.desktop", "K-AI.desktop", "Control-Center.desktop", "Trash.desktop"):
                 self.assertTrue((home / "Desktop" / desk_icon).is_file(), desk_icon)
             self.assertIn("Number=3", (cfg / "kwinrc").read_text(encoding="utf-8"))
-            self.assertIn("KushagraMicaLight", (cfg / "kdeglobals").read_text(encoding="utf-8"))
+            self.assertIn("KushagraGoldenGateLight", (cfg / "kdeglobals").read_text(encoding="utf-8"))
 
             state_after = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
             self.assertEqual(state_after["mode"], "windows-11")
@@ -610,17 +652,55 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
             self.assertFalse(qdbus_log.exists(), "Second run of kushagra-ux-migrate should be idempotent")
 
-            # 4) Verify --pre-shell heals invalid org.kde.plasma.desktop -> org.kde.desktopcontainment in mac-glass mode
-            (kcfg_dir / "ux-version").write_text("1.0.1\n", encoding="utf-8")
+            # 4) Simulate full v1.0.2 -> v1.1.0 upgrade (--pre-shell + online):
+            #    fixes 10-field Inter, strips orphan Spaces panel, heals desktopcontainment, clears stale caches, promotes goldengate
+            (kcfg_dir / "ux-version").write_text("1.0.2\n", encoding="utf-8")
             (kcfg_dir / "ui-mode").write_text("mac-glass\n", encoding="utf-8")
+            (kcfg_dir / "ui-appearance.conf").write_text("[Appearance]\nUiMode=mac-glass\nWallpaper=aurora\nMicaTheme=dark\nGlassTint=tinted\n", encoding="utf-8")
+            (cfg / "kdeglobals").write_text(
+                "[General]\nColorScheme=KushagraMicaDark\nfont=Inter,10,-1,5,400,0,0,0,0,0\n[Icons]\nTheme=Papirus-Dark\n",
+                encoding="utf-8",
+            )
+            (cfg / "kwinrc").write_text("[org.kde.kdecoration2]\nlibrary=org.kde.breeze\ntheme=Breeze\n", encoding="utf-8")
+            cache_dir = Path(env["XDG_CACHE_HOME"])
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            stale_cache = cache_dir / "icon-cache.kcache"
+            stale_cache.write_bytes(b"stale")
             applets_f = cfg / "plasma-org.kde.plasma.desktop-appletsrc"
-            applets_f.write_text("[Containments][1]\nplugin=org.kde.plasma.desktop\nwallpaperplugin=org.kde.image\n", encoding="utf-8")
+            applets_f.write_text(
+                "[Containments][1]\nplugin=org.kde.plasma.desktop\nwallpaperplugin=org.kde.image\n\n"
+                "[Containments][99]\nlocation=4\nplugin=org.kde.panel\n"
+                "[Containments][99][Applets][100]\nplugin=org.kushagra.spaces\n",
+                encoding="utf-8",
+            )
+            (cfg / "plasmashellrc").write_text("[PlasmaViews][Panel 99]\nfloating=1\n", encoding="utf-8")
+
             r_pre = subprocess.run([migrate_bin, "--pre-shell"], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_pre.returncode, 0, r_pre.stderr + r_pre.stdout)
-            self.assertIn("plugin=org.kde.desktopcontainment", applets_f.read_text(encoding="utf-8"))
+            healed_ap = applets_f.read_text(encoding="utf-8")
+            self.assertIn("plugin=org.kde.desktopcontainment", healed_ap)
+            self.assertNotIn("org.kushagra.spaces", healed_ap)
+            self.assertNotIn("Panel 99", (cfg / "plasmashellrc").read_text(encoding="utf-8"))
+            self.assertFalse(stale_cache.exists(), "Stale icon-cache.kcache must be cleared on UX upgrade")
+
+            kg_pre = (cfg / "kdeglobals").read_text(encoding="utf-8")
+            self.assertIn("Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0", kg_pre)
+            self.assertIn("ShowIconsInMenuItems=false", kg_pre)
+            self.assertIn("Theme=KushagraSpatial", kg_pre)
+            self.assertIn("ColorScheme=KushagraGoldenGateDark", kg_pre)
+            self.assertIn("theme=__aurorae__svg__Kushagra-GoldenGate-27", (cfg / "kwinrc").read_text(encoding="utf-8"))
+            self.assertTrue((Path(env["XDG_DATA_HOME"]) / "konsole/KushagraGG27.profile").is_file())
+            self.assertTrue((Path(env["XDG_DATA_HOME"]) / "kxmlgui6/konsole/konsoleui.rc").is_file())
+
+            r_upg = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(r_upg.returncode, 0, r_upg.stderr + r_upg.stdout)
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.1.0")
+            state_upg = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
+            self.assertEqual(state_upg["wallpaper"], "goldengate")
 
         apply_txt = (LIBEXEC_DIR / "kushagra-apply-user-layout").read_text(encoding="utf-8")
-        self.assertIn("--mica dark --tint tinted --wallpaper aurora --seed-desktop", apply_txt)
+        self.assertIn("--mica dark --tint tinted --wallpaper goldengate --seed-desktop", apply_txt)
+        self.assertIn("1.1.0", apply_txt)
 
         desktop_icons = {}
         for name in ("kushagra-control-center.desktop", "k-ai-drawer.desktop", "k-ai-followalong.desktop", "k-ai-ocr.desktop"):
@@ -682,20 +762,22 @@ class V090OfflineUnitTests(unittest.TestCase):
 
         kwin_sys = (SYSTEM_DIR / "etc/xdg/kwinrc").read_text(encoding="utf-8")
         self.assertIn("scaleEnabled=true", kwin_sys)
-        self.assertIn("AnimationDurationFactor=0.9", kwin_sys)
+        self.assertIn("Kushagra-GoldenGate-27", kwin_sys)
+        self.assertIn("TopCornerRadius=13", kwin_sys)
+        self.assertIn("DockCornerRadius=20", kwin_sys)
 
         lock_txt = (SYSTEM_DIR / "etc/xdg/kscreenlockerrc").read_text(encoding="utf-8")
         greeter_txt = (SYSTEM_DIR / "etc/plasmalogin.conf.d/20-kushagra-branding.conf").read_text(encoding="utf-8")
-        self.assertIn("KushagraAurora", lock_txt)
-        self.assertIn("KushagraAurora", greeter_txt)
+        self.assertIn("KushagraGoldenGate", lock_txt)
+        self.assertIn("KushagraGoldenGate", greeter_txt)
         self.assertNotIn("autologin", greeter_txt.lower())
 
         tophud_qml = (SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml").read_text(encoding="utf-8")
         statuspill_qml = (SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.statuspill/contents/ui/main.qml").read_text(encoding="utf-8")
         welcome_qml = (SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.welcome/contents/ui/main.qml").read_text(encoding="utf-8")
-        self.assertIn("org.kde.plasma.private.mpris", tophud_qml)
-        self.assertIn("PlayPause()", tophud_qml)
-        self.assertIn("Next()", tophud_qml)
+        self.assertIn("emblem.svg", tophud_qml)
+        self.assertIn("Finder", tophud_qml)
+        self.assertIn("/usr/bin/kushagra-control-center", tophud_qml)
         self.assertIn("systemctl --user is-active", statuspill_qml)
         self.assertNotIn("11435", statuspill_qml)
         self.assertNotIn("k-ai-engine status", statuspill_qml)
@@ -863,7 +945,7 @@ def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") 
         sleep 2
 
         echo "# V090_UI_RESTORE_MAC_START"
-        su_run kushagra-ui-mode mac-glass --mica dark --tint tinted --wallpaper aurora --json </dev/null 2>&1
+        su_run kushagra-ui-mode mac-glass --mica dark --tint tinted --wallpaper goldengate --json </dev/null 2>&1
         V090_UI_RESTORE_MAC_RC=$?
         echo ""
         echo "# V090_UI_RESTORE_MAC_END"
@@ -937,7 +1019,7 @@ def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") 
 def _assert_v090_guest_telemetry(body: str, extract_block: Any, extract_kv: Any) -> None:
     """Assert v0.9.0 runtime telemetry parsed from live KVM guest."""
     os_rel = extract_block(body, "# V090_OS_RELEASE_START", "# V090_OS_RELEASE_END")
-    assert "v1.0.2" in os_rel, f"Expected v1.0.2 in /etc/os-release:\n{os_rel}"
+    assert "v1.1.0" in os_rel, f"Expected v1.1.0 in /etc/os-release:\n{os_rel}"
     assert "VERSION_ID=45" in os_rel or 'VERSION_ID="45"' in os_rel, f"Missing VERSION_ID=45:\n{os_rel}"
 
     assert extract_kv(body, "V090_DOLPHIN_FILES") == "1", "org.kde.dolphin.desktop missing Name=Files"
@@ -965,13 +1047,13 @@ def _assert_v090_guest_telemetry(body: str, extract_block: Any, extract_kv: Any)
     assert str(ui_def["panel_colorizer_backend"]).startswith("plasma-panel-colorizer"), ui_def
 
     ui_win = json.loads(extract_block(body, "# V090_UI_SWITCH_WIN11_START", "# V090_UI_SWITCH_WIN11_END"))
-    assert ui_win["mode"] == "windows-11" and ui_win["color_scheme"] == "KushagraMicaLight", ui_win
+    assert ui_win["mode"] == "windows-11" and ui_win["color_scheme"] == "KushagraGoldenGateLight", ui_win
 
     ui_mac = json.loads(extract_block(body, "# V090_UI_RESTORE_MAC_START", "# V090_UI_RESTORE_MAC_END"))
-    assert ui_mac["mode"] == "mac-glass" and ui_mac["color_scheme"] == "KushagraMicaDark", ui_mac
+    assert ui_mac["mode"] == "mac-glass" and ui_mac["color_scheme"] == "KushagraGoldenGateDark", ui_mac
 
     glass_d = json.loads(extract_block(body, "# V090_GLASS_JSON_START", "# V090_GLASS_JSON_END"))
-    assert glass_d["blur_strength"] == 6 and glass_d["noise_strength"] == 2 and glass_d["blur_decorations"] is True, glass_d
+    assert glass_d["blur_strength"] == 12 and glass_d["noise_strength"] == 2 and glass_d["blur_decorations"] is True, glass_d
 
     cc_d = json.loads(extract_block(body, "# V090_CC_STRICT_START", "# V090_CC_STRICT_END"))
     assert cc_d["status"] in ("ok", "ready") and cc_d.get("ready") is True and cc_d["pyqt6_available"] and cc_d["kirigami_available"], cc_d

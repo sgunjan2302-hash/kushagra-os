@@ -1,2 +1,5 @@
+[Module-appmenu]
+autoload=true
+
 [Module-plasma_welcome]
 autoload=false

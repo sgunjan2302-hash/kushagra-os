@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<!DOCTYPE gui SYSTEM "kpartgui.dtd">
+<gui name="konsole" version="20">
+    <MenuBar>
+        <Menu name="file"><text>File</text>
+            <Action name="new-window"/>
+            <Action name="new-tab"/>
+            <Action name="clone-tab"/>
+            <Separator/>
+            <DefineGroup name="session-operations"/>
+            <Separator/>
+            <DefineGroup name="session-tab-operations"/>
+            <Action name="close-window"/>
+        </Menu>
+        <Menu name="edit"><text>Edit</text>
+            <DefineGroup name="session-edit-operations"/>
+        </Menu>
+        <Menu name="view"><text>View</text>
+            <Menu name="view-split"><text>Split View</text>
+                <Action name="split-view-left-right"/>
+                <Action name="split-view-top-bottom"/>
+                <Action name="close-active-view"/>
+                <Action name="close-other-views"/>
+            </Menu>
+            <Separator/>
+            <DefineGroup name="session-view-operations"/>
+        </Menu>
+        <Menu name="settings"><text>Settings</text>
+            <DefineGroup name="session-settings"/>
+            <Action name="manage-profiles"/>
+            <Action name="show-menubar"/>
+            <Action name="window-colorscheme-menu"/>
+            <Separator/>
+            <Action name="configure-settings"/>
+        </Menu>
+    </MenuBar>
+    <ToolBar hidden="true" name="mainToolBar">
+        <text>Main Toolbar</text>
+        <index>0</index>
+    </ToolBar>
+</gui>

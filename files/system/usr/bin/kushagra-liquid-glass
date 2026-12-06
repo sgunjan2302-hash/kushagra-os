@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""
+Kushagra OS - macOS 27 "Golden Gate" Liquid Glass Transparency Slider (0..100)
+0   = Ultra Clear   (dock 0.22, top 0.36, blur 10, konsole 0.78, rim 0.32)
+50  = Balanced      (dock 0.36, top 0.56, blur 12, konsole 0.88, rim 0.26)
+100 = Tinted        (dock 0.76, top 0.86, blur 14, konsole 0.97, rim 0.18)
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or (HOME / ".config"))
+DATA_DIR = Path(os.environ.get("XDG_DATA_HOME") or (HOME / ".local" / "share"))
+SKEL_PRESETS_DIR = Path(
+    os.environ.get("KUSHAGRA_SKEL_PRESETS_DIR")
+    or "/etc/skel/.config/panel-colorizer/presets"
+)
+SYSTEM_KONSOLE_DIR = Path(
+    os.environ.get("KUSHAGRA_SYSTEM_KONSOLE_DIR")
+    or "/usr/share/konsole"
+)
+
+STATE_FILE = CONFIG_DIR / "kushagra" / "liquid-glass-level"
+DOCK_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Dock" / "settings.json"
+TOP_FROSTED_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Top-Frosted" / "settings.json"
+KONSOLE_SCHEME = DATA_DIR / "konsole" / "KushagraGG27.colorscheme"
+
+
+def find_qdbus() -> str | None:
+    for candidate in ("qdbus-qt6", "/usr/lib64/qt6/bin/qdbus", "qdbus6", "qdbus"):
+        found = shutil.which(candidate)
+        if found:
+            return found
+    return None
+
+
+def interp(val: float, p0: float, p50: float, p100: float) -> float:
+    if val <= 50:
+        t = val / 50.0
+        return p0 + t * (p50 - p0)
+    t = (val - 50) / 50.0
+    return p50 + t * (p100 - p50)
+
+
+def ensure_user_presets() -> None:
+    for name in ("Kushagra-GG27-Dock", "Kushagra-GG27-Top", "Kushagra-GG27-Top-Frosted"):
+        dst = CONFIG_DIR / "panel-colorizer" / "presets" / name / "settings.json"
+        src = SKEL_PRESETS_DIR / name / "settings.json"
+        if not dst.exists() and src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+
+def ensure_konsole_scheme() -> None:
+    if KONSOLE_SCHEME.exists():
+        return
+    sys_scheme = SYSTEM_KONSOLE_DIR / "KushagraGG27.colorscheme"
+    if sys_scheme.is_file():
+        KONSOLE_SCHEME.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sys_scheme, KONSOLE_SCHEME)
+    user_profile = DATA_DIR / "konsole" / "KushagraGG27.profile"
+    sys_profile = SYSTEM_KONSOLE_DIR / "KushagraGG27.profile"
+    if not user_profile.exists() and sys_profile.is_file():
+        user_profile.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sys_profile, user_profile)
+
+
+def update_json_alpha(path: Path, bg_alpha: float, border_alpha: float | None = None) -> None:
+    if not path.exists():
+        return
+    data = json.loads(path.read_text(encoding="utf-8"))
+    panel_norm = data.setdefault("globalSettings", {}).setdefault("panel", {}).setdefault("normal", {})
+    panel_norm.setdefault("backgroundColor", {})["alpha"] = round(bg_alpha, 3)
+    if border_alpha is not None:
+        panel_norm.setdefault("border", {}).setdefault("color", {})["alpha"] = round(border_alpha, 3)
+    path.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+
+
+def push_live_panel_colorizer(
+    qdbus_bin: str | None,
+    dock_alpha: float,
+    dock_border: float,
+    top_frosted_alpha: float,
+) -> None:
+    if not qdbus_bin or not (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    try:
+        services = set(
+            s.strip()
+            for s in subprocess.check_output([qdbus_bin], text=True, timeout=3).splitlines()
+        )
+    except Exception:
+        return
+    js = r"""
+    var ps = panels();
+    var out = [];
+    for (var i = 0; i < ps.length; i++) {
+      var ws = ps[i].widgets();
+      for (var j = 0; j < ws.length; j++) {
+        if (ws[j].type == "luisbocanegra.panel.colorizer") {
+          ws[j].currentConfigGroup = ["General"];
+          var lp = ws[j].readConfig("lastPreset");
+          out.push("PC:" + ps[i].location + ":" + ps[i].id + ":" + ws[j].id + ":" + lp);
+        }
+      }
+    }
+    print(out.join("|"));
+    """
+    try:
+        raw = subprocess.check_output(
+            [qdbus_bin, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js],
+            text=True,
+            timeout=5,
+        ).strip()
+    except Exception:
+        raw = ""
+
+    for entry in raw.split("|"):
+        if not entry.startswith("PC:"):
+            continue
+        _, loc, cid, wid, lp = entry.split(":", 4)
+        svc = f"luisbocanegra.panel.colorizer.c{cid}.w{wid}"
+        if svc not in services:
+            continue
+        if loc == "bottom":
+            subprocess.run(
+                [qdbus_bin, svc, "/preset", "property", f"panel.normal.backgroundColor.alpha {dock_alpha:.3f}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3,
+            )
+            subprocess.run(
+                [qdbus_bin, svc, "/preset", "property", f"panel.normal.border.color.alpha {dock_border:.3f}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3,
+            )
+        elif loc == "top" and "Frosted" in lp:
+            subprocess.run(
+                [qdbus_bin, svc, "/preset", "property", f"panel.normal.backgroundColor.alpha {top_frosted_alpha:.3f}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3,
+            )
+
+
+def main() -> int:
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        print("Usage: kushagra-liquid-glass <0..100 | --get>")
+        return 0 if len(sys.argv) == 2 else 1
+
+    if sys.argv[1] == "--get":
+        print(STATE_FILE.read_text(encoding="utf-8").strip() if STATE_FILE.exists() else "50")
+        return 0
+
+    try:
+        val = max(0, min(100, int(sys.argv[1])))
+    except ValueError:
+        print(f"ERROR: Expected integer level 0..100, got {sys.argv[1]!r}", file=sys.stderr)
+        return 1
+
+    dock_alpha = interp(val, 0.22, 0.36, 0.76)
+    top_alpha = interp(val, 0.36, 0.56, 0.86)
+    blur_strength = int(round(interp(val, 10, 12, 14)))
+    konsole_op = interp(val, 0.78, 0.88, 0.97)
+    rim_alpha = interp(val, 0.32, 0.26, 0.18)
+
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(f"{val}\n", encoding="utf-8")
+
+    ensure_user_presets()
+    ensure_konsole_scheme()
+
+    update_json_alpha(DOCK_PRESET, dock_alpha, rim_alpha)
+    update_json_alpha(TOP_FROSTED_PRESET, top_alpha, None)
+
+    if KONSOLE_SCHEME.exists():
+        text = KONSOLE_SCHEME.read_text(encoding="utf-8")
+        text = re.sub(r"(?m)^Opacity=.*$", f"Opacity={konsole_op:.2f}", text)
+        KONSOLE_SCHEME.write_text(text, encoding="utf-8")
+
+    kwrite = shutil.which("kwriteconfig6")
+    if kwrite:
+        for key in ("BlurStrength", "DockBlurStrength"):
+            subprocess.run(
+                [kwrite, "--file", "kwinrc", "--group", "Effect-blurplus", "--key", key, str(blur_strength)],
+                check=False,
+            )
+
+    qdbus_bin = find_qdbus()
+    push_live_panel_colorizer(qdbus_bin, dock_alpha, rim_alpha, top_alpha)
+    if qdbus_bin and (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
+        subprocess.run([qdbus_bin, "org.kde.KWin", "/KWin", "reconfigure"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3)
+        subprocess.run([qdbus_bin, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "glass"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3)
+
+    print(
+        f"LIQUID_GLASS={val} dock_alpha={dock_alpha:.2f} top_frosted_alpha={top_alpha:.2f} "
+        f"blur={blur_strength} konsole_opacity={konsole_op:.2f} rim_alpha={rim_alpha:.2f}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

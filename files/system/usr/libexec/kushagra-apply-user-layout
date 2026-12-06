@@ -36,12 +36,27 @@ seed_user_defaults() {
         fi
     fi
 
-    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
+    for preset_name in \
+        Kushagra-GG27-Top Kushagra-GG27-Top-Frosted Kushagra-GG27-Dock \
+        Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
         if [ -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" ] && \
            [ ! -f "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" ]; then
             mkdir -p "${HOME}/.config/panel-colorizer/presets/${preset_name}" || true
             cp -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" \
                 "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" || true
+        fi
+    done
+
+    local data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}"
+    if [ ! -f "${data_dir}/konsole/KushagraGG27.profile" ] && [ -f /usr/share/konsole/KushagraGG27.profile ]; then
+        mkdir -p "${data_dir}/konsole" || true
+        cp -f /usr/share/konsole/KushagraGG27.colorscheme "${data_dir}/konsole/" 2>/dev/null || true
+        cp -f /usr/share/konsole/KushagraGG27.profile "${data_dir}/konsole/" 2>/dev/null || true
+    fi
+    for krc in konsoleui.rc sessionui.rc; do
+        if [ ! -f "${data_dir}/kxmlgui6/konsole/${krc}" ] && [ -f "/etc/skel/.local/share/kxmlgui6/konsole/${krc}" ]; then
+            mkdir -p "${data_dir}/kxmlgui6/konsole" || true
+            cp -f "/etc/skel/.local/share/kxmlgui6/konsole/${krc}" "${data_dir}/kxmlgui6/konsole/${krc}" || true
         fi
     done
 }
@@ -109,7 +124,7 @@ fi
 reinforce_shortcuts_and_welcome || true
 
 if [ -x /usr/bin/kushagra-ui-mode ]; then
-    if ! KUSHAGRA_REFRESH_PRESETS=1 /usr/bin/kushagra-ui-mode "${STYLE}" --mica dark --tint tinted --wallpaper aurora --seed-desktop; then
+    if ! KUSHAGRA_REFRESH_PRESETS=1 /usr/bin/kushagra-ui-mode "${STYLE}" --mica dark --tint tinted --wallpaper goldengate --seed-desktop; then
         echo "ERROR: Failed to apply UI mode '${STYLE}'; keeping ${AUTOSTART_HOOK} for retry." >&2
         exit 1
     fi
@@ -125,7 +140,7 @@ fi
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 mkdir -p "${CONFIG_DIR}/kushagra"
-printf '0.9.4\n' > "${CONFIG_DIR}/kushagra/ux-version"
+printf '1.1.0\n' > "${CONFIG_DIR}/kushagra/ux-version"
 
 # Remove one-shot autostart entry only after layout succeeds
 rm -f "${AUTOSTART_HOOK}"

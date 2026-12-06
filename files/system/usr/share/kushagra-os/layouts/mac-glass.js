@@ -1,7 +1,8 @@
-// Kushagra OS - Mac Glass / Preview 02 Layout (Default)
+// Kushagra OS - macOS 27 "Golden Gate" Liquid Glass Layout (Default Desktop Mode)
 // Plasma 6.8 Wayland Desktop Script
-// Frosted 39px Top HUD + Centered 54px Floating Dock + Bottom-Left Spaces Pill + Welcome Card
-// Note: Global Menu (org.kde.plasma.appmenu) is intentionally omitted due to Wayland GTK/Electron caveats.
+// 2-panel architecture:
+//   1. Top Menu Bar (28px, full-width, Kushagra-GG27-Top / Kushagra-GG27-Top-Frosted + Global Menu)
+//   2. Bottom Dock (68px, fit-content, dodgewindows, Kushagra-GG27-Dock, Kushagra G2 icons + divider + Trash)
 
 var allPanels = panels();
 for (var i = 0; i < allPanels.length; i++) {
@@ -38,78 +39,98 @@ function resolveLaunchers(groups) {
 }
 
 var presetDir = resolvePresetDir();
-var topHudPreset = presetDir ? (presetDir + "Kushagra-TopHud") : "";
-var floatingPreset = presetDir ? (presetDir + "Kushagra-FloatingDock") : "";
-var dockedPreset = presetDir ? (presetDir + "Kushagra-DockedBar") : "";
-var spacesPreset = presetDir ? (presetDir + "Kushagra-Spaces") : "";
+var topPreset = presetDir ? (presetDir + "Kushagra-GG27-Top") : "";
+var topFrostedPreset = presetDir ? (presetDir + "Kushagra-GG27-Top-Frosted") : "";
+var dockPreset = presetDir ? (presetDir + "Kushagra-GG27-Dock") : "";
 
-// 1. Frosted Top HUD Bar (Preview 02 .menubar)
-var topBar = new Panel();
-topBar.location = "top";
-topBar.height = 39;
-topBar.lengthMode = "fill";
-topBar.floating = false;
-topBar.hiding = "none";
+// 1. Top macOS 27 Menu Bar (28px, transparent on desktop -> frosted on overlapping windows)
+var topPanel = new Panel();
+topPanel.location = "top";
+topPanel.height = 28;
+topPanel.lengthMode = "fill";
+topPanel.alignment = "center";
+topPanel.floating = false;
+topPanel.hiding = "none";
 
-topBar.addWidget("org.kushagra.tophud");
-topBar.addWidget("org.kde.plasma.panelspacer");
-topBar.addWidget("org.kushagra.statuspill");
+topPanel.addWidget("org.kushagra.tophud");
 
-var tray = topBar.addWidget("org.kde.plasma.systemtray");
+var appMenu = topPanel.addWidget("org.kde.plasma.appmenu");
+appMenu.currentConfigGroup = ["General"];
+appMenu.writeConfig("compactView", false);
+
+var topSpacer = topPanel.addWidget("org.kde.plasma.panelspacer");
+topSpacer.currentConfigGroup = ["General"];
+topSpacer.writeConfig("expanding", true);
+
+var tray = topPanel.addWidget("org.kde.plasma.systemtray");
 tray.currentConfigGroup = ["General"];
 tray.writeConfig("showAllItems", false);
-tray.writeConfig("hiddenItems", "org.kde.plasma.keyboardlayout,org.kde.plasma.manage-inputmethod,Fcitx,Xwayland Video Bridge");
+tray.writeConfig("iconSpacing", 2);
+tray.writeConfig("scaleIconsToFit", false);
+tray.writeConfig(
+    "extraItems",
+    "org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.battery,org.kde.plasma.notifications,org.kde.plasma.bluetooth,org.kde.plasma.brightness,org.kde.plasma.clipboard"
+);
+tray.writeConfig(
+    "shownItems",
+    "org.kde.plasma.battery,org.kde.plasma.networkmanagement,org.kde.plasma.volume"
+);
+tray.writeConfig(
+    "hiddenItems",
+    "org.kde.plasma.keyboardlayout,org.kde.plasma.manage-inputmethod,Fcitx,Xwayland Video Bridge"
+);
 
-var clock = topBar.addWidget("org.kde.plasma.digitalclock");
+topPanel.addWidget("org.kushagra.spotlight");
+topPanel.addWidget("org.kushagra.aiorb");
+topPanel.addWidget("org.kushagra.controlpill");
+
+var clock = topPanel.addWidget("org.kde.plasma.digitalclock");
 clock.currentConfigGroup = ["Appearance"];
 clock.writeConfig("showDate", true);
-clock.writeConfig("dateDisplayFormat", 1); // 1 = BesideTime (single-line HUD clock)
+clock.writeConfig("dateDisplayFormat", 1);
 clock.writeConfig("dateFormat", "custom");
-clock.writeConfig("customDateFormat", "ddd, MMM d ·");
+clock.writeConfig("customDateFormat", "ddd d MMM");
 clock.writeConfig("showSeconds", 0);
+clock.writeConfig("use24hFormat", 0);
 clock.writeConfig("autoFontAndSize", false);
-clock.writeConfig("fontFamily", "sans-serif");
+clock.writeConfig("fontFamily", "Inter");
 clock.writeConfig("fontSize", 10);
-clock.writeConfig("fontWeight", 600);
+clock.writeConfig("fontStyleName", "Regular");
+clock.writeConfig("fontWeight", 400);
 
-var topColorizer = topBar.addWidget("luisbocanegra.panel.colorizer");
+var topColorizer = topPanel.addWidget("luisbocanegra.panel.colorizer");
 topColorizer.currentConfigGroup = ["General"];
 topColorizer.writeConfig("isEnabled", true);
 topColorizer.writeConfig("hideWidget", true);
+topColorizer.writeConfig("enableDBusService", true);
+topColorizer.writeConfig("blacklistSpacers", true);
 topColorizer.writeConfig("lastPreset", "");
 topColorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
 topColorizer.writeConfig(
     "presetAutoloading",
     JSON.stringify({
-        enabled: Boolean(topHudPreset),
+        enabled: Boolean(topPreset && topFrostedPreset),
         filterByScreen: true,
         filterByActive: false,
         trackLastActive: false,
-        fullscreenWindow: topHudPreset,
-        maximized: topHudPreset,
-        touchingWindow: topHudPreset,
-        activeWindow: topHudPreset,
-        visibleWindows: topHudPreset,
-        floating: topHudPreset,
-        normal: topHudPreset
+        normal: topPreset,
+        floating: topPreset,
+        activeWindow: topPreset,
+        visibleWindows: topPreset,
+        fullscreenWindow: topFrostedPreset,
+        maximized: topFrostedPreset,
+        touchingWindow: topFrostedPreset
     })
 );
 
-// 2. Centered Floating Dock (Preview 02 .taskbar)
+// 2. Bottom Floating Liquid Glass Dock (68px fit-content, dodgewindows, Kushagra G2 icons + Divider + Trash)
 var dock = new Panel();
 dock.location = "bottom";
-dock.height = 54;
+dock.height = 68;
 dock.lengthMode = "fit";
 dock.alignment = "center";
-dock.floating = true;
+dock.floating = false;
 dock.hiding = "dodgewindows";
-
-var launcher = dock.addWidget("org.kde.plasma.kickerdash");
-launcher.currentConfigGroup = ["General"];
-launcher.writeConfig("icon", "kushagra-logo");
-launcher.writeConfig("useExtraRunners", true);
-
-dock.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = dock.addWidget("org.kde.plasma.icontasks");
 tasks.currentConfigGroup = ["General"];
@@ -117,80 +138,56 @@ var launchers = resolveLaunchers([
     ["org.mozilla.firefox.desktop", "firefox.desktop"],
     ["org.kde.dolphin.desktop"],
     ["org.kde.konsole.desktop"],
-    ["systemsettings.desktop", "kdesystemsettings.desktop"],
+    ["antigravity.desktop"],
     ["io.github.kolunmi.Bazaar.desktop", "org.kde.discover.desktop"],
-    ["k-ai-drawer.desktop"],
-    ["kushagra-control-center.desktop"]
+    ["systemsettings.desktop", "kdesystemsettings.desktop"]
 ]);
 tasks.writeConfig("launchers", launchers.join(","));
+tasks.writeConfig("iconSpacing", 0);
 tasks.writeConfig("indicateActiveTasks", true);
-tasks.writeConfig("showOnlyCurrentDesktop", true);
+tasks.writeConfig("showOnlyCurrentDesktop", false);
+tasks.writeConfig("sortingStrategy", 1);
+
+dock.addWidget("org.kushagra.dockdivider");
+dock.addWidget("org.kushagra.docktrash");
 
 var dockColorizer = dock.addWidget("luisbocanegra.panel.colorizer");
 dockColorizer.currentConfigGroup = ["General"];
 dockColorizer.writeConfig("isEnabled", true);
 dockColorizer.writeConfig("hideWidget", true);
+dockColorizer.writeConfig("enableDBusService", true);
+dockColorizer.writeConfig("blacklistSpacers", true);
 dockColorizer.writeConfig("lastPreset", "");
 dockColorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
 dockColorizer.writeConfig(
     "presetAutoloading",
     JSON.stringify({
-        enabled: Boolean(floatingPreset && dockedPreset),
+        enabled: Boolean(dockPreset),
         filterByScreen: true,
         filterByActive: false,
         trackLastActive: false,
-        fullscreenWindow: dockedPreset,
-        maximized: dockedPreset,
-        normal: floatingPreset
+        fullscreenWindow: dockPreset,
+        maximized: dockPreset,
+        touchingWindow: dockPreset,
+        activeWindow: dockPreset,
+        visibleWindows: dockPreset,
+        floating: dockPreset,
+        normal: dockPreset
     })
 );
 
-// 3. Bottom-Left Floating Spaces Switcher (Preview 02 .workspace-switcher: SPACES 1 2 3 +)
-var spacesPanel = new Panel();
-spacesPanel.location = "bottom";
-spacesPanel.height = 36;
-spacesPanel.lengthMode = "fit";
-spacesPanel.alignment = "left";
-spacesPanel.floating = true;
-spacesPanel.hiding = "dodgewindows";
-
-spacesPanel.addWidget("org.kushagra.spaces");
-
-var spacesColorizer = spacesPanel.addWidget("luisbocanegra.panel.colorizer");
-spacesColorizer.currentConfigGroup = ["General"];
-spacesColorizer.writeConfig("isEnabled", true);
-spacesColorizer.writeConfig("hideWidget", true);
-spacesColorizer.writeConfig("lastPreset", "");
-spacesColorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
-spacesColorizer.writeConfig(
-    "presetAutoloading",
-    JSON.stringify({
-        enabled: Boolean(spacesPreset),
-        filterByScreen: true,
-        filterByActive: false,
-        trackLastActive: false,
-        fullscreenWindow: spacesPreset,
-        maximized: spacesPreset,
-        touchingWindow: spacesPreset,
-        activeWindow: spacesPreset,
-        visibleWindows: spacesPreset,
-        floating: spacesPreset,
-        normal: spacesPreset
-    })
-);
-
-// 4. Configure Desktop Folder View proportions + dismissible Welcome Card
+// 3. Configure Desktop Folder View proportions + dismissible Welcome Card on Golden Gate wallpaper
 var desktopList = desktopsForActivity(currentActivity());
 for (var dIdx = 0; dIdx < desktopList.length; dIdx++) {
     var d = desktopList[dIdx];
     d.wallpaperPlugin = "org.kde.image";
     d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
-    d.writeConfig("Image", "file:///usr/share/wallpapers/KushagraAurora/contents/images/3840x2160.svg");
+    d.writeConfig("Image", "file:///usr/share/wallpapers/KushagraGoldenGate/contents/images/3840x2160.png");
     d.currentConfigGroup = ["General"];
-    d.writeConfig("arrangement", 1); // Columns on left side
-    d.writeConfig("alignment", 0);   // Left aligned
-    d.writeConfig("iconSize", 2);    // 48px icons
-    d.writeConfig("labelWidth", 1);  // Medium labels
+    d.writeConfig("arrangement", 1);
+    d.writeConfig("alignment", 0);
+    d.writeConfig("iconSize", 2);
+    d.writeConfig("labelWidth", 1);
     d.writeConfig("textColor", "white");
 
     if (dIdx === 0) {

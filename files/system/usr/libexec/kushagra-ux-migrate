@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.0.2)
-# Automatically updates existing users' Plasma panels, Panel Colorizer presets,
-# KWin BlurEffect/Spaces/Rules defaults, typography, and desktop containment cleanly.
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.1.0 Golden Gate)
+# Safely upgrades v1.0.x users into macOS 27 Golden Gate 2-panel architecture,
+# 19-field Qt6 Inter typography, KushagraSpatial G2 icons, Kushagra-GoldenGate-27
+# Aurorae, Konsole kxmlgui6 defaults, and clean plasma caches without overwriting
+# non-conflicting user data.
 
-TARGET_UX_VERSION="1.0.2"
+TARGET_UX_VERSION="1.1.0"
 PRE_SHELL=0
 if [ "${1:-}" = "--pre-shell" ]; then
     PRE_SHELL=1
 fi
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
+DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}"
+CACHE_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}"
 STATE_DIR="${CONFIG_DIR}/kushagra"
 STAMP_FILE="${STATE_DIR}/ux-version"
 UI_MODE_BIN="${KUSHAGRA_UI_MODE_BIN:-/usr/bin/kushagra-ui-mode}"
 GLASS_TOGGLE_BIN="${KUSHAGRA_GLASS_TOGGLE_BIN:-/usr/bin/kushagra-glass-toggle}"
 OOBE_PENDING_FILE="${KUSHAGRA_OOBE_PENDING_FILE:-/var/lib/kushagra-oobe-pending}"
+SKEL_PRESETS_DIR="${KUSHAGRA_SKEL_PRESETS_DIR:-/etc/skel/.config/panel-colorizer/presets}"
+SKEL_KXMLGUI_DIR="${KUSHAGRA_SKEL_KXMLGUI_DIR:-/etc/skel/.local/share/kxmlgui6}"
+SYS_KONSOLE_DIR="${KUSHAGRA_SYSTEM_KONSOLE_DIR:-/usr/share/konsole}"
+SYS_XDG_DIR="${KUSHAGRA_SYSTEM_XDG_DIR:-/etc/xdg}"
 
 # Skip on LiveCD, during pending OOBE, or while first-boot Boot 1 autostart is about to run
 if grep -qw 'rd.live.image' /proc/cmdline 2>/dev/null || [ -f /etc/kushagra-live ]; then
@@ -26,7 +34,11 @@ if [ -f "${OOBE_PENDING_FILE}" ] || [ -f "${CONFIG_DIR}/autostart/kushagra-first
 fi
 
 # Already migrated to target UX version
-if [ -f "${STAMP_FILE}" ] && [ "$(tr -d '[:space:]' < "${STAMP_FILE}" 2>/dev/null || true)" = "${TARGET_UX_VERSION}" ]; then
+PREV_UX_VERSION=""
+if [ -f "${STAMP_FILE}" ]; then
+    PREV_UX_VERSION="$(tr -d '[:space:]' < "${STAMP_FILE}" 2>/dev/null || true)"
+fi
+if [ "${PREV_UX_VERSION}" = "${TARGET_UX_VERSION}" ]; then
     exit 0
 fi
 
@@ -69,10 +81,14 @@ if [ "${PRE_SHELL}" -eq 1 ]; then
         "${GLASS_TOGGLE_BIN}" repair-rules >/dev/null 2>&1 || true
     fi
     if [ -f /etc/skel/.config/plasma-localerc ] && { [ ! -f "${CONFIG_DIR}/plasma-localerc" ] || grep -q 'brx_IN' "${CONFIG_DIR}/plasma-localerc" 2>/dev/null; }; then
+        mkdir -p "${CONFIG_DIR}"
         cp -f /etc/skel/.config/plasma-localerc "${CONFIG_DIR}/plasma-localerc" || true
     fi
-    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
-        src_p="/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json"
+
+    for preset_name in \
+        Kushagra-GG27-Top Kushagra-GG27-Top-Frosted Kushagra-GG27-Dock \
+        Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
+        src_p="${SKEL_PRESETS_DIR}/${preset_name}/settings.json"
         dst_p="${CONFIG_DIR}/panel-colorizer/presets/${preset_name}/settings.json"
         if [ -f "${src_p}" ]; then
             mkdir -p "$(dirname "${dst_p}")"
@@ -80,24 +96,148 @@ if [ "${PRE_SHELL}" -eq 1 ]; then
             chmod 0644 "${dst_p}" || true
         fi
     done
-    if [ -f "${CONFIG_DIR}/kdeglobals" ] && command -v python3 >/dev/null 2>&1; then
+
+    # Seed Konsole Golden Gate profile/colorscheme, kxmlgui6 menus, and system XDG defaults if absent
+    for kfile in KushagraGG27.colorscheme KushagraGG27.profile; do
+        if [ -f "${SYS_KONSOLE_DIR}/${kfile}" ]; then
+            mkdir -p "${DATA_DIR}/konsole"
+            cp -f "${SYS_KONSOLE_DIR}/${kfile}" "${DATA_DIR}/konsole/${kfile}"
+            chmod 0644 "${DATA_DIR}/konsole/${kfile}" || true
+        fi
+    done
+    for kxml in konsoleui.rc sessionui.rc; do
+        if [ -f "${SKEL_KXMLGUI_DIR}/konsole/${kxml}" ]; then
+            mkdir -p "${DATA_DIR}/kxmlgui6/konsole"
+            cp -f "${SKEL_KXMLGUI_DIR}/konsole/${kxml}" "${DATA_DIR}/kxmlgui6/konsole/${kxml}"
+            chmod 0644 "${DATA_DIR}/kxmlgui6/konsole/${kxml}" || true
+        fi
+    done
+    for xdg_rc in konsolerc dolphinrc plasmarc; do
+        if [ -f "${SYS_XDG_DIR}/${xdg_rc}" ] && [ ! -f "${CONFIG_DIR}/${xdg_rc}" ]; then
+            mkdir -p "${CONFIG_DIR}"
+            cp -f "${SYS_XDG_DIR}/${xdg_rc}" "${CONFIG_DIR}/${xdg_rc}"
+            chmod 0644 "${CONFIG_DIR}/${xdg_rc}" || true
+        fi
+    done
+
+    if command -v python3 >/dev/null 2>&1; then
         PRE_MODE=""
         if [ -f "${CONFIG_DIR}/kushagra/ui-mode" ]; then
             PRE_MODE="$(tr -d '[:space:]' < "${CONFIG_DIR}/kushagra/ui-mode" 2>/dev/null || true)"
         elif [ -f "${CONFIG_DIR}/kushagra-ui-mode" ]; then
             PRE_MODE="$(tr -d '[:space:]' < "${CONFIG_DIR}/kushagra-ui-mode" 2>/dev/null || true)"
         fi
-        python3 - "${CONFIG_DIR}/kdeglobals" "${CONFIG_DIR}/plasma-org.kde.plasma.desktop-appletsrc" "${PRE_MODE}" <<'PYEOF' || true
-import re, sys
+        python3 - "${CONFIG_DIR}" "${PRE_MODE}" <<'PYEOF' || true
+import configparser
+import os
+import re
+import sys
 from pathlib import Path
-kg = Path(sys.argv[1])
+
+cfg = Path(sys.argv[1])
+mode = (sys.argv[2] if len(sys.argv) > 2 else "").lower()
+
+FONT_REGULAR_10 = "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+FONT_REGULAR_8 = "Inter,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+FONT_SEMIBOLD_10 = "Inter,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+FONT_MONO_105 = "Cascadia Code,10.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+
+def write_ini_updates(path: Path, updates: dict[str, dict[str, str]], preserve_existing: bool = True) -> None:
+    if not path.parent.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    if path.is_file() and preserve_existing:
+        cp.read_string(path.read_text(encoding="utf-8", errors="replace"))
+    for sec, kv in updates.items():
+        if not cp.has_section(sec):
+            cp.add_section(sec)
+        for k, v in kv.items():
+            cp.set(sec, k, v)
+    with path.open("w", encoding="utf-8", newline="\n") as fp:
+        cp.write(fp, space_around_delimiters=False)
+
+# 1. Update kdeglobals fonts (19-field Qt6 format), icon theme, color scheme & menu icon hint
+kg = cfg / "kdeglobals"
 if kg.is_file():
-    raw = kg.read_text(encoding="utf-8", errors="replace")
-    upd = re.sub(r'^((?:font|desktopFont|menuFont|toolBarFont|smallestReadableFont)=)Inter,', r'\1sans-serif,', raw, flags=re.M)
-    if upd != raw:
-        kg.write_text(upd, encoding="utf-8")
-ap = Path(sys.argv[2])
-mode = (sys.argv[3] if len(sys.argv) > 3 else "").lower()
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    cp.read_string(kg.read_text(encoding="utf-8", errors="replace"))
+    if not cp.has_section("General"):
+        cp.add_section("General")
+    for k in ("font", "desktopFont", "menuFont", "toolBarFont"):
+        cp.set("General", k, FONT_REGULAR_10)
+    cp.set("General", "smallestReadableFont", FONT_REGULAR_8)
+    cp.set("General", "fixed", FONT_MONO_105)
+    cur_scheme = cp.get("General", "ColorScheme", fallback="")
+    if not cur_scheme or cur_scheme in ("KushagraMicaDark", "KushagraGlassDark", "BreezeDark"):
+        cp.set("General", "ColorScheme", "KushagraGoldenGateDark")
+    elif cur_scheme in ("KushagraMicaLight", "KushagraGlassLight", "BreezeLight"):
+        cp.set("General", "ColorScheme", "KushagraGoldenGateLight")
+    cur_accent = cp.get("General", "AccentColor", fallback="")
+    if not cur_accent or cur_accent in ("255,153,51", "91,156,246"):
+        cp.set("General", "AccentColor", "10,132,255")
+    if not cp.has_section("Icons"):
+        cp.add_section("Icons")
+    cur_icon = cp.get("Icons", "Theme", fallback="")
+    if not cur_icon or cur_icon in ("Papirus-Dark", "Papirus-Light", "breeze", "breeze-dark"):
+        cp.set("Icons", "Theme", "KushagraSpatial")
+    if not cp.has_section("KDE"):
+        cp.add_section("KDE")
+    cp.set("KDE", "ShowIconsInMenuItems", "false")
+    cp.set("KDE", "SingleClick", "false")
+    cp.set("KDE", "widgetStyle", "Breeze")
+    if not cp.has_section("WM"):
+        cp.add_section("WM")
+    cp.set("WM", "activeFont", FONT_SEMIBOLD_10)
+    with kg.open("w", encoding="utf-8", newline="\n") as fp:
+        cp.write(fp, space_around_delimiters=False)
+
+# 2. Ensure Golden Gate Aurorae decoration + blurplus geometry in kwinrc + appmenu in kded6rc
+kwinrc = cfg / "kwinrc"
+if kwinrc.is_file():
+    write_ini_updates(kwinrc, {
+        "org.kde.kdecoration2": {
+            "library": "org.kde.kwin.aurorae.v2",
+            "theme": "__aurorae__svg__Kushagra-GoldenGate-27",
+            "ButtonsOnLeft": "XIA",
+            "ButtonsOnRight": "",
+            "BorderSize": "None",
+            "BorderSizeAuto": "false",
+        },
+        "Effect-blurplus": {
+            "TopCornerRadius": "13",
+            "BottomCornerRadius": "13",
+            "DockCornerRadius": "20",
+            "MenuCornerRadius": "12",
+            "BlurStrength": "12",
+            "DecorationBlurStrength": "10",
+            "DockBlurStrength": "12",
+            "EdgeLighting": "true",
+            "EdgeLightingDock": "true",
+            "PhysicallyBasedRefraction": "true",
+            "RefractionExcludeDocks": "true",
+            "RefractionStrength": "14",
+            "RefractionEdgeSize": "12",
+            "RefractionBevelIntensity": "10",
+            "RimSpecular": "false",
+            "Contrast": "1.14",
+            "Brightness": "0.98",
+            "Saturation": "1.15",
+        },
+    })
+
+write_ini_updates(cfg / "kded6rc", {"Module-appmenu": {"autoload": "true"}})
+write_ini_updates(cfg / "plasmarc", {"Theme": {"name": "kushagra-spatial"}})
+write_ini_updates(cfg / "konsolerc", {
+    "Desktop Entry": {"DefaultProfile": "KushagraGG27.profile"},
+    "KonsoleWindow": {"ShowMenuBarByDefault": "false", "ShowWindowTitleOnTitleBar": "true"},
+    "MainWindow": {"MenuBar": "Disabled"},
+})
+
+# 3. Heal desktop containment & strip legacy 3rd org.kushagra.spaces panel before plasmashell starts
+ap = cfg / "plasma-org.kde.plasma.desktop-appletsrc"
+removed_panel_ids: set[str] = set()
 if ap.is_file():
     raw_ap = ap.read_text(encoding="utf-8", errors="replace")
     if mode not in ("windows-11", "windows-classic", "familiar", "windows"):
@@ -112,10 +252,53 @@ if ap.is_file():
             r'\1org.kde.plasma.folder',
             raw_ap,
         )
+
+    # Identify any containment hosting org.kushagra.spaces so we cleanly prune legacy 3rd panel
+    lines = upd_ap.splitlines(keepends=True)
+    current_cid = None
+    for ln in lines:
+        m = re.match(r'^\[Containments\]\[(\d+)\]', ln)
+        if m:
+            current_cid = m.group(1)
+        elif ln.strip() == "plugin=org.kushagra.spaces" and current_cid:
+            removed_panel_ids.add(current_cid)
+
+    if removed_panel_ids:
+        filtered: list[str] = []
+        skip_section = False
+        for ln in lines:
+            sec_m = re.match(r'^\[Containments\]\[(\d+)\]', ln)
+            if ln.startswith("["):
+                skip_section = bool(sec_m and sec_m.group(1) in removed_panel_ids)
+            if not skip_section:
+                filtered.append(ln)
+        upd_ap = "".join(filtered)
+
     if upd_ap != raw_ap:
         ap.write_text(upd_ap, encoding="utf-8")
+
+psrc = cfg / "plasmashellrc"
+if removed_panel_ids and psrc.is_file():
+    raw_ps = psrc.read_text(encoding="utf-8", errors="replace")
+    out_ps: list[str] = []
+    skip_ps = False
+    for ln in raw_ps.splitlines(keepends=True):
+        pm = re.match(r'^\[PlasmaViews\]\[Panel\s+(\d+)\]', ln)
+        if ln.startswith("["):
+            skip_ps = bool(pm and pm.group(1) in removed_panel_ids)
+        if not skip_ps:
+            out_ps.append(ln)
+    new_ps = "".join(out_ps)
+    if new_ps != raw_ps:
+        psrc.write_text(new_ps, encoding="utf-8")
 PYEOF
     fi
+
+    # Clear stale icon, SVG, and QML caches when crossing UX versions so new G2 icons & tasks.svgz render cleanly
+    rm -f "${CACHE_DIR}/icon-cache.kcache" \
+          "${CACHE_DIR}/plasma_theme_"* \
+          "${CACHE_DIR}/plasma-svgelements-"* 2>/dev/null || true
+    rm -rf "${CACHE_DIR}/plasmashell/qmlcache" 2>/dev/null || true
     exit 0
 fi
 
@@ -201,9 +384,15 @@ esac
 CUR_WP="$(ini_val "${APPEARANCE_CONF}" "Wallpaper")"
 [ -z "${CUR_WP}" ] && CUR_WP="$(ini_val "${LEGACY_APPEARANCE_CONF}" "Wallpaper")"
 [ -z "${CUR_WP}" ] && CUR_WP="$(json_val "${STATE_JSON}" "wallpaper")"
+# When upgrading from <= v1.0.x with the old default aurora (or unset), promote to Golden Gate wallpaper
+if [ "${CUR_WP}" = "aurora" ] || [ -z "${CUR_WP}" ]; then
+    if [ "${PREV_UX_VERSION}" != "${TARGET_UX_VERSION}" ] && [ -d "${KUSHAGRA_WALLPAPER_DIR:-/usr/share/wallpapers}/KushagraGoldenGate" ]; then
+        CUR_WP="goldengate"
+    fi
+fi
 case "${CUR_WP}" in
-    aurora|sunrise|forest|silver) ;;
-    *) CUR_WP="aurora" ;;
+    goldengate|aurora|sunrise|forest|silver) ;;
+    *) CUR_WP="goldengate" ;;
 esac
 
 CUR_MICA="$(ini_val "${APPEARANCE_CONF}" "MicaTheme")"
@@ -240,6 +429,8 @@ if [ -x "${UI_MODE_BIN}" ]; then
         --tint "${CUR_TINT}" \
         --wallpaper "${CUR_WP}" \
         --seed-desktop >/dev/null 2>&1; then
+        "${QDBUS_BIN}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+        "${QDBUS_BIN}" org.kde.KWin /Effects org.kde.kwin.Effects.reconfigureEffect glass >/dev/null 2>&1 || true
         mkdir -p "${STATE_DIR}"
         printf '%s\n' "${TARGET_UX_VERSION}" > "${STAMP_FILE}"
     fi

@@ -1,0 +1,7 @@
+<?xml version="1.0"?>
+<!DOCTYPE gui SYSTEM "kpartgui.dtd">
+<gui name="session" version="41">
+    <ToolBar hidden="true" name="sessionToolbar">
+        <text>Session Toolbar</text>
+    </ToolBar>
+</gui>

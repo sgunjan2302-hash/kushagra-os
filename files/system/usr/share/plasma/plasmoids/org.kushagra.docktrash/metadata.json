@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.kushagra.docktrash",
+    "Name": "Kushagra Dock Trash",
+    "Description": "macOS scaled Trash bin matched to 68px dock icon size",
+    "Icon": "user-trash",
+    "Version": "1.0",
+    "License": "GPL-3.0-or-later"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

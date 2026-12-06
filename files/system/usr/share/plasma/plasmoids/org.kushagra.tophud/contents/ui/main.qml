@@ -1,11 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as QQC2
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
-import org.kde.kirigami as Kirigami
 import org.kde.taskmanager as TaskManager
 import org.kde.plasma.plasma5support as P5Support
-import org.kde.plasma.private.mpris as Mpris
 
 PlasmoidItem {
     id: root
@@ -15,36 +14,34 @@ PlasmoidItem {
 
     Layout.fillWidth: false
     Layout.fillHeight: true
-    Layout.minimumWidth: hudRow.implicitWidth + 12
-    Layout.preferredWidth: hudRow.implicitWidth + 16
-    Layout.maximumWidth: hudRow.implicitWidth + 24
+    Layout.minimumWidth: Math.ceil(hudRow.implicitWidth) + 4
+    Layout.preferredWidth: Math.ceil(hudRow.implicitWidth) + 4
+    Layout.maximumWidth: 520
 
-    readonly property var abstractRoles: TaskManager.AbstractTasksModel
-    readonly property color fgColor: Kirigami.Theme.textColor
-    readonly property bool lightSurface: fgColor.r <= 0.5
-    property string activeAppLabel: "Desktop"
+    property string activeAppLabel: ""
+    property string openMenuKey: ""
+    property var activeMenuItems: []
     property int cmdSeq: 0
 
-    Mpris.Mpris2Model {
-        id: mprisModel
+    function mapMacName(raw) {
+        const s = String(raw || "").trim();
+        if (!s) return "";
+        const low = s.toLowerCase();
+        if (low === "dolphin" || low === "files") return "Finder";
+        return s;
     }
-    readonly property var activePlayer: mprisModel.currentPlayer
-    readonly property bool hasMedia: activePlayer !== null
-        && activePlayer.playbackStatus !== Mpris.PlaybackStatus.Stopped
-        && String(activePlayer.track || "").trim().length > 0
-    readonly property bool isPlayingMedia: activePlayer !== null
-        && activePlayer.playbackStatus === Mpris.PlaybackStatus.Playing
 
     function refreshActiveApp() {
         const idx = tasksModel.activeTask;
-        if (idx && idx.valid && tasksModel.data(idx, abstractRoles.IsActive)) {
-            const appName = tasksModel.data(idx, abstractRoles.AppName) || tasksModel.data(idx, Qt.DisplayRole) || "";
-            if (appName && String(appName).trim().length > 0) {
-                root.activeAppLabel = String(appName).trim();
+        if (idx && idx.valid && tasksModel.data(idx, TaskManager.AbstractTasksModel.IsActive)) {
+            const appName = tasksModel.data(idx, TaskManager.AbstractTasksModel.AppName) || tasksModel.data(idx, Qt.DisplayRole) || "";
+            const mapped = root.mapMacName(appName);
+            if (mapped.length > 0) {
+                root.activeAppLabel = mapped;
                 return;
             }
         }
-        root.activeAppLabel = "Desktop";
+        root.activeAppLabel = "";
     }
 
     P5Support.DataSource {
@@ -83,196 +80,329 @@ PlasmoidItem {
         }
     }
 
+    // Text-only System Menu popup anchored under top-left emblem (ShowIconsInMenuItems=false)
+    QQC2.Popup {
+        id: sysMenu
+        x: 0
+        y: root.height + 2
+        width: 224
+        padding: 6
+        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
+        background: Rectangle {
+            radius: 12
+            color: Qt.rgba(0.10, 0.12, 0.16, 0.94)
+            border.width: 1
+            border.color: Qt.rgba(1, 1, 1, 0.18)
+        }
+        contentItem: ColumnLayout {
+            spacing: 2
+            Repeater {
+                model: [
+                    { sep: false, label: "About This Mac",       cmd: "/usr/bin/kinfocenter" },
+                    { sep: true,  label: "",                     cmd: "" },
+                    { sep: false, label: "System Settings...",   cmd: "/usr/bin/systemsettings" },
+                    { sep: false, label: "Bazaar...",            cmd: "/usr/bin/flatpak run io.github.kolunmi.Bazaar" },
+                    { sep: false, label: "Kushagra Control...",  cmd: "/usr/bin/kushagra-control-center" },
+                    { sep: true,  label: "",                     cmd: "" },
+                    { sep: false, label: "Mission Control",      cmd: "/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:Overview" },
+                    { sep: false, label: "Force Quit...",        cmd: "/usr/bin/plasma-systemmonitor" },
+                    { sep: true,  label: "",                     cmd: "" },
+                    { sep: false, label: "Sleep",                cmd: "/usr/bin/systemctl suspend" },
+                    { sep: false, label: "Restart...",           cmd: "/usr/bin/qdbus-qt6 org.kde.Shutdown /Shutdown logoutAndReboot" },
+                    { sep: false, label: "Shut Down...",         cmd: "/usr/bin/qdbus-qt6 org.kde.Shutdown /Shutdown logoutAndShutdown" },
+                    { sep: true,  label: "",                     cmd: "" },
+                    { sep: false, label: "Lock Screen",          cmd: "/usr/bin/loginctl lock-session" },
+                    { sep: false, label: "Log Out...",           cmd: "/usr/bin/qdbus-qt6 org.kde.Shutdown /Shutdown logout" }
+                ]
+                delegate: Item {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: modelData.sep ? 7 : 25
+
+                    Rectangle {
+                        visible: modelData.sep
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        height: 1
+                        color: Qt.rgba(1, 1, 1, 0.12)
+                    }
+
+                    MouseArea {
+                        id: mi
+                        visible: !modelData.sep
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.MenuItem
+                        Accessible.name: modelData.label
+                        onClicked: {
+                            sysMenu.close();
+                            if (modelData.cmd) root.runDetached(modelData.cmd);
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: mi.containsMouse ? "#0A84FF" : "transparent"
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            text: modelData.label
+                            color: "#F5F7FA"
+                            font.family: "Inter"
+                            font.pixelSize: 13
+                            font.weight: Font.Normal
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Interactive Text-Only Finder Dropdown Menu (macOS 27 Golden Gate style)
+    QQC2.Popup {
+        id: finderPopup
+        x: 30
+        y: root.height + 2
+        width: 214
+        padding: 6
+        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
+        onClosed: root.openMenuKey = ""
+        background: Rectangle {
+            radius: 12
+            color: Qt.rgba(0.10, 0.12, 0.16, 0.94)
+            border.width: 1
+            border.color: Qt.rgba(1, 1, 1, 0.18)
+        }
+        contentItem: ColumnLayout {
+            spacing: 2
+            Repeater {
+                model: root.activeMenuItems
+                delegate: Item {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: modelData.sep ? 7 : 25
+
+                    Rectangle {
+                        visible: modelData.sep
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        height: 1
+                        color: Qt.rgba(1, 1, 1, 0.12)
+                    }
+
+                    MouseArea {
+                        id: fmi
+                        visible: !modelData.sep
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.MenuItem
+                        Accessible.name: modelData.label
+                        onClicked: {
+                            finderPopup.close();
+                            if (modelData.cmd) root.runDetached(modelData.cmd);
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 6
+                            color: fmi.containsMouse ? "#0A84FF" : "transparent"
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            text: modelData.label
+                            color: "#F5F7FA"
+                            font.family: "Inter"
+                            font.pixelSize: 13
+                            font.weight: Font.Normal
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     RowLayout {
         id: hudRow
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
-        anchors.leftMargin: 4
-        spacing: 10
+        spacing: 4
 
-        // Brand pill + KUSHAGRA wordmark (Preview 02 .brand-mark + .brand-name)
         MouseArea {
             id: brandArea
-            Layout.preferredHeight: 26
-            Layout.preferredWidth: brandInner.implicitWidth + 10
+            Layout.preferredWidth: 26
+            Layout.preferredHeight: 22
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button
-            Accessible.name: "Open Kushagra Control Center"
-            onClicked: root.runDetached("/usr/bin/kushagra-control-center")
-
-            PlasmaCore.ToolTipArea {
-                anchors.fill: parent
-                z: -1
-                mainText: "Kushagra Control Center"
-                subText: "Open UI Mode, Glass, Ai साथी & System Health"
+            Accessible.name: "System Menu"
+            onClicked: {
+                finderPopup.close();
+                if (sysMenu.visible) sysMenu.close(); else sysMenu.open();
             }
 
             Rectangle {
                 anchors.fill: parent
-                radius: 8
-                color: brandArea.containsMouse
-                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.10) : Qt.rgba(1, 1, 1, 0.12))
-                    : "transparent"
+                radius: 5
+                color: (brandArea.containsMouse || sysMenu.visible) ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
             }
 
-            RowLayout {
-                id: brandInner
+            Image {
                 anchors.centerIn: parent
-                spacing: 8
-
-                Image {
-                    Layout.preferredWidth: 20
-                    Layout.preferredHeight: 20
-                    source: "file:///usr/share/kushagra-os/branding/logo-symbol.svg"
-                    sourceSize.width: 24
-                    sourceSize.height: 24
-                    fillMode: Image.PreserveAspectFit
-                    smooth: true
-                }
-
-                Text {
-                    text: "KUSHAGRA"
-                    color: root.fgColor
-                    font.family: "sans-serif"
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: 1.1
-                }
+                width: 15
+                height: 15
+                source: Qt.resolvedUrl("emblem.svg")
+                sourceSize.width: 30
+                sourceSize.height: 30
+                fillMode: Image.PreserveAspectFit
+                smooth: true
             }
         }
 
-        // Active application title ("Desktop" or current focused app; no forced Inter override for Indic titles)
+        // Bold Active App Name (Inter SemiBold 13px, maxWidth 170, clean elide)
         MouseArea {
             id: appArea
-            Layout.preferredHeight: 24
-            Layout.preferredWidth: Math.min(200, appText.implicitWidth + 14)
+            Layout.preferredHeight: 22
+            Layout.preferredWidth: Math.min(170, Math.ceil(appText.implicitWidth) + 10)
+            Layout.maximumWidth: 170
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button
-            Accessible.name: "Active application: " + root.activeAppLabel + ". Open Desktop Overview"
+            Accessible.name: root.activeAppLabel.length > 0 ? root.activeAppLabel : "Finder"
             onClicked: {
-                root.cmdSeq = (root.cmdSeq + 1) % 100000;
-                execSource.connectSource("sh -c '/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:Overview || /usr/bin/dbus-send --session --type=method_call --dest=org.kde.krunner /App org.kde.krunner.App.toggleDisplay' >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
-            }
-
-            PlasmaCore.ToolTipArea {
-                anchors.fill: parent
-                z: -1
-                mainText: root.activeAppLabel
-                subText: "Click to open Desktop Overview"
+                if (root.activeAppLabel.length === 0) {
+                    root.runDetached("/usr/bin/dolphin --new-window ~");
+                } else {
+                    root.runDetached("/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:Overview");
+                }
             }
 
             Rectangle {
                 anchors.fill: parent
-                radius: 7
-                color: appArea.containsMouse
-                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.12) : Qt.rgba(1, 1, 1, 0.14))
-                    : (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.06) : Qt.rgba(1, 1, 1, 0.06))
+                radius: 5
+                color: appArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
             }
 
             Text {
                 id: appText
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.left: parent.left
-                anchors.leftMargin: 7
+                anchors.leftMargin: 5
                 anchors.right: parent.right
-                anchors.rightMargin: 7
-                text: root.activeAppLabel
-                color: root.fgColor
-                opacity: 0.90
-                font.pixelSize: 12
-                font.weight: Font.Medium
+                anchors.rightMargin: 5
+                text: root.activeAppLabel.length > 0 ? root.activeAppLabel : "Finder"
+                color: "#FFFFFF"
+                font.family: "Inter"
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
         }
 
-        // Compact MPRIS Now Playing pill (only visible when media is loaded/playing)
-        Rectangle {
-            id: mediaPill
-            visible: root.hasMedia
-            Layout.preferredHeight: 24
-            Layout.preferredWidth: Math.min(210, mediaRow.implicitWidth + 14)
-            radius: 7
-            color: mediaPlayArea.containsMouse
-                ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.12) : Qt.rgba(1, 1, 1, 0.14))
-                : (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.06) : Qt.rgba(1, 1, 1, 0.06))
+        // Native Finder Menus shown on clean desktop; hidden whenever an active app takes Global Menu
+        RowLayout {
+            id: finderMenus
+            visible: root.activeAppLabel.length === 0
+            spacing: 2
 
-            RowLayout {
-                id: mediaRow
-                anchors.fill: parent
-                anchors.leftMargin: 7
-                anchors.rightMargin: 7
-                spacing: 6
-
-                MouseArea {
-                    id: mediaPlayArea
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+            Repeater {
+                model: [
+                    {
+                        label: "File",
+                        items: [
+                            { sep: false, label: "New Finder Window", cmd: "/usr/bin/dolphin --new-window ~" },
+                            { sep: false, label: "New Terminal",      cmd: "/usr/bin/konsole --separate" },
+                            { sep: true,  label: "",                  cmd: "" },
+                            { sep: false, label: "Open Trash",        cmd: "/usr/bin/kioclient exec trash:/" }
+                        ]
+                    },
+                    {
+                        label: "Edit",
+                        items: [
+                            { sep: false, label: "Clipboard History", cmd: "/usr/bin/qdbus-qt6 org.kde.klipper /klipper showKlipperPopupMenu" },
+                            { sep: false, label: "Emoji & Symbols",   cmd: "/usr/bin/plasma-emojier" }
+                        ]
+                    },
+                    {
+                        label: "View",
+                        items: [
+                            { sep: false, label: "Desktop Icons",     cmd: "/usr/bin/dolphin ~/Desktop" },
+                            { sep: false, label: "Show Wallpapers...", cmd: "/usr/bin/kushagra-control-center" }
+                        ]
+                    },
+                    {
+                        label: "Go",
+                        items: [
+                            { sep: false, label: "Home",              cmd: "/usr/bin/dolphin ~" },
+                            { sep: false, label: "Desktop",           cmd: "/usr/bin/dolphin ~/Desktop" },
+                            { sep: false, label: "Documents",         cmd: "/usr/bin/dolphin ~/Documents" },
+                            { sep: false, label: "Downloads",         cmd: "/usr/bin/dolphin ~/Downloads" },
+                            { sep: true,  label: "",                  cmd: "" },
+                            { sep: false, label: "Applications",      cmd: "/usr/bin/kioclient exec applications:/" }
+                        ]
+                    },
+                    {
+                        label: "Window",
+                        items: [
+                            { sep: false, label: "Mission Control",   cmd: "/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:Overview" },
+                            { sep: false, label: "Grid View",         cmd: "/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:'Grid View'" },
+                            { sep: false, label: "Peek at Desktop",   cmd: "/usr/bin/dbus-send --session --type=method_call --dest=org.kde.kglobalaccel /component/kwin org.kde.kglobalaccel.Component.invokeShortcut string:'Show Desktop'" }
+                        ]
+                    },
+                    {
+                        label: "Help",
+                        items: [
+                            { sep: false, label: "System Information", cmd: "/usr/bin/kinfocenter" },
+                            { sep: false, label: "Kushagra Health",    cmd: "/usr/bin/kushagra-control-center" }
+                        ]
+                    }
+                ]
+                delegate: MouseArea {
+                    id: fbtn
+                    required property var modelData
+                    Layout.preferredHeight: 22
+                    Layout.preferredWidth: Math.ceil(fTxt.implicitWidth) + 12
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: (root.isPlayingMedia ? "Pause " : "Play ") + (root.activePlayer ? (root.activePlayer.track || "Media") : "Media")
+                    Accessible.role: Accessible.MenuItem
+                    Accessible.name: modelData.label
                     onClicked: {
-                        if (root.activePlayer && root.activePlayer.canControl) {
-                            root.activePlayer.PlayPause();
+                        sysMenu.close();
+                        if (finderPopup.visible && root.openMenuKey === modelData.label) {
+                            finderPopup.close();
+                        } else {
+                            root.openMenuKey = modelData.label;
+                            root.activeMenuItems = modelData.items;
+                            const pos = fbtn.mapToItem(root, 0, 0);
+                            finderPopup.x = Math.max(0, Math.round(pos.x));
+                            finderPopup.open();
                         }
                     }
 
-                    PlasmaCore.ToolTipArea {
+                    Rectangle {
                         anchors.fill: parent
-                        z: -1
-                        mainText: root.activePlayer ? (root.activePlayer.track || "Media") : "Media"
-                        subText: (root.activePlayer && root.activePlayer.artist ? (root.activePlayer.artist + " · ") : "")
-                            + (root.isPlayingMedia ? "Click to Pause" : "Click to Play")
+                        radius: 5
+                        color: (fbtn.containsMouse || (finderPopup.visible && root.openMenuKey === modelData.label)) ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
                     }
 
-                    RowLayout {
-                        anchors.fill: parent
-                        spacing: 5
-                        Kirigami.Icon {
-                            Layout.preferredWidth: 12
-                            Layout.preferredHeight: 12
-                            source: root.isPlayingMedia ? "media-playback-pause" : "media-playback-start"
-                            isMask: true
-                            color: root.lightSurface ? "#1D4ED8" : "#34D399"
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: 150
-                            text: root.activePlayer ? (root.activePlayer.track || "") : ""
-                            color: root.fgColor
-                            opacity: 0.90
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                            elide: Text.ElideRight
-                        }
-                    }
-                }
-
-                MouseArea {
-                    id: mediaNextArea
-                    visible: root.activePlayer !== null && root.activePlayer.canGoNext
-                    Layout.preferredWidth: 16
-                    Layout.fillHeight: true
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    Accessible.role: Accessible.Button
-                    Accessible.name: "Next media track"
-                    onClicked: {
-                        if (root.activePlayer && root.activePlayer.canGoNext) {
-                            root.activePlayer.Next();
-                        }
-                    }
-
-                    Kirigami.Icon {
+                    Text {
+                        id: fTxt
                         anchors.centerIn: parent
-                        width: 12
-                        height: 12
-                        source: "media-skip-forward"
-                        isMask: true
-                        color: root.fgColor
-                        opacity: mediaNextArea.containsMouse ? 1.0 : 0.72
+                        text: modelData.label
+                        color: "#F8FAFC"
+                        opacity: 0.94
+                        font.family: "Inter"
+                        font.pixelSize: 13
+                        font.weight: Font.Normal
                     }
                 }
             }

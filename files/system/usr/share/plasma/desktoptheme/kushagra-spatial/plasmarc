@@ -1,0 +1,9 @@
+[Wallpaper]
+defaultWallpaperTheme=Next
+defaultFileSuffix=.png
+
+[AdaptiveTransparency]
+enabled=true
+
+[Settings]
+FallbackTheme=breeze-dark

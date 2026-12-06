@@ -3,17 +3,22 @@ OutlineCloseButton=false
 OutlineEnabled=true
 RoundedCorners=true
 ShadowColor=0,0,0
-ShadowSize=ShadowLarge
-ShadowStrength=195
+ShadowSize=ShadowVeryLarge
+ShadowStrength=185
 
 [Style]
 AnimationsDuration=150
 AnimationsEnabled=true
-MenuOpacity=94
+DrawWidgetRects=false
+MenuOpacity=88
+ScrollBarAddLineButtons=0
+ScrollBarSubLineButtons=0
+SidePanelDrawFrame=false
+TabBarDrawCenteredTabs=true
 
 [Windeco]
 BorderSize=BorderNone
-ButtonSize=ButtonDefault
+ButtonSize=ButtonSmall
 DrawBackgroundGradient=false
 DrawBorderOnMaximizedWindows=false
 TitleAlignment=AlignCenterFullWidth

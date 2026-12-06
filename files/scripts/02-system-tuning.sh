@@ -49,6 +49,9 @@ for cfg in \
     /etc/xdg/kdeglobals \
     /etc/xdg/kglobalshortcutsrc \
     /etc/xdg/kded6rc \
+    /etc/xdg/plasmarc \
+    /etc/xdg/konsolerc \
+    /etc/xdg/dolphinrc \
     /etc/xdg/plasma-welcomerc \
     /etc/xdg/autostart/org.kde.plasma-welcome.desktop \
     /etc/systemd/resolved.conf.d/10-dot-opportunistic.conf \
@@ -128,9 +131,18 @@ for cfg in \
     /usr/share/color-schemes/KushagraMicaLight.colors \
     /usr/share/color-schemes/KushagraMicaDarkHC.colors \
     /usr/share/color-schemes/KushagraMicaLightHC.colors \
+    /usr/share/color-schemes/KushagraGoldenGateDark.colors \
+    /usr/share/color-schemes/KushagraGoldenGateLight.colors \
+    /usr/share/konsole/KushagraGG27.colorscheme \
+    /usr/share/konsole/KushagraGG27.profile \
+    /etc/skel/.local/share/kxmlgui6/konsole/konsoleui.rc \
+    /etc/skel/.local/share/kxmlgui6/konsole/sessionui.rc \
     /etc/fonts/conf.d/55-kushagra-font-priority.conf \
     /etc/fonts/conf.d/65-kushagra-typography.conf \
     /etc/xdg/kwinrulesrc \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top/settings.json \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top-Frosted/settings.json \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Dock/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json \
@@ -180,12 +192,19 @@ for shared_dir in \
     /etc/distrobox \
     /etc/skel/.config/panel-colorizer \
     /etc/skel/.config/panel-colorizer/presets \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top-Frosted \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Dock \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces \
+    /etc/skel/.local/share/kxmlgui6 \
+    /etc/skel/.local/share/kxmlgui6/konsole \
+    /usr/share/konsole \
     /etc/plasmalogin.conf.d \
     /usr/lib/systemd/user/grub-boot-success.service.d \
+    /usr/share/wallpapers/KushagraGoldenGate \
     /usr/share/wallpapers/KushagraAurora \
     /usr/share/wallpapers/KushagraSunrise \
     /usr/share/wallpapers/KushagraForest \
@@ -195,7 +214,7 @@ for shared_dir in \
     fi
 done
 
-for wp_name in KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
+for wp_name in KushagraGoldenGate KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
     wp_dir="/usr/share/wallpapers/${wp_name}"
     if [ -d "${wp_dir}" ]; then
         find "${wp_dir}" -type d -exec chmod 0755 {} +
@@ -203,11 +222,24 @@ for wp_name in KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
     fi
 done
 
-for pl_id in org.kushagra.tophud org.kushagra.statuspill org.kushagra.searchpill org.kushagra.welcome org.kushagra.spaces; do
+for pl_id in \
+    org.kushagra.tophud org.kushagra.spotlight org.kushagra.aiorb \
+    org.kushagra.controlpill org.kushagra.dockdivider org.kushagra.docktrash \
+    org.kushagra.statuspill org.kushagra.searchpill org.kushagra.welcome org.kushagra.spaces; do
     pl_dir="/usr/share/plasma/plasmoids/${pl_id}"
     if [ -d "${pl_dir}" ]; then
         find "${pl_dir}" -type d -exec chmod 0755 {} +
         find "${pl_dir}" -type f -exec chmod 0644 {} +
+    fi
+done
+
+for gg_dir in \
+    /usr/share/icons/KushagraSpatial \
+    /usr/share/aurorae/themes/Kushagra-GoldenGate-27 \
+    /usr/share/plasma/desktoptheme/kushagra-spatial; do
+    if [ -d "${gg_dir}" ]; then
+        find "${gg_dir}" -type d -exec chmod 0755 {} +
+        find "${gg_dir}" -type f -exec chmod 0644 {} +
     fi
 done
 
@@ -242,7 +274,7 @@ for sq_src in \
     done
 done
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    for icon_theme in hicolor Papirus Papirus-Dark Papirus-Light; do
+    for icon_theme in KushagraSpatial hicolor Papirus Papirus-Dark Papirus-Light; do
         [ -f "/usr/share/icons/${icon_theme}/index.theme" ] && gtk-update-icon-cache -f -t "/usr/share/icons/${icon_theme}" >/dev/null 2>&1 || true
     done
 fi
@@ -269,6 +301,7 @@ for bin in \
     /usr/bin/kushagra-apkrun \
     /usr/bin/kushagra-kavach-scan \
     /usr/bin/kushagra-glass-toggle \
+    /usr/bin/kushagra-liquid-glass \
     /usr/bin/kushagra-glass-guard \
     /usr/bin/k-ai-detect \
     /usr/bin/k-ai-engine \

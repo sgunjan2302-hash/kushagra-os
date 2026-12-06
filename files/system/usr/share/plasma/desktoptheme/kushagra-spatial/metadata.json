@@ -1,0 +1,11 @@
+{
+  "KPackageStructure": "Plasma/Theme",
+  "KPlugin": {
+    "Id": "kushagra-spatial",
+    "Name": "Kushagra Spatial",
+    "Description": "Obsidian Spatial Glass Plasma theme with clean pill/dot dock indicators",
+    "Version": "1.0",
+    "License": "GPL-3.0-or-later"
+  },
+  "X-Plasma-FallbackTheme": "breeze-dark"
+}

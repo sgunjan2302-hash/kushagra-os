@@ -240,40 +240,61 @@ reconfigure_kwin() {
 
 apply_tint_settings() {
     local tint="$1"
-    local contrast="1.15"
-    local brightness="0.96"
+    local blur_strength="12"
+    local deco_blur="10"
+    local dock_blur="12"
+    local contrast="1.14"
+    local brightness="0.98"
     local saturation="1.15"
 
     if [ "${tint}" = "clear" ]; then
+        blur_strength="10"
+        deco_blur="8"
+        dock_blur="10"
         contrast="1.02"
         brightness="1.0"
         saturation="1.02"
     fi
 
+    kwinrc_set "Effect-blurplus" "AutoTintAlpha" "false"
     kwinrc_set "Effect-blurplus" "BlurDecorations" "true"
     kwinrc_set "Effect-blurplus" "BlurDocks" "true"
+    kwinrc_set "Effect-blurplus" "BlurMatching" "true"
     kwinrc_set "Effect-blurplus" "BlurMenus" "true"
     kwinrc_set "Effect-blurplus" "ExcludeDecorations" "false"
     kwinrc_set "Effect-blurplus" "ExcludeDocks" "false"
     kwinrc_set "Effect-blurplus" "ExcludeMenus" "false"
-    kwinrc_set "Effect-blurplus" "BlurStrength" "6"
+    kwinrc_set "Effect-blurplus" "BlurStrength" "${blur_strength}"
     kwinrc_set "Effect-blurplus" "NoiseStrength" "2"
-    kwinrc_set "Effect-blurplus" "DecorationBlurStrength" "6"
+    kwinrc_set "Effect-blurplus" "DecorationBlurStrength" "${deco_blur}"
     kwinrc_set "Effect-blurplus" "DecorationNoiseStrength" "2"
-    kwinrc_set "Effect-blurplus" "DockBlurStrength" "6"
+    kwinrc_set "Effect-blurplus" "DockBlurFinetune" "true"
+    kwinrc_set "Effect-blurplus" "DockBlurStrength" "${dock_blur}"
     kwinrc_set "Effect-blurplus" "DockNoiseStrength" "2"
-    kwinrc_set "Effect-blurplus" "TopCornerRadius" "10"
-    kwinrc_set "Effect-blurplus" "BottomCornerRadius" "10"
+    kwinrc_set "Effect-blurplus" "TopCornerRadius" "13"
+    kwinrc_set "Effect-blurplus" "BottomCornerRadius" "13"
     kwinrc_set "Effect-blurplus" "MenuCornerRadius" "12"
-    kwinrc_set "Effect-blurplus" "DockCornerRadius" "19"
+    kwinrc_set "Effect-blurplus" "DockCornerRadius" "20"
     kwinrc_set "Effect-blurplus" "UseDeclaredCornerRadius" "true"
     kwinrc_set "Effect-blurplus" "DynamicCorners" "true"
+    kwinrc_set "Effect-blurplus" "DynamicCornersExcludeDocks" "false"
+    kwinrc_set "Effect-blurplus" "EdgeLighting" "true"
+    kwinrc_set "Effect-blurplus" "EdgeLightingDock" "true"
+    kwinrc_set "Effect-blurplus" "PhysicallyBasedRefraction" "true"
+    kwinrc_set "Effect-blurplus" "RefractionBevelIntensity" "10"
+    kwinrc_set "Effect-blurplus" "RefractionEdgeSize" "12"
+    kwinrc_set "Effect-blurplus" "RefractionExcludeDocks" "true"
+    kwinrc_set "Effect-blurplus" "RefractionExcludeWindows" "false"
+    kwinrc_set "Effect-blurplus" "RefractionStrength" "14"
+    kwinrc_set "Effect-blurplus" "RimSpecular" "false"
+    kwinrc_set "Effect-blurplus" "RimSpecularScale" "1.0"
     kwinrc_set "Effect-blurplus" "RoundCornersOfMaximizedWindows" "false"
+    kwinrc_set "Effect-blurplus" "TransparentBlur" "true"
     kwinrc_set "Effect-blurplus" "Contrast" "${contrast}"
     kwinrc_set "Effect-blurplus" "Brightness" "${brightness}"
     kwinrc_set "Effect-blurplus" "Saturation" "${saturation}"
 
-    kwinrc_set "Effect-blur" "BlurStrength" "6"
+    kwinrc_set "Effect-blur" "BlurStrength" "${blur_strength}"
     kwinrc_set "Effect-blur" "NoiseStrength" "2"
 
     ini_set "${PREFS_FILE}" "Glass" "Tint" "${tint}"
@@ -414,9 +435,9 @@ current_color_scheme() {
     local scheme=""
     scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
     if [ -z "${scheme}" ] && [ -f "${SYSTEM_KDEGLOBALS}" ]; then
-        scheme="$(ini_get "${SYSTEM_KDEGLOBALS}" "General" "ColorScheme" "KushagraMicaDark")"
+        scheme="$(ini_get "${SYSTEM_KDEGLOBALS}" "General" "ColorScheme" "KushagraGoldenGateDark")"
     fi
-    printf '%s' "${scheme:-KushagraMicaDark}"
+    printf '%s' "${scheme:-KushagraGoldenGateDark}"
 }
 
 apply_color_scheme_safe() {
@@ -432,11 +453,16 @@ apply_color_scheme_safe() {
 
     # Never write Union anywhere in kdeglobals; preserve Breeze LookAndFeelPackage + widgetStyle
     ini_set "${KDEGLOBALS}" "General" "ColorScheme" "${scheme}"
-    if [ "${is_light}" -eq 1 ]; then
+    if [ -d /usr/share/icons/KushagraSpatial ]; then
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "KushagraSpatial"
+    elif [ "${is_light}" -eq 1 ]; then
         ini_set "${KDEGLOBALS}" "Icons" "Theme" "$([ -d /usr/share/icons/Papirus-Light ] && echo Papirus-Light || echo breeze)"
-        ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "org.kde.breeze.desktop"
     else
         ini_set "${KDEGLOBALS}" "Icons" "Theme" "$([ -d /usr/share/icons/Papirus-Dark ] && echo Papirus-Dark || echo breeze-dark)"
+    fi
+    if [ "${is_light}" -eq 1 ]; then
+        ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "org.kde.breeze.desktop"
+    else
         ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "org.kde.breezedark.desktop"
     fi
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
@@ -512,7 +538,7 @@ print_status() {
     fi
     translucency_cfg="$(kwinrc_get "Plugins" "kwin4_effect_translucencyEnabled" "unset")"
     if has_dedicated_plugin; then
-        blur_strength="$(kwinrc_get "Effect-blurplus" "BlurStrength" "6")"
+        blur_strength="$(kwinrc_get "Effect-blurplus" "BlurStrength" "12")"
         noise_strength="$(kwinrc_get "Effect-blurplus" "NoiseStrength" "2")"
         if [ "${plugin_cfg}" = "true" ]; then
             enabled="true"
@@ -520,7 +546,7 @@ print_status() {
             enabled="false"
         fi
     else
-        blur_strength="$(kwinrc_get "Effect-blur" "BlurStrength" "6")"
+        blur_strength="$(kwinrc_get "Effect-blur" "BlurStrength" "12")"
         noise_strength="$(kwinrc_get "Effect-blur" "NoiseStrength" "2")"
         if [ "${blur_cfg}" = "false" ]; then
             enabled="false"
@@ -530,8 +556,8 @@ print_status() {
     fi
 
     tint="$(read_tint_pref)"
-    contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.15")")"
-    brightness="$(kwinrc_get "Effect-blurplus" "Brightness" "$([ "${tint}" = "clear" ] && echo "1.0" || echo "0.96")")"
+    contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.14")")"
+    brightness="$(kwinrc_get "Effect-blurplus" "Brightness" "$([ "${tint}" = "clear" ] && echo "1.0" || echo "0.98")")"
     saturation="$(kwinrc_get "Effect-blurplus" "Saturation" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.15")")"
     local excl_deco excl_dock excl_menu
     excl_deco="$(kwinrc_get "Effect-blurplus" "ExcludeDecorations" "false")"
@@ -824,7 +850,7 @@ case "${ACTION}" in
         if [ "${JSON_OUTPUT}" -eq 1 ]; then
             print_status 1
         elif [ "${GUARD_FLAG}" -eq 0 ]; then
-            echo "Kushagra Liquid Glass enabled (backend: ${BACKEND_NAME}, BlurStrength=6, NoiseStrength=2, Translucency=off)."
+            echo "Kushagra Liquid Glass enabled (backend: ${BACKEND_NAME}, BlurStrength=12, NoiseStrength=2, Translucency=off)."
         fi
         ;;
     force-on)

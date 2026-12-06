@@ -19,7 +19,7 @@ ApplicationWindow {
     property int currentPage: 0
     property bool isHindi: controlBackend.isHindi
     property bool showOutputDrawer: false
-    property string uiWallpaper: controlBackend.uiStatus.wallpaper || "aurora"
+    property string uiWallpaper: controlBackend.uiStatus.wallpaper || "goldengate"
     property string uiMode: controlBackend.uiStatus.mode || "unknown"
     property string uiMicaTheme: controlBackend.uiStatus.mica_theme || "dark"
     property string uiGlassTint: controlBackend.uiStatus.glass_tint || "tinted"
@@ -1174,6 +1174,7 @@ ApplicationWindow {
 
                                     Repeater {
                                         model: [
+                                            { "id": "goldengate", "name": "Golden Gate", "c1": "#0D111A", "c2": "#0A84FF" },
                                             { "id": "aurora", "name": "Aurora", "c1": "#101B34", "c2": "#2B4B8C" },
                                             { "id": "sunrise", "name": "Sunrise", "c1": "#1E1938", "c2": "#C85C8E" },
                                             { "id": "forest", "name": "Forest", "c1": "#0F2420", "c2": "#2C7A68" },

@@ -1,20 +1,49 @@
 [General]
-AccentColor=255,153,51
-ColorScheme=KushagraMicaDark
+AccentColor=10,132,255
+ColorScheme=KushagraGoldenGateDark
 accentColorFromWallpaper=false
-desktopFont=sans-serif,10,-1,5,50,0,0,0,0,0
-font=sans-serif,10,-1,5,50,0,0,0,0,0
-menuFont=sans-serif,10,-1,5,50,0,0,0,0,0
-smallestReadableFont=sans-serif,8,-1,5,50,0,0,0,0,0
-toolBarFont=sans-serif,10,-1,5,50,0,0,0,0,0
+desktopFont=Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+fixed=Cascadia Code,10.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+font=Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+menuFont=Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+smallestReadableFont=Inter,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
+toolBarFont=Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0
 
 [Icons]
-Theme=Papirus-Dark
+Theme=KushagraSpatial
 
 [KDE]
 LookAndFeelPackage=org.kde.breezedark.desktop
+ShowIconsInMenuItems=false
 SingleClick=false
+contrast=4
+frameContrast=0.2
 widgetStyle=Breeze
+
+[KFileDialog Settings]
+Allow Expansion=false
+Automatically select filename extension=true
+Breadcrumb Navigation=true
+Show Full Path=false
+Show Inline Previews=true
+Show Preview=false
+Show Speedbar=true
+Show hidden files=false
+Sort by=Name
+Sort directories first=true
+Sort hidden files last=false
+Sort reversed=false
+Speedbar Width=142
+View Style=DetailTree
 
 [Mouse]
 cursorTheme=breeze_cursors
+
+[WM]
+activeBackground=26,29,36
+activeBlend=245,247,250
+activeFont=Inter,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0
+activeForeground=245,247,250
+inactiveBackground=24,27,34
+inactiveBlend=152,161,178
+inactiveForeground=152,161,178

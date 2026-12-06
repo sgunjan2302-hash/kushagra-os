@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Kushagra OS - Unified UI Mode, Wallpaper, Mica Theme & Glass Controller (Plasma 6 Wayland)
 # Usage: kushagra-ui-mode [mac-glass|windows-11|wallpaper <name>|theme <light|dark>|status]
-#        [--wallpaper aurora|sunrise|forest|silver] [--mica light|dark]
+#        [--wallpaper goldengate|aurora|sunrise|forest|silver] [--mica light|dark]
 #        [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off] [--json]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,7 +18,7 @@ if [ ! -d "${LAYOUT_DIR}" ] && [ -n "${REPO_USR_DIR}" ]; then
 fi
 
 WALLPAPER_SYSTEM_DIR="${KUSHAGRA_WALLPAPER_DIR:-/usr/share/wallpapers}"
-if [ ! -d "${WALLPAPER_SYSTEM_DIR}/KushagraAurora" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/wallpapers/KushagraAurora" ]; then
+if [ ! -d "${WALLPAPER_SYSTEM_DIR}/KushagraGoldenGate" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/wallpapers/KushagraGoldenGate" ]; then
     WALLPAPER_SYSTEM_DIR="${REPO_USR_DIR}/share/wallpapers"
 fi
 
@@ -47,18 +47,18 @@ COLORIZER_BACKEND_FILE="${KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE:-/etc/kushagra-p
 usage() {
     cat <<'EOF'
 Usage: kushagra-ui-mode [mac-glass|windows-11|status] [OPTIONS]
-       kushagra-ui-mode wallpaper <aurora|sunrise|forest|silver> [--json]
+       kushagra-ui-mode wallpaper <goldengate|aurora|sunrise|forest|silver> [--json]
        kushagra-ui-mode theme <light|dark> [--json]
 
 Commands:
-  mac-glass                    Apply Mac-Glass layout (39px top bar + 54px floating dock + Spaces)
+  mac-glass                    Apply macOS 27 Golden Gate layout (28px top menu bar + 68px Liquid Glass dock)
   windows-11                   Apply Windows 11 centered bottom taskbar layout
-  wallpaper <name>             Set Kushagra wallpaper (aurora, sunrise, forest, silver)
-  theme <light|dark>           Switch Mica Light / Dark theme palette
+  wallpaper <name>             Set Kushagra wallpaper (goldengate, aurora, sunrise, forest, silver)
+  theme <light|dark>           Switch Golden Gate Light / Dark theme palette
   status                       Print active UI mode, wallpaper, Mica & Glass settings
 
 Options:
-  --wallpaper aurora|sunrise|forest|silver
+  --wallpaper goldengate|aurora|sunrise|forest|silver
   --mica light|dark
   --tint tinted|clear
   --reduce-transparency on|off
@@ -190,7 +190,9 @@ PYEOF
 seed_panel_colorizer_presets() {
     mkdir -p "${USER_PRESETS_DIR}"
     local preset_name src_file dst_dir dst_file
-    for preset_name in Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
+    for preset_name in \
+        Kushagra-GG27-Top Kushagra-GG27-Top-Frosted Kushagra-GG27-Dock \
+        Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
         src_file="${SKEL_PRESETS_DIR}/${preset_name}/settings.json"
         dst_dir="${USER_PRESETS_DIR}/${preset_name}"
         dst_file="${dst_dir}/settings.json"
@@ -203,16 +205,24 @@ seed_panel_colorizer_presets() {
 }
 
 enforce_desktop_defaults() {
-    # SingleClick=false, sans-serif font stack (resolving Inter + Noto Sans Devanagari), Breeze widget style (zero Union), KWin Meta+T & 3 Spaces
+    # SingleClick=false, 19-field Qt6 Inter Regular (400) fonts + Cascadia Code, ShowIconsInMenuItems=false, Breeze widget style (zero Union), KWin Meta+T & 3 Spaces
     ini_set "${KDEGLOBALS}" "KDE" "SingleClick" "false"
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
-    ini_set "${KDEGLOBALS}" "General" "font" "sans-serif,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "desktopFont" "sans-serif,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "menuFont" "sans-serif,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "toolBarFont" "sans-serif,10,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "smallestReadableFont" "sans-serif,8,-1,5,50,0,0,0,0,0"
-    ini_set "${KDEGLOBALS}" "General" "AccentColor" "255,153,51"
+    ini_set "${KDEGLOBALS}" "KDE" "ShowIconsInMenuItems" "false"
+    ini_set "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "desktopFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "menuFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "toolBarFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "smallestReadableFont" "Inter,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "fixed" "Cascadia Code,10.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "AccentColor" "10,132,255"
     ini_set "${KDEGLOBALS}" "General" "accentColorFromWallpaper" "false"
+    ini_set "${KDEGLOBALS}" "WM" "activeFont" "Inter,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    local cur_icon_theme
+    cur_icon_theme="$(ini_get "${KDEGLOBALS}" "Icons" "Theme" "")"
+    if [ -d /usr/share/icons/KushagraSpatial ] && { [ -z "${cur_icon_theme}" ] || [ "${cur_icon_theme}" = "Papirus-Dark" ] || [ "${cur_icon_theme}" = "Papirus-Light" ] || [ "${cur_icon_theme}" = "breeze" ] || [ "${cur_icon_theme}" = "breeze-dark" ]; }; then
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "KushagraSpatial"
+    fi
 
     ini_set "${CONFIG_DIR}/kwinrc" "Desktops" "Number" "3"
     ini_set "${CONFIG_DIR}/kwinrc" "Desktops" "Rows" "1"
@@ -359,12 +369,13 @@ apply_layout_mode() {
 resolve_wallpaper_pkg() {
     local key="$1"
     case "${key}" in
+        goldengate) printf '%s' "KushagraGoldenGate" ;;
         aurora) printf '%s' "KushagraAurora" ;;
         sunrise) printf '%s' "KushagraSunrise" ;;
         forest) printf '%s' "KushagraForest" ;;
         silver) printf '%s' "KushagraSilver" ;;
         *)
-            echo "ERROR: Unknown wallpaper '${key}' (expected aurora, sunrise, forest, or silver)." >&2
+            echo "ERROR: Unknown wallpaper '${key}' (expected goldengate, aurora, sunrise, forest, or silver)." >&2
             return 1
             ;;
     esac
@@ -375,18 +386,38 @@ apply_wallpaper() {
     local pkg_name
     pkg_name="$(resolve_wallpaper_pkg "${wp_key}")"
     local pkg_dir="${WALLPAPER_SYSTEM_DIR}/${pkg_name}"
+    local png_dark="${pkg_dir}/contents/images/kushagra-gg27-abstract-dark.png"
+    local png_light="${pkg_dir}/contents/images/kushagra-gg27-abstract-light.png"
+    local png_std="${pkg_dir}/contents/images/3840x2160.png"
     local svg_path="${pkg_dir}/contents/images/3840x2160.svg"
 
-    if [ ! -d "${pkg_dir}" ] && [ ! -f "${svg_path}" ]; then
+    local img_path=""
+    if [ "${wp_key}" = "goldengate" ]; then
+        local cur_scheme
+        cur_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraGoldenGateDark")"
+        if [[ "${cur_scheme}" == *Light* ]] && [ -f "${png_light}" ]; then
+            img_path="${png_light}"
+        elif [ -f "${png_dark}" ]; then
+            img_path="${png_dark}"
+        elif [ -f "${png_std}" ]; then
+            img_path="${png_std}"
+        fi
+    elif [ -f "${png_std}" ]; then
+        img_path="${png_std}"
+    elif [ -f "${svg_path}" ]; then
+        img_path="${svg_path}"
+    fi
+
+    if [ ! -d "${pkg_dir}" ] && [ -z "${img_path}" ]; then
         echo "ERROR: Wallpaper package not found at ${pkg_dir}" >&2
         return 1
     fi
 
     local apply_target="${pkg_dir}"
     local appletsrc_target="${pkg_dir}/"
-    if [ -f "${svg_path}" ]; then
-        apply_target="${svg_path}"
-        appletsrc_target="file://${svg_path}"
+    if [ -n "${img_path}" ] && [ -f "${img_path}" ]; then
+        apply_target="${img_path}"
+        appletsrc_target="file://${img_path}"
     fi
 
     local qdbus_bin=""
@@ -439,13 +470,21 @@ apply_mica_theme() {
 
     local scheme icon_theme lnf gtk_scheme
     if [ "${theme}" = "light" ]; then
-        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaLightHC" || echo "KushagraMicaLight")
-        icon_theme=$([ -d /usr/share/icons/Papirus-Light ] && echo "Papirus-Light" || echo "breeze")
+        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaLightHC" || echo "KushagraGoldenGateLight")
+        if [ -d /usr/share/icons/KushagraSpatial ]; then
+            icon_theme="KushagraSpatial"
+        else
+            icon_theme=$([ -d /usr/share/icons/Papirus-Light ] && echo "Papirus-Light" || echo "breeze")
+        fi
         lnf="org.kde.breeze.desktop"
         gtk_scheme="prefer-light"
     else
-        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaDarkHC" || echo "KushagraMicaDark")
-        icon_theme=$([ -d /usr/share/icons/Papirus-Dark ] && echo "Papirus-Dark" || echo "breeze-dark")
+        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaDarkHC" || echo "KushagraGoldenGateDark")
+        if [ -d /usr/share/icons/KushagraSpatial ]; then
+            icon_theme="KushagraSpatial"
+        else
+            icon_theme=$([ -d /usr/share/icons/Papirus-Dark ] && echo "Papirus-Dark" || echo "breeze-dark")
+        fi
         lnf="org.kde.breezedark.desktop"
         gtk_scheme="prefer-dark"
     fi
@@ -521,7 +560,7 @@ payload = {
     "high_contrast": high_contrast == "true",
     "color_scheme": color_scheme,
     "single_click": False,
-    "font": "sans-serif,10,-1,5,50,0,0,0,0,0",
+    "font": "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0",
     "panel_colorizer_backend": colorizer_backend,
     "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
 }
@@ -545,11 +584,11 @@ collect_and_emit_status() {
     fi
 
     wallpaper="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
-    [ -z "${wallpaper}" ] && wallpaper="$(read_state_json_field "wallpaper" "aurora")"
+    [ -z "${wallpaper}" ] && wallpaper="$(read_state_json_field "wallpaper" "goldengate")"
 
     color_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
     if [ -z "${color_scheme}" ] && [ -f /etc/xdg/kdeglobals ]; then
-        color_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraMicaDark")"
+        color_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGoldenGateDark")"
     fi
 
     mica="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
@@ -588,12 +627,15 @@ PYEOF
     fi
 
     presets_seeded="false"
-    if [ -f "${USER_PRESETS_DIR}/Kushagra-TopHud/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-FloatingDock/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ] && [ -f "${USER_PRESETS_DIR}/Kushagra-Spaces/settings.json" ]; then
+    if [ -f "${USER_PRESETS_DIR}/Kushagra-GG27-Top/settings.json" ] && \
+       [ -f "${USER_PRESETS_DIR}/Kushagra-GG27-Top-Frosted/settings.json" ] && \
+       [ -f "${USER_PRESETS_DIR}/Kushagra-GG27-Dock/settings.json" ] && \
+       [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ]; then
         presets_seeded="true"
     fi
 
     single_click="$(ini_get "${KDEGLOBALS}" "KDE" "SingleClick" "false")"
-    font_val="$(ini_get "${KDEGLOBALS}" "General" "font" "sans-serif,10,-1,5,50,0,0,0,0,0")"
+    font_val="$(ini_get "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0")"
 
     if [ "${json_mode}" -eq 1 ]; then
         if command -v python3 >/dev/null 2>&1; then
@@ -809,8 +851,8 @@ fi
 CUR_MODE="$(ini_get "${APPEARANCE_CONF}" "Appearance" "UiMode" "")"
 [ -z "${CUR_MODE}" ] && CUR_MODE="$(read_state_json_field "mode" "mac-glass")"
 CUR_WP="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
-[ -z "${CUR_WP}" ] && CUR_WP="$(read_state_json_field "wallpaper" "aurora")"
-CUR_SCHEME="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraMicaDark")"
+[ -z "${CUR_WP}" ] && CUR_WP="$(read_state_json_field "wallpaper" "goldengate")"
+CUR_SCHEME="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraGoldenGateDark")"
 CUR_MICA="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
 [ -z "${CUR_MICA}" ] && CUR_MICA=$([[ "${CUR_SCHEME}" == *Light* ]] && echo "light" || echo "dark")
 CUR_TINT="tinted"

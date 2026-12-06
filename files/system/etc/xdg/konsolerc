@@ -1,0 +1,26 @@
+[Desktop Entry]
+DefaultProfile=KushagraGG27.profile
+
+[General]
+ConfigVersion=1
+
+[KonsoleWindow]
+ShowMenuBarByDefault=false
+ShowWindowTitleOnTitleBar=true
+
+[MainWindow]
+MenuBar=Disabled
+
+[MainWindow][Toolbar mainToolBar]
+Hidden=true
+ToolButtonStyle=IconOnly
+
+[MainWindow][Toolbar sessionToolbar]
+Hidden=true
+ToolButtonStyle=IconOnly
+
+[TabBar]
+TabBarVisibility=ShowTabBarWhenNeeded
+
+[UiSettings]
+ColorScheme=
