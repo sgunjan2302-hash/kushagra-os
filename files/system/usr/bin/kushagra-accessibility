@@ -351,9 +351,9 @@ collect_state() {
     [ -z "$HC_STATE_RAW" ] && HC_STATE_RAW="false"
     COLOR_SCHEME="$(ini_get "$KDEGLOBALS" "General" "ColorScheme" "")"
     if [ -z "$COLOR_SCHEME" ] && [ -f /etc/xdg/kdeglobals ]; then
-        COLOR_SCHEME="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraMicaDark")"
+        COLOR_SCHEME="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGoldenGateDark")"
     fi
-    [ -z "$COLOR_SCHEME" ] && COLOR_SCHEME="KushagraMicaDark"
+    [ -z "$COLOR_SCHEME" ] && COLOR_SCHEME="KushagraGoldenGateDark"
     HIGH_CONTRAST_ENABLED="false"
     if [ "$HC_STATE_RAW" = "true" ] || [[ "$COLOR_SCHEME" == *HC ]] || [ "$COLOR_SCHEME" = "HighContrast" ]; then
         HIGH_CONTRAST_ENABLED="true"

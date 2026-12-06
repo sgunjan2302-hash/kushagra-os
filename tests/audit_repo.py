@@ -2535,6 +2535,7 @@ try:
         tasks_ok = 'fill-opacity="0"' in tasks_xml and '<circle ' in tasks_xml
 
     liquid_glass_sh = open('files/system/usr/bin/kushagra-liquid-glass', 'r', encoding='utf-8').read()
+    health_gg = open('files/system/usr/bin/kushagra-health-check', 'r', encoding='utf-8').read()
     plasmarc_txt = open('files/system/etc/xdg/plasmarc', 'r', encoding='utf-8').read()
     konsolerc_txt = open('files/system/etc/xdg/konsolerc', 'r', encoding='utf-8').read()
     kded6rc_gg = open('files/system/etc/xdg/kded6rc', 'r', encoding='utf-8').read()
@@ -2542,6 +2543,10 @@ try:
     gg_infra_ok = (
         os.path.isfile('files/system/usr/bin/kushagra-liquid-glass')
         and 'LIQUID_GLASS=' in liquid_glass_sh
+        and 'KushagraGoldenGateDark' in health_gg
+        and 'Kushagra-GG27-Dock' in health_gg
+        and 'kushagra-liquid-glass' in health_gg
+        and '10 <= int(d.get("blur_strength",0)) <= 14' in health_gg
         and 'name=kushagra-spatial' in plasmarc_txt
         and 'DefaultProfile=KushagraGG27.profile' in konsolerc_txt
         and os.path.isfile('files/system/usr/share/konsole/KushagraGG27.colorscheme')

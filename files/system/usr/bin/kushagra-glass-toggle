@@ -510,9 +510,9 @@ apply_high_contrast() {
             fi
             if [ -z "${restore_scheme}" ] || [[ "${restore_scheme}" == *HC ]]; then
                 if [[ "${cur_scheme}" == *Light* ]]; then
-                    restore_scheme="KushagraMicaLight"
+                    restore_scheme="KushagraGoldenGateLight"
                 else
-                    restore_scheme="KushagraMicaDark"
+                    restore_scheme="KushagraGoldenGateDark"
                 fi
             fi
             apply_color_scheme_safe "${restore_scheme}"
@@ -641,11 +641,11 @@ payload = {
     "blur_enabled_config": blur_cfg,
     "plugin_enabled_config": plugin_cfg if plugin else None,
     "translucency_disabled": translucency_cfg == "false",
-    "blur_strength": to_int(blur_strength, 6),
+    "blur_strength": to_int(blur_strength, 12),
     "noise_strength": to_int(noise_strength, 2),
     "tint": tint,
-    "contrast": to_float(contrast, 1.15),
-    "brightness": to_float(brightness, 0.96),
+    "contrast": to_float(contrast, 1.14),
+    "brightness": to_float(brightness, 0.98),
     "saturation": to_float(saturation, 1.15),
     "blur_decorations": blur_decorations.lower() == "true",
     "blur_docks": blur_docks.lower() == "true",
