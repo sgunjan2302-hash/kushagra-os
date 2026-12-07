@@ -16,7 +16,7 @@ PlasmoidItem {
 
     Layout.fillWidth: true
     Layout.fillHeight: true
-    Layout.minimumWidth: Math.ceil(leftGroup.implicitWidth + clockBtn.implicitWidth + rightGroup.implicitWidth + 24)
+    Layout.minimumWidth: Math.ceil(leftGroup.implicitWidth + clockBtn.implicitWidth + rightGroup.implicitWidth + 32)
     Layout.preferredWidth: Layout.minimumWidth
 
     property string activeAppLabel: ""
@@ -35,6 +35,13 @@ PlasmoidItem {
     readonly property bool lightSurface: (sysPal.window.hslLightness >= 0.5)
     readonly property var pal: Tokens.palette(lightSurface)
     readonly property color fgColor: pal.ink
+
+    onLightSurfaceChanged: {
+        activeAppText.color = Qt.binding(function() { return root.fgColor; });
+        Qt.callLater(function() {
+            activeAppText.color = Qt.binding(function() { return root.fgColor; });
+        });
+    }
 
     readonly property rect scrGeo: (Plasmoid.containment && Plasmoid.containment.screenGeometry && Plasmoid.containment.screenGeometry.width > 0)
         ? Plasmoid.containment.screenGeometry
@@ -435,6 +442,7 @@ PlasmoidItem {
         id: leftGroup
         anchors.verticalCenter: parent.verticalCenter
         anchors.left: parent.left
+        anchors.leftMargin: 4
         spacing: 6
         onWidthChanged: Qt.callLater(root.updateRootGlobalX)
 
@@ -594,6 +602,24 @@ PlasmoidItem {
             font.pixelSize: 13
             font.weight: Font.DemiBold
             elide: Text.ElideRight
+            onVisibleChanged: {
+                if (visible) {
+                    color = Qt.binding(function() { return root.fgColor; });
+                }
+            }
+            onTextChanged: {
+                if (visible) {
+                    color = Qt.binding(function() { return root.fgColor; });
+                }
+            }
+
+            Binding {
+                target: activeAppText
+                property: "color"
+                value: root.fgColor
+                when: activeAppText.visible
+                restoreMode: Binding.RestoreNone
+            }
         }
     }
 
@@ -641,15 +667,15 @@ PlasmoidItem {
         id: rightGroup
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
-        anchors.rightMargin: 4
-        spacing: 5
+        anchors.rightMargin: 6
+        spacing: 6
         onWidthChanged: Qt.callLater(root.updateRootGlobalX)
 
         MouseArea {
             id: aiPill
-            Layout.preferredHeight: 23
-            Layout.minimumWidth: Math.ceil(aiInner.implicitWidth) + 14
-            Layout.preferredWidth: Math.ceil(aiInner.implicitWidth) + 14
+            Layout.preferredHeight: 24
+            Layout.minimumWidth: Math.ceil(aiInner.implicitWidth) + 16
+            Layout.preferredWidth: Math.ceil(aiInner.implicitWidth) + 16
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button
@@ -694,6 +720,7 @@ PlasmoidItem {
                 }
 
                 Rectangle {
+                    Layout.alignment: Qt.AlignVCenter
                     width: 6
                     height: 6
                     radius: 3
@@ -713,9 +740,9 @@ PlasmoidItem {
 
         MouseArea {
             id: langPill
-            Layout.preferredHeight: 23
-            Layout.minimumWidth: Math.ceil(langText.implicitWidth) + 14
-            Layout.preferredWidth: Math.ceil(langText.implicitWidth) + 14
+            Layout.preferredHeight: 24
+            Layout.minimumWidth: Math.ceil(langText.implicitWidth) + 16
+            Layout.preferredWidth: Math.ceil(langText.implicitWidth) + 16
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button

@@ -15,9 +15,9 @@ PlasmoidItem {
 
     Layout.fillWidth: false
     Layout.fillHeight: true
-    Layout.minimumWidth: Math.max(60, Math.ceil(trackWrap.width) + 4)
-    Layout.preferredWidth: Math.max(60, Math.ceil(trackWrap.width) + 4)
-    Layout.maximumWidth: Math.max(60, Math.ceil(trackWrap.width) + 4)
+    Layout.minimumWidth: Math.max(60, Math.ceil(trackWrap.width))
+    Layout.preferredWidth: Math.max(60, Math.ceil(trackWrap.width))
+    Layout.maximumWidth: Math.max(60, Math.ceil(trackWrap.width))
 
     SystemPalette {
         id: sysPal
@@ -31,7 +31,7 @@ PlasmoidItem {
     // Fitts's Law 46-48px hit targets with ~8px spacing -> 54-56px pitch and 0px bottom dead gap
     readonly property int baseIconSize: Math.max(46, Math.min(48, Plasmoid.configuration.iconSize || 46))
     readonly property int slotPitch: baseIconSize + 8
-    readonly property int trackPad: 8
+    readonly property int trackPad: 0
     readonly property int dividerSlotWidth: 13
 
     property int ctxRow: -1

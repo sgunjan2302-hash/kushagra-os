@@ -272,6 +272,7 @@ PlasmoidItem {
                             Layout.preferredWidth: 26
                             Layout.preferredHeight: 26
                             source: "kushagra-launchpad"
+                            isMask: false
                         }
 
                         Text {
@@ -298,7 +299,8 @@ PlasmoidItem {
                             Layout.preferredWidth: 290
                             Layout.preferredHeight: 34
                             leftPadding: 34
-                            rightPadding: 12
+                            rightPadding: searchInput.text.length > 0 ? 34 : 14
+                            verticalAlignment: TextInput.AlignVCenter
                             placeholderText: "Search apps or run command..."
                             Accessible.name: "Search applications and commands"
                             color: root.pal.ink
@@ -333,6 +335,39 @@ PlasmoidItem {
                                 source: "search"
                                 isMask: true
                                 color: root.pal.inkMuted
+                            }
+
+                            MouseArea {
+                                id: clearSearchBtn
+                                visible: searchInput.text.length > 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                width: 20
+                                height: 20
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Clear search"
+                                onClicked: {
+                                    searchInput.text = "";
+                                    searchInput.forceActiveFocus();
+                                }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: Tokens.RADII.pill
+                                    color: clearSearchBtn.containsMouse ? root.pal.pillHover : root.pal.pillBg
+                                }
+
+                                Kirigami.Icon {
+                                    anchors.centerIn: parent
+                                    width: 11
+                                    height: 11
+                                    source: "edit-clear"
+                                    isMask: true
+                                    color: root.pal.inkMuted
+                                }
                             }
                         }
 
@@ -482,7 +517,7 @@ PlasmoidItem {
                             anchors.fill: parent
                             clip: true
                             cellWidth: Math.max(124, Math.floor((gridWrap.width - 14) / 6))
-                            cellHeight: 106
+                            cellHeight: 112
                             model: root.filteredApps
                             visible: root.filteredApps.length > 0
 
@@ -504,19 +539,22 @@ PlasmoidItem {
                                     anchors.margins: 5
                                     radius: Tokens.RADII.lg
                                     color: cellBtn.containsMouse ? root.pal.cardHover : root.pal.transparent
+                                    border.width: cellBtn.containsMouse ? 1 : 0
+                                    border.color: cellBtn.containsMouse ? root.pal.cardBorder : root.pal.transparent
                                     Behavior on color { ColorAnimation { duration: 100 } }
                                 }
 
                                 ColumnLayout {
                                     anchors.fill: parent
                                     anchors.margins: 10
-                                    spacing: 8
+                                    spacing: 7
 
                                     Kirigami.Icon {
                                         Layout.alignment: Qt.AlignHCenter
                                         Layout.preferredWidth: 52
                                         Layout.preferredHeight: 52
                                         source: modelData.icon
+                                        isMask: false
                                         smooth: true
                                         scale: cellBtn.containsMouse ? 1.08 : 1.0
                                         Behavior on scale { SpringAnimation { spring: 18.0; damping: 0.72; mass: 1.0 } }
@@ -530,6 +568,7 @@ PlasmoidItem {
                                         font.family: "Inter"
                                         font.pixelSize: 12
                                         font.weight: Font.Medium
+                                        lineHeight: 1.15
                                         elide: Text.ElideRight
                                         maximumLineCount: 2
                                         wrapMode: Text.WordWrap
@@ -626,13 +665,15 @@ PlasmoidItem {
                         spacing: 10
 
                         Kirigami.Icon {
-                            Layout.preferredWidth: 22
-                            Layout.preferredHeight: 22
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
                             source: "k-ai-assistant"
+                            isMask: false
                         }
 
                         ColumnLayout {
-                            spacing: 0
+                            Layout.rightMargin: 4
+                            spacing: 1
                             Text {
                                 text: "AI साथी"
                                 color: root.pal.ink
@@ -654,7 +695,8 @@ PlasmoidItem {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 34
                             leftPadding: 14
-                            rightPadding: 14
+                            rightPadding: kaiPromptInput.text.length > 0 ? 32 : 14
+                            verticalAlignment: TextInput.AlignVCenter
                             placeholderText: "Ask AI साथी or type a /command (loads only on submit)..."
                             Accessible.name: "AI साथी quick prompt"
                             color: root.pal.ink
@@ -669,6 +711,39 @@ PlasmoidItem {
                             }
                             Keys.onEscapePressed: launchpadPopup.visible = false
                             Keys.onReturnPressed: root.submitKaiPrompt(kaiPromptInput.text)
+
+                            MouseArea {
+                                id: clearKaiBtn
+                                visible: kaiPromptInput.text.length > 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.right: parent.right
+                                anchors.rightMargin: 8
+                                width: 20
+                                height: 20
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                Accessible.role: Accessible.Button
+                                Accessible.name: "Clear AI साथी prompt"
+                                onClicked: {
+                                    kaiPromptInput.text = "";
+                                    kaiPromptInput.forceActiveFocus();
+                                }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: Tokens.RADII.pill
+                                    color: clearKaiBtn.containsMouse ? root.pal.pillHover : root.pal.pillBg
+                                }
+
+                                Kirigami.Icon {
+                                    anchors.centerIn: parent
+                                    width: 11
+                                    height: 11
+                                    source: "edit-clear"
+                                    isMask: true
+                                    color: root.pal.inkMuted
+                                }
+                            }
                         }
 
                         MouseArea {

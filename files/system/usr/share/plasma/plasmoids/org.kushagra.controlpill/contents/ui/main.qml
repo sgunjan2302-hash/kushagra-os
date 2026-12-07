@@ -15,9 +15,9 @@ PlasmoidItem {
 
     Layout.fillWidth: false
     Layout.fillHeight: true
-    Layout.minimumWidth: 22
-    Layout.preferredWidth: 22
-    Layout.maximumWidth: 24
+    Layout.minimumWidth: 26
+    Layout.preferredWidth: 26
+    Layout.maximumWidth: 28
 
     property int glassLevel: 50
     property int pendingGlassLevel: 50
@@ -290,7 +290,7 @@ PlasmoidItem {
                 // 3. Liquid Glass Clarity Slider (clamped at 66% Deep / 72% Light floor)
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: glassCol.implicitHeight + 16
+                    implicitHeight: glassCol.implicitHeight + 20
                     radius: Tokens.RADII.md
                     color: root.pal.cardBg
                     border.width: 1
@@ -299,8 +299,8 @@ PlasmoidItem {
                     ColumnLayout {
                         id: glassCol
                         anchors.fill: parent
-                        anchors.margins: 8
-                        spacing: 5
+                        anchors.margins: 10
+                        spacing: 6
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -353,7 +353,7 @@ PlasmoidItem {
                                     required property var modelData
                                     readonly property bool activePreset: Math.abs(root.glassLevel - modelData.val) <= 10
                                     Layout.fillWidth: true
-                                    height: 24
+                                    height: 26
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
                                     Accessible.role: Accessible.Button
@@ -369,6 +369,8 @@ PlasmoidItem {
                                         color: presetBtn.activePreset
                                             ? root.pal.accent
                                             : (presetBtn.containsMouse ? root.pal.pillHover : root.pal.pillBg)
+                                        border.width: presetBtn.activePreset ? 0 : 1
+                                        border.color: root.pal.pillBorder
                                     }
                                     Text {
                                         anchors.centerIn: parent
@@ -431,6 +433,9 @@ PlasmoidItem {
 
                                 Text {
                                     anchors.centerIn: parent
+                                    width: parent.width - 6
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
                                     text: tierBtn.modelData.label
                                     color: tierBtn.isSel ? root.pal.accent : root.pal.ink
                                     font.family: "Inter"
@@ -498,7 +503,7 @@ PlasmoidItem {
                             id: qTile
                             required property var modelData
                             Layout.fillWidth: true
-                            height: 32
+                            height: 34
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             Accessible.role: Accessible.Button
@@ -520,8 +525,8 @@ PlasmoidItem {
                                 anchors.centerIn: parent
                                 spacing: 6
                                 Kirigami.Icon {
-                                    Layout.preferredWidth: 14
-                                    Layout.preferredHeight: 14
+                                    Layout.preferredWidth: 15
+                                    Layout.preferredHeight: 15
                                     source: qTile.modelData.icon
                                     isMask: qTile.modelData.icon !== "k-ai-assistant"
                                     color: root.pal.ink
@@ -541,7 +546,7 @@ PlasmoidItem {
                 MouseArea {
                     id: fullBtn
                     Layout.fillWidth: true
-                    height: 32
+                    height: 34
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     Accessible.role: Accessible.Button
@@ -590,9 +595,9 @@ PlasmoidItem {
 
         Rectangle {
             anchors.centerIn: parent
-            width: 20
-            height: 22
-            radius: 5
+            width: 24
+            height: 24
+            radius: 6
             color: (hit.containsMouse || ccPopup.visible) ? root.pal.pillHover : root.pal.transparent
         }
 

@@ -340,7 +340,7 @@
                     }
                 },
                 "foregroundColor": {
-                    "enabled": true,
+                    "enabled": false,
                     "lightnessValue": 0.5,
                     "saturationValue": 0.5,
                     "alpha": 1.0,

@@ -436,6 +436,7 @@ def _panel_colorizer_widget_style(
     fg_shadow_enabled: bool,
     shadow_hex: str,
     opacity: float = 1.0,
+    fg_enabled: bool = True,
 ) -> dict[str, Any]:
     return {
         "enabled": enabled,
@@ -451,7 +452,7 @@ def _panel_colorizer_widget_style(
             include_gradient=True,
         ),
         "foregroundColor": _panel_colorizer_color_block(
-            enabled=True,
+            enabled=fg_enabled,
             custom=fg_hex,
             alpha=1.0,
             system_color="textColor",
@@ -609,7 +610,9 @@ def render_panel_colorizer_preset(
     radius = int(preset_spec["radius"])
     border_sides = preset_spec["borderSides"]
     bevel_sides = preset_spec["bevelSides"]
-    border_custom_sides = not all(v == 1 for v in border_sides.values())
+    border_custom_sides = (not all(v == 1 for v in border_sides.values())) or (
+        radius > 0 and any(v > 0 for v in bevel_sides.values())
+    )
 
     fg_shadow_enabled = bool(surfaces["foregroundShadowEnabled"]) and is_top_hud
 
@@ -650,13 +653,33 @@ def render_panel_colorizer_preset(
             }
         )
 
+    margin_spec = preset_spec.get("margin")
+    if isinstance(margin_spec, dict):
+        margin_side = margin_spec.get("side", {})
+        margin_cfg = {
+            "enabled": bool(margin_spec.get("enabled", False)),
+            "side": {
+                "left": int(margin_side.get("left", 0)),
+                "right": int(margin_side.get("right", 0)),
+                "top": int(margin_side.get("top", 0)),
+                "bottom": int(margin_side.get("bottom", 0)),
+            },
+        }
+    else:
+        margin_cfg = {
+            "enabled": False,
+            "side": {"left": 0, "right": 0, "top": 0, "bottom": 0},
+        }
+
     payload: dict[str, Any] = {
         "globalSettings": {
             "panel": {
                 "normal": {
                     "enabled": True,
                     "blurBehind": bool(preset_spec["blurBehind"]),
-                    "flattenOnDeFloat": True,
+                    "flattenOnDeFloat": bool(
+                        preset_spec.get("flattenOnDeFloat", not is_dock)
+                    ),
                     "backgroundClipping": bool(preset_spec["backgroundClipping"]),
                     "backgroundColor": _panel_colorizer_color_block(
                         enabled=True,
@@ -684,10 +707,7 @@ def render_panel_colorizer_preset(
                             "bottomLeft": radius,
                         },
                     },
-                    "margin": {
-                        "enabled": False,
-                        "side": {"left": 0, "right": 0, "top": 0, "bottom": 0},
-                    },
+                    "margin": margin_cfg,
                     "padding": {
                         "enabled": True,
                         "side": dict(preset_spec["padding"]),
@@ -801,6 +821,7 @@ def render_panel_colorizer_preset(
                     accent_hex=palette["accent"],
                     fg_shadow_enabled=fg_shadow_enabled,
                     shadow_hex=surfaces["shadowColor"],
+                    fg_enabled=False,
                 )
             },
             "trayWidgets": {
@@ -2509,6 +2530,23 @@ def check_tokens_and_repo(tokens: dict[str, Any]) -> list[str]:
             errors.append(
                 f"Preset {pname} missing nativePanel or stockPanelSettings inside globalSettings"
             )
+        if gs.get("widgets", {}).get("normal", {}).get("foregroundColor", {}).get("enabled") is not False:
+            errors.append(f"Preset {pname} widgets.normal.foregroundColor.enabled must be false")
+        if pname == "Kushagra-FloatingDock":
+            panel_norm = gs.get("panel", {}).get("normal", {})
+            if panel_norm.get("flattenOnDeFloat") is not False:
+                errors.append("Kushagra-FloatingDock must have flattenOnDeFloat=false")
+            if panel_norm.get("border", {}).get("customSides") is not True:
+                errors.append("Kushagra-FloatingDock border.customSides must be true")
+            if panel_norm.get("margin") != {
+                "enabled": True,
+                "side": {"left": 0, "right": 0, "top": 2, "bottom": 8},
+            }:
+                errors.append(
+                    f"Kushagra-FloatingDock unexpected margin: {panel_norm.get('margin')}"
+                )
+            if gs.get("nativePanel", {}).get("screenEdgeMargin") != 0:
+                errors.append("Kushagra-FloatingDock must have screenEdgeMargin=0")
 
     konsole_dir = REPO_ROOT / "files/system/usr/share/konsole"
     k_files = sorted(p.name for p in konsole_dir.iterdir() if p.is_file())

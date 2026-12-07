@@ -4,7 +4,7 @@
             "normal": {
                 "enabled": true,
                 "blurBehind": true,
-                "flattenOnDeFloat": true,
+                "flattenOnDeFloat": false,
                 "backgroundClipping": true,
                 "backgroundColor": {
                     "enabled": true,
@@ -87,26 +87,26 @@
                     }
                 },
                 "margin": {
-                    "enabled": false,
+                    "enabled": true,
                     "side": {
                         "left": 0,
                         "right": 0,
-                        "top": 0,
-                        "bottom": 0
+                        "top": 2,
+                        "bottom": 8
                     }
                 },
                 "padding": {
                     "enabled": true,
                     "side": {
-                        "left": 10,
-                        "right": 10,
+                        "left": 8,
+                        "right": 8,
                         "top": 0,
                         "bottom": 0
                     }
                 },
                 "border": {
                     "enabled": true,
-                    "customSides": false,
+                    "customSides": true,
                     "custom": {
                         "widths": {
                             "left": 1,
@@ -294,7 +294,7 @@
             "normal": {
                 "enabled": false,
                 "blurBehind": false,
-                "spacing": 8,
+                "spacing": 0,
                 "backgroundColor": {
                     "enabled": false,
                     "lightnessValue": 0.5,
@@ -340,7 +340,7 @@
                     }
                 },
                 "foregroundColor": {
-                    "enabled": true,
+                    "enabled": false,
                     "lightnessValue": 0.5,
                     "saturationValue": 0.5,
                     "alpha": 1.0,
@@ -903,7 +903,7 @@
             "floatingDialogsAllowOverride": true,
             "fillAreaOnDeFloat": false,
             "hideWhenNoWidgetsAreVisible": false,
-            "screenEdgeMargin": 8
+            "screenEdgeMargin": 0
         }
     }
 }

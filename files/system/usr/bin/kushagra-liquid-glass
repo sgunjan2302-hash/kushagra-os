@@ -253,8 +253,85 @@ def apply_palette_to_preset(
         raise
 
 
+def is_graphical_vt_active() -> bool:
+    if os.environ.get("KUSHAGRA_UI_FORCE_SCRIPT") == "1":
+        return True
+    vtnr = (os.environ.get("XDG_VTNR") or "").strip()
+    active_prop = ""
+    loginctl_bin = shutil.which("loginctl")
+    if not vtnr and loginctl_bin:
+        sid = (os.environ.get("XDG_SESSION_ID") or "").strip()
+        if sid:
+            try:
+                active_prop = subprocess.check_output(
+                    [loginctl_bin, "show-session", sid, "-p", "Active", "--value"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                ).strip()
+                vtnr = subprocess.check_output(
+                    [loginctl_bin, "show-session", sid, "-p", "VTNr", "--value"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                ).strip()
+            except Exception:
+                pass
+        else:
+            cur_user = os.environ.get("USER") or ""
+            try:
+                sessions = subprocess.check_output(
+                    [loginctl_bin, "list-sessions", "--no-legend"],
+                    text=True,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
+                )
+                for line in sessions.splitlines():
+                    parts = line.split()
+                    if len(parts) < 7:
+                        continue
+                    s_id, _c1, s_user, _c2, _c3, s_type, s_state = parts[:7]
+                    if cur_user and s_user != cur_user:
+                        continue
+                    if s_state == "active" and s_type in ("wayland", "x11"):
+                        vtnr = subprocess.check_output(
+                            [loginctl_bin, "show-session", s_id, "-p", "VTNr", "--value"],
+                            text=True,
+                            stderr=subprocess.DEVNULL,
+                            timeout=2,
+                        ).strip()
+                        active_prop = "yes"
+                        break
+            except Exception:
+                pass
+    if active_prop and active_prop != "yes":
+        return False
+    tty_active = Path("/sys/class/tty/tty0/active")
+    if vtnr and vtnr != "0" and tty_active.is_file():
+        try:
+            active_vt = tty_active.read_text(encoding="utf-8").strip()
+            if active_vt and active_vt != f"tty{vtnr}":
+                return False
+        except OSError:
+            pass
+    return True
+
+
+def load_preset_global_settings(path: Path) -> dict[str, Any] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    gs = data.get("globalSettings")
+    return gs if isinstance(gs, dict) else None
+
+
 def push_live_panel_colorizer(qdbus_bin: str | None, light: bool, palette_cfg: dict[str, Any]) -> None:
     if not qdbus_bin or not (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
+        return
+    if not is_graphical_vt_active():
         return
     payload = json.dumps(palette_cfg)
     js = f"""
@@ -265,25 +342,31 @@ def push_live_panel_colorizer(qdbus_bin: str | None, light: bool, palette_cfg: d
       for (var j = 0; j < ws.length; j++) {{
         if (ws[j].type == "luisbocanegra.panel.colorizer") {{
           ws[j].currentConfigGroup = ["General"];
-          var rawGs = ws[j].readConfig("globalSettings");
-          if (!rawGs) continue;
-          var gs = JSON.parse(rawGs);
           var lp = String(ws[j].readConfig("lastPreset") || "");
-          var pn = gs.panel && gs.panel.normal;
-          if (!pn) continue;
-          var target = cfgData.tophud;
-          if (ps[i].location == "bottom") {{
-            target = (lp.indexOf("DockedBar") !== -1) ? cfgData.docked : cfgData.dock;
+          var pa = String(ws[j].readConfig("presetAutoloading") || "");
+          var isDocked = (lp.indexOf("DockedBar") !== -1) || (pa.indexOf("DockedBar") !== -1);
+          var isDock = !isDocked && ((lp.indexOf("FloatingDock") !== -1) || (pa.indexOf("FloatingDock") !== -1) || (ps[i].location == "bottom"));
+          var role = isDocked ? "docked" : (isDock ? "dock" : "tophud");
+          var target = cfgData[role];
+          var fullGs = cfgData[role + "_gs"];
+          if (fullGs && fullGs.panel && fullGs.panel.normal) {{
+            ws[j].writeConfig("globalSettings", JSON.stringify(fullGs));
+          }} else {{
+            var rawGs = ws[j].readConfig("globalSettings");
+            if (!rawGs) continue;
+            var gs = JSON.parse(rawGs);
+            var pn = gs.panel && gs.panel.normal;
+            if (!pn) continue;
+            if (pn.backgroundColor) {{ pn.backgroundColor.custom = target.bg; pn.backgroundColor.alpha = target.alpha; }}
+            if (pn.foregroundColor) {{ pn.foregroundColor.custom = target.fg; }}
+            if (pn.border && pn.border.color) {{ pn.border.color.custom = target.border; pn.border.color.alpha = target.border_a; }}
+            if (pn.borderSecondary && pn.borderSecondary.color) {{ pn.borderSecondary.color.custom = target.border_sec; pn.borderSecondary.color.alpha = target.border_sec_a; }}
+            if (pn.shadow && pn.shadow.background) {{ pn.shadow.background.enabled = target.shadow_enabled; }}
+            if (pn.shadow && pn.shadow.foreground) {{ pn.shadow.foreground.enabled = target.fg_shadow_enabled; }}
+            if (gs.widgets && gs.widgets.normal && gs.widgets.normal.foregroundColor) {{ gs.widgets.normal.foregroundColor.custom = target.fg; }}
+            if (gs.trayWidgets && gs.trayWidgets.normal && gs.trayWidgets.normal.foregroundColor) {{ gs.trayWidgets.normal.foregroundColor.custom = target.fg; }}
+            ws[j].writeConfig("globalSettings", JSON.stringify(gs));
           }}
-          if (pn.backgroundColor) {{ pn.backgroundColor.custom = target.bg; pn.backgroundColor.alpha = target.alpha; }}
-          if (pn.foregroundColor) {{ pn.foregroundColor.custom = target.fg; }}
-          if (pn.border && pn.border.color) {{ pn.border.color.custom = target.border; pn.border.color.alpha = target.border_a; }}
-          if (pn.borderSecondary && pn.borderSecondary.color) {{ pn.borderSecondary.color.custom = target.border_sec; pn.borderSecondary.color.alpha = target.border_sec_a; }}
-          if (pn.shadow && pn.shadow.background) {{ pn.shadow.background.enabled = target.shadow_enabled; }}
-          if (pn.shadow && pn.shadow.foreground) {{ pn.shadow.foreground.enabled = target.fg_shadow_enabled; }}
-          if (gs.widgets && gs.widgets.normal && gs.widgets.normal.foregroundColor) {{ gs.widgets.normal.foregroundColor.custom = target.fg; }}
-          if (gs.trayWidgets && gs.trayWidgets.normal && gs.trayWidgets.normal.foregroundColor) {{ gs.trayWidgets.normal.foregroundColor.custom = target.fg; }}
-          ws[j].writeConfig("globalSettings", JSON.stringify(gs));
           var rawCo = ws[j].readConfig("configurationOverrides");
           if (rawCo) {{
             try {{
@@ -299,6 +382,9 @@ def push_live_panel_colorizer(qdbus_bin: str | None, light: bool, palette_cfg: d
                 ws[j].writeConfig("configurationOverrides", JSON.stringify(co));
               }}
             }} catch (e) {{}}
+          }}
+          if (typeof ws[j].reloadConfig === "function") {{
+            ws[j].reloadConfig();
           }}
         }}
       }}
@@ -516,6 +602,9 @@ def apply_level(val: int) -> dict[str, Any]:
             "tophud": tophud_cfg,
             "dock": dock_cfg,
             "docked": docked_cfg,
+            "tophud_gs": load_preset_global_settings(TOPHUD_PRESET),
+            "dock_gs": load_preset_global_settings(FLOATINGDOCK_PRESET),
+            "docked_gs": load_preset_global_settings(DOCKEDBAR_PRESET),
         },
     )
     if qdbus_bin and (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):

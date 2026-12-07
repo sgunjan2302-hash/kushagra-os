@@ -93,6 +93,29 @@ if [ "${PRE_SHELL}" -eq 1 ]; then
         rm -rf "${CONFIG_DIR}/panel-colorizer/presets/${legacy_preset}" 2>/dev/null || true
     done
 
+    # Remove stale Kushagra-owned user-local overrides in DATA_DIR so /usr/share/ v1.2.0 assets take precedence
+    for override_path in \
+        "${DATA_DIR}/plasma/plasmoids/org.kushagra."* \
+        "${DATA_DIR}/icons/KushagraSpatial"* \
+        "${DATA_DIR}/aurorae/themes/Kushagra-GoldenGate"*; do
+        if [ -e "${override_path}" ] || [ -L "${override_path}" ]; then
+            rm -rf "${override_path}" 2>/dev/null || true
+        fi
+    done
+    rm -rf "${DATA_DIR}/plasma/desktoptheme/kushagra-spatial" 2>/dev/null || true
+    if [ -d "${DATA_DIR}/plasma/desktoptheme/default" ] || [ -L "${DATA_DIR}/plasma/desktoptheme/default" ]; then
+        for dt_meta in \
+            "${DATA_DIR}/plasma/desktoptheme/default/plasmarc" \
+            "${DATA_DIR}/plasma/desktoptheme/default/metadata.json"; do
+            if [ -f "${dt_meta}" ] && grep -qi 'kushagra' "${dt_meta}" 2>/dev/null; then
+                rm -rf "${DATA_DIR}/plasma/desktoptheme/default" 2>/dev/null || true
+                break
+            fi
+        done
+    fi
+    rm -f "${DATA_DIR}/applications/kushagra-launchpad.desktop" \
+          "${DATA_DIR}/applications/kushagra-this-pc.desktop" 2>/dev/null || true
+
     for preset_name in Kushagra-TopHUD Kushagra-FloatingDock Kushagra-DockedBar; do
         src_p="${SKEL_PRESETS_DIR}/${preset_name}/settings.json"
         dst_p="${CONFIG_DIR}/panel-colorizer/presets/${preset_name}/settings.json"
@@ -614,7 +637,7 @@ if [ -x "${UI_MODE_BIN}" ]; then
             || ! grep -q 'plugin=org\.kushagra\.dock' "${APPLETSRC}" 2>/dev/null \
             || ! grep -q 'plugin=org\.kushagra\.controlpill' "${APPLETSRC}" 2>/dev/null \
             || ! grep -q 'plugin=org\.kushagra\.launchpad' "${APPLETSRC}" 2>/dev/null \
-            || grep -qE 'plugin=org\.kushagra\.(aiorb|spotlight|dockdivider|docktrash|docksearch|searchpill|spaces|statuspill|welcome)|plugin=org\.kde\.plasma\.appmenu' "${APPLETSRC}" 2>/dev/null; then
+            || grep -qE 'plugin=org\.kushagra\.(aiorb|spotlight|dockdivider|docktrash|docksearch|searchpill|spaces|statuspill|welcome)|plugin=org\.kde\.plasma\.appmenu|Kushagra-(GoldenGate|GG27|TopHud|Spatial-(Top|Dock))' "${APPLETSRC}" 2>/dev/null; then
             REBUILD_MODE="1"
         fi
     else
