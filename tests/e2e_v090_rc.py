@@ -689,14 +689,20 @@ class V090OfflineUnitTests(unittest.TestCase):
                 "[General]\nColorScheme=KushagraGoldenGateDark\nfont=Inter,10,-1,5,400,0,0,0,0,0\n[Icons]\nTheme=Papirus-Dark\n",
                 encoding="utf-8",
             )
-            (cfg / "kwinrc").write_text("[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae.v2\ntheme=__aurorae__svg__Kushagra-GoldenGate-27\n", encoding="utf-8")
+            (cfg / "kwinrc").write_text(
+                "[org.kde.kdecoration2]\nlibrary=org.kde.kwin.aurorae.v2\ntheme=__aurorae__svg__Kushagra-GoldenGate-27\n"
+                "[Tiling]\npadding[$d]\n[Tiling][031004e0-6905-4e1a-95af-2eb3bc0eb1aa][]\npadding=4\n",
+                encoding="utf-8",
+            )
             cache_dir = Path(env["XDG_CACHE_HOME"])
             cache_dir.mkdir(parents=True, exist_ok=True)
             stale_cache = cache_dir / "icon-cache.kcache"
             stale_cache.write_bytes(b"stale")
             applets_f = cfg / "plasma-org.kde.plasma.desktop-appletsrc"
             applets_f.write_text(
-                "[Containments][1]\nplugin=org.kde.plasma.desktop\nwallpaperplugin=org.kde.image\n\n"
+                "[Containments][1]\nItemGeometries-1920x1080=Applet-85:1520,80,352,320,0;\n"
+                "plugin=org.kde.plasma.desktop\nwallpaperplugin=org.kde.image\n\n"
+                "[Containments][1][Applets][85]\nplugin=org.kushagra.welcome\n\n"
                 "[Containments][2][Applets][5]\nplugin=org.kushagra.docksearch\n\n"
                 "[Containments][99]\nlocation=4\nplugin=org.kde.panel\n"
                 "[Containments][99][Applets][100]\nplugin=org.kushagra.spaces\n",
@@ -706,10 +712,17 @@ class V090OfflineUnitTests(unittest.TestCase):
 
             r_pre = subprocess.run([migrate_bin, "--pre-shell"], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_pre.returncode, 0, r_pre.stderr + r_pre.stdout)
+            self.assertNotIn("Traceback", r_pre.stderr)
+            healed_kwin = (cfg / "kwinrc").read_text(encoding="utf-8")
+            self.assertIn("library=org.kushagra.decoration", healed_kwin)
+            self.assertIn("PhysicallyBasedRefraction=true", healed_kwin)
+            self.assertIn("padding[$d]", healed_kwin)
             healed_ap = applets_f.read_text(encoding="utf-8")
             self.assertIn("plugin=org.kde.desktopcontainment", healed_ap)
             self.assertNotIn("org.kushagra.spaces", healed_ap)
             self.assertNotIn("org.kushagra.docksearch", healed_ap)
+            self.assertNotIn("org.kushagra.welcome", healed_ap)
+            self.assertNotIn("Applet-85:", healed_ap)
             self.assertNotIn("Panel 99", (cfg / "plasmashellrc").read_text(encoding="utf-8"))
             self.assertFalse(stale_cache.exists(), "Stale icon-cache.kcache must be cleared on UX upgrade")
 

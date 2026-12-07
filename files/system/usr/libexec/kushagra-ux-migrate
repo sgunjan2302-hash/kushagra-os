@@ -178,7 +178,7 @@ FONT_MONO_DEEP = "Cascadia Code,10.5,-1,5,500,0,0,0,0,0,0,0,0,0,0,1,,0,0"
 def write_ini_updates(path: Path, updates: dict[str, dict[str, str]], preserve_existing: bool = True) -> None:
     if not path.parent.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
     cp.optionxform = str
     if path.is_file() and preserve_existing:
         cp.read_string(path.read_text(encoding="utf-8", errors="replace"))
@@ -194,7 +194,7 @@ def write_ini_updates(path: Path, updates: dict[str, dict[str, str]], preserve_e
 kg = cfg / "kdeglobals"
 is_deep_migr = pref_mica in ("dark", "deep")
 if kg.is_file():
-    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
     cp.optionxform = str
     cp.read_string(kg.read_text(encoding="utf-8", errors="replace"))
     if not cp.has_section("General"):
@@ -384,15 +384,35 @@ if ap.is_file():
     if removed_panel_ids or removed_applet_prefixes:
         filtered: list[str] = []
         skip_section = False
+        cur_containment = None
+        cur_subsec = ""
+        removed_by_cid: dict[str, set[str]] = {}
+        for rc_id, ra_id in removed_applet_prefixes:
+            removed_by_cid.setdefault(rc_id, set()).add(ra_id)
         for ln in lines:
             if ln.startswith("["):
                 sec_app = re.match(r'^\[Containments\]\[(\d+)\]\[Applets\]\[(\d+)\]', ln)
                 sec_con = re.match(r'^\[Containments\]\[(\d+)\]', ln)
+                cur_containment = sec_con.group(1) if sec_con else None
+                cur_subsec = ln.strip()
                 skip_section = bool(
                     (sec_con and sec_con.group(1) in removed_panel_ids)
                     or (sec_app and (sec_app.group(1), sec_app.group(2)) in removed_applet_prefixes)
                 )
             if not skip_section:
+                if cur_containment and cur_containment in removed_by_cid:
+                    aids = removed_by_cid[cur_containment]
+                    if cur_subsec == f"[Containments][{cur_containment}]" and ln.startswith("ItemGeometries") and "=" in ln:
+                        k_part, v_part = ln.split("=", 1)
+                        eol = "\n" if v_part.endswith("\n") else ""
+                        v_clean = v_part.rstrip("\r\n")
+                        for aid in aids:
+                            v_clean = re.sub(rf'Applet-{re.escape(aid)}:[^;]*;?', "", v_clean)
+                        ln = f"{k_part}={v_clean}{eol}"
+                    elif cur_subsec == f"[Containments][{cur_containment}][General]" and ln.startswith("AppletOrder="):
+                        eol = "\n" if ln.endswith("\n") else ""
+                        items = [x for x in ln.split("=", 1)[1].strip().split(";") if x and x not in aids]
+                        ln = f"AppletOrder={';'.join(items)}{eol}"
                 filtered.append(ln)
         upd_ap = "".join(filtered)
 
@@ -409,7 +429,7 @@ if ap.is_file():
             clock_cids.add(cur_sec)
 
     if tray_cids or clock_cids:
-        ap_cp = configparser.ConfigParser(interpolation=None, strict=False)
+        ap_cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
         ap_cp.optionxform = str
         ap_cp.read_string(upd_ap)
         for tray_sec in tray_cids:

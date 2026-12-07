@@ -94,7 +94,7 @@ import os
 import sys
 
 path, group, key, value = sys.argv[1:5]
-cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
 cp.optionxform = str
 if os.path.exists(path):
     with open(path, "r", encoding="utf-8", errors="replace") as fp:
@@ -132,7 +132,7 @@ import configparser
 import sys
 
 path, group, key, default_val = sys.argv[1:5]
-cp = configparser.ConfigParser(interpolation=None, strict=False)
+cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
 cp.optionxform = str
 with open(path, "r", encoding="utf-8", errors="replace") as fp:
     cp.read_file(fp)
@@ -732,13 +732,13 @@ import sys
 user_path, sys_path = sys.argv[1:3]
 os.makedirs(os.path.dirname(user_path), exist_ok=True)
 
-ucp = configparser.ConfigParser(interpolation=None, strict=False)
+ucp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
 ucp.optionxform = str
 if os.path.exists(user_path):
     with open(user_path, "r", encoding="utf-8", errors="replace") as fp:
         ucp.read_file(fp)
 
-scp = configparser.ConfigParser(interpolation=None, strict=False)
+scp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
 scp.optionxform = str
 if os.path.exists(sys_path):
     with open(sys_path, "r", encoding="utf-8", errors="replace") as fp:

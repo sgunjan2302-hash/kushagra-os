@@ -2138,7 +2138,7 @@ def compile_repo(tokens: dict[str, Any]) -> list[Path]:
 def ini_update_group_values(
     file_path: Path, updates: dict[str, dict[str, str]]
 ) -> None:
-    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
     cp.optionxform = str
     if file_path.is_file():
         cp.read_string(file_path.read_text(encoding="utf-8", errors="replace"))

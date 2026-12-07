@@ -332,7 +332,7 @@ def ini_get(path: Path, group: str, key: str, default: str = "") -> str:
             )
             if rc == 0:
                 return out.strip()
-        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
         cp.optionxform = str
         try:
             cp.read(path, encoding="utf-8")
@@ -356,7 +356,7 @@ def ini_set(path: Path, group: str, key: str, value: str) -> tuple[bool, str]:
             return True, ""
         return False, (err or out).strip()
 
-    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
     cp.optionxform = str
     if path.is_file():
         try:

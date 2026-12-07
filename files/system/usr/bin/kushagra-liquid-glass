@@ -51,7 +51,7 @@ def read_color_scheme_name() -> str:
     for cfg_path in (CONFIG_DIR / "kdeglobals", SYSTEM_KDEGLOBALS):
         if not cfg_path.is_file():
             continue
-        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
         cp.optionxform = str
         try:
             cp.read_string(cfg_path.read_text(encoding="utf-8", errors="replace"))
@@ -356,7 +356,7 @@ def update_kwin_optical_config(params: dict[str, Any], light: bool) -> None:
             check=False,
         )
     else:
-        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
         cp.optionxform = str
         if kwinrc.is_file():
             cp.read_string(kwinrc.read_text(encoding="utf-8", errors="replace"))
