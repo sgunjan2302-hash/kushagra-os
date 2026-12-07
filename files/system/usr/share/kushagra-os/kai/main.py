@@ -131,7 +131,7 @@ def detect_ui_theme() -> tuple[bool, bool]:
 
     scheme = _read_ini_key(cfg / "kdeglobals", "General", "ColorScheme", "")
     if not scheme:
-        scheme = _read_ini_key(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraMicaDark")
+        scheme = _read_ini_key(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraGoldenGateDark")
 
     is_hc = ("hc" in scheme.lower()) or (
         _read_ini_key(cfg / "kdeglobals", "KDE", "contrast", "") == "7"

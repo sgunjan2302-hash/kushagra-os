@@ -508,11 +508,28 @@ def probe_ui_status() -> dict[str, Any]:
     )
     low_ram_mode = (baloo_idx == "false" and not glass_enabled) or anim_factor == "0.5"
 
+    liquid_glass_level = 50
+    lg_file = cfg / "kushagra" / "liquid-glass-level"
+    lg_bin = resolve_tool("kushagra-liquid-glass", ("bin",))
+    if lg_file.is_file():
+        try:
+            liquid_glass_level = max(0, min(100, int(lg_file.read_text(encoding="utf-8", errors="ignore").strip())))
+        except Exception:
+            liquid_glass_level = 50
+    elif lg_bin and Path(lg_bin).is_file():
+        rc_lg, out_lg, _ = run_cmd([lg_bin, "--get"], timeout=3.0)
+        if rc_lg == 0:
+            try:
+                liquid_glass_level = max(0, min(100, int(out_lg.strip())))
+            except Exception:
+                liquid_glass_level = 50
+
     return {
         "mode": mode,
         "wallpaper": prefs.get("wallpaper") or "goldengate",
         "mica_theme": mica_theme if mica_theme in VALID_MICA_THEMES else "dark",
         "glass_tint": glass_tint,
+        "liquid_glass_level": liquid_glass_level,
         "glass_enabled": glass_enabled,
         "glass_backend": glass_backend,
         "reduce_transparency": reduce_transparency or (not glass_enabled),
@@ -1732,10 +1749,10 @@ class KushagraControlBackend(QObject):
         def _work() -> dict[str, Any]:
             cfg = get_config_dir()
             kwinrc = cfg / "kwinrc"
-            blur_strength = "6"
+            blur_strength = "12" if clean == "tinted" else "10"
             noise_strength = "2"
-            contrast = "1.15" if clean == "tinted" else "1.02"
-            brightness = "0.96" if clean == "tinted" else "1.0"
+            contrast = "1.14" if clean == "tinted" else "1.02"
+            brightness = "0.98" if clean == "tinted" else "1.0"
             saturation = "1.15" if clean == "tinted" else "1.02"
 
             rc = 0
@@ -1765,6 +1782,41 @@ class KushagraControlBackend(QObject):
             }
 
         self._run_async(f"Applying {clean} glass tint...", _work, lambda p: self._handle_action_payload("setGlassTint", p))
+
+    @pyqtSlot(int)
+    def setLiquidGlassLevel(self, level: int) -> None:
+        clamped = max(0, min(100, int(level)))
+
+        def _work() -> dict[str, Any]:
+            cfg = get_config_dir()
+            lg_bin = resolve_tool("kushagra-liquid-glass", ("bin",))
+            rc = 0
+            detail = ""
+            if lg_bin and Path(lg_bin).is_file():
+                rc, out, err = run_cmd([lg_bin, str(clamped)], timeout=8.0)
+                detail = strip_ansi((out + "\n" + err).strip())
+            else:
+                lg_state = cfg / "kushagra" / "liquid-glass-level"
+                lg_state.parent.mkdir(parents=True, exist_ok=True)
+                lg_state.write_text(f"{clamped}\n", encoding="utf-8")
+                blur_val = str(round(10 + (clamped / 100.0) * 4))
+                ini_set(cfg / "kwinrc", "Effect-blurplus", "BlurStrength", blur_val)
+                ini_set(cfg / "kwinrc", "Effect-blurplus", "DockBlurStrength", blur_val)
+                reconfigure_kwin()
+                detail = f"Saved liquid-glass-level={clamped} (BlurStrength={blur_val})."
+
+            tint_pref = "clear" if clamped <= 25 else "tinted"
+            write_appearance_pref("GlassTint", tint_pref)
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"Liquid Glass transparency set to {clamped}%",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(f"Applying Liquid Glass {clamped}%...", _work, lambda p: self._handle_action_payload("setLiquidGlassLevel", p))
 
     @pyqtSlot(bool)
     def setReduceTransparency(self, enabled: bool) -> None:
@@ -1814,7 +1866,7 @@ class KushagraControlBackend(QObject):
                     logs.append(strip_ansi((out_g + "\n" + err_g).strip()))
             else:
                 ini_set(cfg / "kdeglobals", "KDE", "contrast", "7" if enabled else "4")
-                ini_set(cfg / "breezerc", "Common", "OutlineIntensity", "OutlineHigh" if enabled else "OutlineLow")
+                ini_set(cfg / "breezerc", "Common", "OutlineEnabled", "true")
                 reconfigure_kwin()
             refreshed = probe_ui_status()
             return {
@@ -1842,8 +1894,8 @@ class KushagraControlBackend(QObject):
                 cfg = get_config_dir()
                 ini_set(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "false" if enabled else "true")
                 ini_set(cfg / "kwinrc", "Plugins", "blurEnabled", "false" if enabled else "true")
-                ini_set(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "0.5" if enabled else "0.9")
-                ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if enabled else "0.9")
+                ini_set(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "0.5" if enabled else "1.0")
+                ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if enabled else "1.0")
                 glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
                 if glass_bin:
                     run_cmd([glass_bin, "off" if enabled else "auto"], timeout=6.0)
@@ -1874,8 +1926,8 @@ class KushagraControlBackend(QObject):
 
             low_ram = bool(rec["low_ram_mode"])
             ini_set(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "false" if low_ram else "true")
-            ini_set(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "0.5" if low_ram else "0.9")
-            ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if low_ram else "0.9")
+            ini_set(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "0.5" if low_ram else "1.0")
+            ini_set(cfg / "kwinrc", "KWin", "AnimationDurationFactor", "0.5" if low_ram else "1.0")
 
             glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
             if glass_bin:

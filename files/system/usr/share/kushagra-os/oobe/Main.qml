@@ -641,48 +641,70 @@ Window {
                                 anchors.margins: 20
                                 spacing: 14
 
-                                // Visual Mock Desktop Preview (Mac-Glass Top Bar + Floating Dock)
+                                // Visual Mock Desktop Preview (Golden Gate 28px Top Bar + Floating Liquid Glass Dock)
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 150
                                     radius: 12
-                                    color: "#0A1224"
+                                    color: "#09101F"
                                     border.color: "#33FFFFFF"
 
                                     Rectangle {
                                         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                        height: 18; radius: 4
-                                        color: "#E61E293B"
-                                        Rectangle { anchors.centerIn: parent; width: 42; height: 6; radius: 3; color: "#CBD5E1" }
+                                        height: 16; radius: 4
+                                        color: "#CC161A24"
+                                        Row {
+                                            anchors.left: parent.left; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 5
+                                            Rectangle { width: 8; height: 6; radius: 3; color: "#F8FAFC" }
+                                            Rectangle { width: 22; height: 5; radius: 2; color: "#CBD5E1" }
+                                        }
+                                        Row {
+                                            anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 4
+                                            Rectangle { width: 6; height: 6; radius: 3; color: "#60A5FA" }
+                                            Rectangle { width: 18; height: 5; radius: 2; color: "#E2E8F0" }
+                                        }
                                     }
                                     Rectangle {
                                         anchors.centerIn: parent
-                                        width: 140; height: 74; radius: 8
-                                        color: "#1E293B"; border.color: "#475569"
+                                        anchors.verticalCenterOffset: -4
+                                        width: 144; height: 74; radius: 10
+                                        color: "#1A1E2A"; border.color: "#33FFFFFF"
+                                        Row {
+                                            anchors.left: parent.left; anchors.leftMargin: 8
+                                            anchors.top: parent.top; anchors.topMargin: 7
+                                            spacing: 4
+                                            Rectangle { width: 6; height: 6; radius: 3; color: "#FF5F57" }
+                                            Rectangle { width: 6; height: 6; radius: 3; color: "#FEBC2E" }
+                                            Rectangle { width: 6; height: 6; radius: 3; color: "#28C840" }
+                                        }
                                     }
                                     Rectangle {
                                         anchors.horizontalCenter: parent.horizontalCenter
                                         anchors.bottom: parent.bottom; anchors.bottomMargin: 8
-                                        width: 124; height: 22; radius: 11
-                                        color: "#E6334155"; border.color: "#55FFFFFF"
+                                        width: 136; height: 24; radius: 12
+                                        color: "#991A1E2A"; border.color: "#44FFFFFF"
                                         Row {
-                                            anchors.centerIn: parent; spacing: 8
-                                            Rectangle { width: 12; height: 12; radius: 4; color: "#FF9933" }
-                                            Rectangle { width: 12; height: 12; radius: 4; color: "#38BDF8" }
-                                            Rectangle { width: 12; height: 12; radius: 4; color: "#22C55E" }
-                                            Rectangle { width: 12; height: 12; radius: 4; color: "#A855F7" }
+                                            anchors.centerIn: parent; spacing: 6
+                                            Rectangle { width: 13; height: 13; radius: 4; color: "#FB923C" }
+                                            Rectangle { width: 13; height: 13; radius: 4; color: "#0A84FF" }
+                                            Rectangle { width: 13; height: 13; radius: 4; color: "#38BDF8" }
+                                            Rectangle { width: 13; height: 13; radius: 4; color: "#22C55E" }
+                                            Rectangle { width: 1; height: 12; color: "#44FFFFFF" }
+                                            Rectangle { width: 13; height: 13; radius: 4; color: "#94A3B8" }
                                         }
                                     }
                                 }
 
                                 Text {
-                                    text: isHindi ? "स्टूडियो मोड (Studio Mode · Mac-Glass)" : "Studio Mode (Mac-Glass)"
+                                    text: isHindi ? "स्टूडियो मोड (Golden Gate Liquid Glass)" : "Studio Mode (Golden Gate)"
                                     color: "#FFFFFF"; font.pixelSize: 19; font.weight: Font.Bold
                                 }
                                 Text {
                                     text: isHindi
-                                          ? "macOS जैसा स्लिम टॉप बार, लिक्विड ग्लास और स्मार्ट ऑटो-हाइड फ़्लोटिंग डॉक।"
-                                          : "Slim global top status bar, Liquid Glass blur, and auto-dodge floating dock."
+                                          ? "स्लिम 28px ग्लोबल टॉप मेनू बार, लिक्विड ग्लास ब्लर और कस्टम G2 फ़्लोटिंग डॉक।"
+                                          : "Slim 28px global top menu bar, Liquid Glass blur, and G2 squircle floating dock."
                                     color: "#94A3B8"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
                                 }
                                 Item { Layout.fillHeight: true }

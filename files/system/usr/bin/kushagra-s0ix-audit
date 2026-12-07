@@ -749,8 +749,11 @@ def evaluate_findings(report: dict[str, Any]) -> tuple[dict[str, Any], list[dict
         hg1_status = "PASS"
         hg1_detail = "mem_sleep active mode is [s2idle]; no 'deep' sleep override detected."
     elif sleep["active_mode"] == "deep" and virt["intel_pmc_core_present"]:
-        hg1_status = "WARN"
-        hg1_detail = "Intel intel_pmc_core present while mem_sleep is [deep]; check BIOS sleep mode if S0ix expected."
+        hg1_status = "INFO"
+        hg1_detail = (
+            "Hardware firmware natively selects S3 [deep] sleep without kernel mem_sleep_default override "
+            "(normal on Intel S3 ACPI platforms such as Kaby Lake MacBooks; check BIOS only if Modern Standby S0ix is expected)."
+        )
     else:
         hg1_status = "INFO"
         hg1_detail = f"mem_sleep={sleep['active_mode']} (environment={virt['environment']})."

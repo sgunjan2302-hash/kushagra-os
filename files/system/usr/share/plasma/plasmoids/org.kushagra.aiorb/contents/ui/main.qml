@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasma5support as P5Support
 
 PlasmoidItem {
@@ -17,6 +18,9 @@ PlasmoidItem {
     Layout.maximumWidth: 20
 
     property int cmdSeq: 0
+
+    readonly property color fgColor: Kirigami.Theme.textColor
+    readonly property bool lightSurface: fgColor.r <= 0.5
 
     P5Support.DataSource {
         id: execSource
@@ -51,7 +55,20 @@ PlasmoidItem {
         Rectangle {
             anchors.fill: parent
             radius: 5
-            color: hit.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+            color: hit.containsMouse
+                ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.12) : Qt.rgba(1, 1, 1, 0.14))
+                : "transparent"
+        }
+
+        Rectangle {
+            anchors.centerIn: parent
+            width: 17
+            height: 17
+            radius: 8.5
+            visible: root.lightSurface
+            color: Qt.rgba(0.06, 0.14, 0.28, 0.24)
+            border.width: 1
+            border.color: Qt.rgba(0.06, 0.18, 0.40, 0.28)
         }
 
         Image {

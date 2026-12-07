@@ -7,6 +7,7 @@ Kushagra OS - macOS 27 "Golden Gate" Liquid Glass Transparency Slider (0..100)
 """
 from __future__ import annotations
 
+import configparser
 import json
 import os
 import re
@@ -28,9 +29,24 @@ SYSTEM_KONSOLE_DIR = Path(
 )
 
 STATE_FILE = CONFIG_DIR / "kushagra" / "liquid-glass-level"
+TOP_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Top" / "settings.json"
 DOCK_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Dock" / "settings.json"
 TOP_FROSTED_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Top-Frosted" / "settings.json"
 KONSOLE_SCHEME = DATA_DIR / "konsole" / "KushagraGG27.colorscheme"
+
+
+def is_light_theme() -> bool:
+    kdeglobals = CONFIG_DIR / "kdeglobals"
+    if not kdeglobals.is_file():
+        return False
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    try:
+        cp.read_string(kdeglobals.read_text(encoding="utf-8", errors="replace"))
+        scheme = cp.get("General", "ColorScheme", fallback="")
+    except Exception:
+        return False
+    return "light" in scheme.lower()
 
 
 def find_qdbus() -> str | None:
@@ -72,22 +88,62 @@ def ensure_konsole_scheme() -> None:
         shutil.copy2(sys_profile, user_profile)
 
 
-def update_json_alpha(path: Path, bg_alpha: float, border_alpha: float | None = None) -> None:
+def apply_palette_to_preset(
+    path: Path,
+    bg_custom: str,
+    bg_alpha: float,
+    fg_custom: str,
+    border_custom: str,
+    border_alpha: float | None,
+    border_sec_custom: str,
+    border_sec_alpha: float,
+    shadow_custom: str,
+    shadow_alpha: float,
+    is_top: bool = False,
+) -> None:
     if not path.exists():
         return
     data = json.loads(path.read_text(encoding="utf-8"))
-    panel_norm = data.setdefault("globalSettings", {}).setdefault("panel", {}).setdefault("normal", {})
-    panel_norm.setdefault("backgroundColor", {})["alpha"] = round(bg_alpha, 3)
+    gs = data.setdefault("globalSettings", {})
+    panel_norm = gs.setdefault("panel", {}).setdefault("normal", {})
+    bg_cfg = panel_norm.setdefault("backgroundColor", {})
+    bg_cfg["custom"] = bg_custom
+    bg_cfg["alpha"] = round(bg_alpha, 3)
+
+    fg_cfg = panel_norm.setdefault("foregroundColor", {})
+    fg_cfg["custom"] = fg_custom
+
+    border_cfg = panel_norm.setdefault("border", {}).setdefault("color", {})
+    border_cfg["custom"] = border_custom
     if border_alpha is not None:
-        panel_norm.setdefault("border", {}).setdefault("color", {})["alpha"] = round(border_alpha, 3)
+        border_cfg["alpha"] = round(border_alpha, 3)
+
+    panel_norm.setdefault("borderSecondary", {}).setdefault("color", {}).update(
+        {"custom": border_sec_custom, "alpha": round(border_sec_alpha, 3)}
+    )
+    panel_norm.setdefault("shadow", {}).setdefault("background", {}).setdefault("color", {}).update(
+        {"custom": shadow_custom, "alpha": round(shadow_alpha, 3)}
+    )
+
+    if is_top:
+        gs.setdefault("widgets", {}).setdefault("normal", {}).setdefault("foregroundColor", {})["custom"] = fg_custom
+        gs.setdefault("trayWidgets", {}).setdefault("normal", {}).setdefault("foregroundColor", {})["custom"] = fg_custom
+        overrides = gs.setdefault("configurationOverrides", {}).setdefault("overrides", {})
+        subtle = overrides.get("SubtleTrayArrow")
+        if isinstance(subtle, dict):
+            for state_key in ("normal", "hovered"):
+                st = subtle.get(state_key)
+                if isinstance(st, dict) and isinstance(st.get("foregroundColor"), dict):
+                    st["foregroundColor"]["custom"] = fg_custom
+
     path.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
 
 
 def push_live_panel_colorizer(
     qdbus_bin: str | None,
-    dock_alpha: float,
-    dock_border: float,
-    top_frosted_alpha: float,
+    top_props: list[str],
+    top_frosted_props: list[str],
+    dock_props: list[str],
 ) -> None:
     if not qdbus_bin or not (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
         return
@@ -129,42 +185,42 @@ def push_live_panel_colorizer(
         svc = f"luisbocanegra.panel.colorizer.c{cid}.w{wid}"
         if svc not in services:
             continue
-        if loc == "bottom":
+        props = dock_props if loc == "bottom" else (top_frosted_props if loc == "top" and "Frosted" in lp else top_props)
+        for prop_cmd in props:
             subprocess.run(
-                [qdbus_bin, svc, "/preset", "property", f"panel.normal.backgroundColor.alpha {dock_alpha:.3f}"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3,
-            )
-            subprocess.run(
-                [qdbus_bin, svc, "/preset", "property", f"panel.normal.border.color.alpha {dock_border:.3f}"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3,
-            )
-        elif loc == "top" and "Frosted" in lp:
-            subprocess.run(
-                [qdbus_bin, svc, "/preset", "property", f"panel.normal.backgroundColor.alpha {top_frosted_alpha:.3f}"],
+                [qdbus_bin, svc, "/preset", "property", prop_cmd],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3,
             )
 
 
 def main() -> int:
     if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
-        print("Usage: kushagra-liquid-glass <0..100 | --get>")
+        print("Usage: kushagra-liquid-glass <0..100 | --get | --sync-theme>")
         return 0 if len(sys.argv) == 2 else 1
 
     if sys.argv[1] == "--get":
         print(STATE_FILE.read_text(encoding="utf-8").strip() if STATE_FILE.exists() else "50")
         return 0
 
-    try:
-        val = max(0, min(100, int(sys.argv[1])))
-    except ValueError:
-        print(f"ERROR: Expected integer level 0..100, got {sys.argv[1]!r}", file=sys.stderr)
-        return 1
+    if sys.argv[1] == "--sync-theme":
+        raw_val = STATE_FILE.read_text(encoding="utf-8").strip() if STATE_FILE.exists() else "50"
+        try:
+            val = max(0, min(100, int(raw_val)))
+        except ValueError:
+            val = 50
+    else:
+        try:
+            val = max(0, min(100, int(sys.argv[1])))
+        except ValueError:
+            print(f"ERROR: Expected integer level 0..100, got {sys.argv[1]!r}", file=sys.stderr)
+            return 1
 
-    dock_alpha = interp(val, 0.22, 0.36, 0.76)
-    top_alpha = interp(val, 0.36, 0.56, 0.86)
+    light = is_light_theme()
+    dock_alpha = interp(val, 0.40, 0.56, 0.84) if light else interp(val, 0.22, 0.36, 0.76)
+    top_alpha = interp(val, 0.56, 0.74, 0.90) if light else interp(val, 0.36, 0.56, 0.86)
     blur_strength = int(round(interp(val, 10, 12, 14)))
     konsole_op = interp(val, 0.78, 0.88, 0.97)
-    rim_alpha = interp(val, 0.32, 0.26, 0.18)
+    rim_alpha = interp(val, 0.76, 0.68, 0.52) if light else interp(val, 0.32, 0.26, 0.18)
 
     STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(f"{val}\n", encoding="utf-8")
@@ -172,8 +228,50 @@ def main() -> int:
     ensure_user_presets()
     ensure_konsole_scheme()
 
-    update_json_alpha(DOCK_PRESET, dock_alpha, rim_alpha)
-    update_json_alpha(TOP_FROSTED_PRESET, top_alpha, None)
+    if light:
+        apply_palette_to_preset(
+            TOP_PRESET,
+            bg_custom="#F4F7FC", bg_alpha=0.18, fg_custom="#0F172A",
+            border_custom="#0F172A", border_alpha=0.08, border_sec_custom="#FFFFFF", border_sec_alpha=0.45,
+            shadow_custom="#0F172A", shadow_alpha=0.10, is_top=True,
+        )
+        apply_palette_to_preset(
+            TOP_FROSTED_PRESET,
+            bg_custom="#F4F7FC", bg_alpha=top_alpha, fg_custom="#0F172A",
+            border_custom="#0F172A", border_alpha=0.12, border_sec_custom="#FFFFFF", border_sec_alpha=0.50,
+            shadow_custom="#0F172A", shadow_alpha=0.12, is_top=True,
+        )
+        apply_palette_to_preset(
+            DOCK_PRESET,
+            bg_custom="#F4F7FC", bg_alpha=dock_alpha, fg_custom="#0F172A",
+            border_custom="#FFFFFF", border_alpha=rim_alpha, border_sec_custom="#0F172A", border_sec_alpha=0.10,
+            shadow_custom="#0F172A", shadow_alpha=0.18, is_top=False,
+        )
+        fg_live, top_bg_live, top_f_bg_live, dock_bg_live = "#0F172A", "#F4F7FC", "#F4F7FC", "#F4F7FC"
+        top_border_live, top_f_border_live, dock_border_live = "#0F172A", "#0F172A", "#FFFFFF"
+        top_alpha_normal = 0.18
+    else:
+        apply_palette_to_preset(
+            TOP_PRESET,
+            bg_custom="#0B1020", bg_alpha=0.09, fg_custom="#F8FAFC",
+            border_custom="#FFFFFF", border_alpha=0.14, border_sec_custom="#FFFFFF", border_sec_alpha=0.14,
+            shadow_custom="#02040A", shadow_alpha=0.36, is_top=True,
+        )
+        apply_palette_to_preset(
+            TOP_FROSTED_PRESET,
+            bg_custom="#161A24", bg_alpha=top_alpha, fg_custom="#F8FAFC",
+            border_custom="#FFFFFF", border_alpha=0.14, border_sec_custom="#FFFFFF", border_sec_alpha=0.14,
+            shadow_custom="#02040A", shadow_alpha=0.36, is_top=True,
+        )
+        apply_palette_to_preset(
+            DOCK_PRESET,
+            bg_custom="#1A1E2A", bg_alpha=dock_alpha, fg_custom="#F8FAFC",
+            border_custom="#FFFFFF", border_alpha=rim_alpha, border_sec_custom="#FFFFFF", border_sec_alpha=0.16,
+            shadow_custom="#02040A", shadow_alpha=0.52, is_top=False,
+        )
+        fg_live, top_bg_live, top_f_bg_live, dock_bg_live = "#F8FAFC", "#0B1020", "#161A24", "#1A1E2A"
+        top_border_live, top_f_border_live, dock_border_live = "#FFFFFF", "#FFFFFF", "#FFFFFF"
+        top_alpha_normal = 0.09
 
     if KONSOLE_SCHEME.exists():
         text = KONSOLE_SCHEME.read_text(encoding="utf-8")
@@ -189,14 +287,39 @@ def main() -> int:
             )
 
     qdbus_bin = find_qdbus()
-    push_live_panel_colorizer(qdbus_bin, dock_alpha, rim_alpha, top_alpha)
+    push_live_panel_colorizer(
+        qdbus_bin,
+        top_props=[
+            f"panel.normal.backgroundColor.custom {top_bg_live}",
+            f"panel.normal.backgroundColor.alpha {top_alpha_normal:.3f}",
+            f"panel.normal.foregroundColor.custom {fg_live}",
+            f"panel.normal.border.color.custom {top_border_live}",
+            f"widgets.normal.foregroundColor.custom {fg_live}",
+            f"trayWidgets.normal.foregroundColor.custom {fg_live}",
+        ],
+        top_frosted_props=[
+            f"panel.normal.backgroundColor.custom {top_f_bg_live}",
+            f"panel.normal.backgroundColor.alpha {top_alpha:.3f}",
+            f"panel.normal.foregroundColor.custom {fg_live}",
+            f"panel.normal.border.color.custom {top_f_border_live}",
+            f"widgets.normal.foregroundColor.custom {fg_live}",
+            f"trayWidgets.normal.foregroundColor.custom {fg_live}",
+        ],
+        dock_props=[
+            f"panel.normal.backgroundColor.custom {dock_bg_live}",
+            f"panel.normal.backgroundColor.alpha {dock_alpha:.3f}",
+            f"panel.normal.foregroundColor.custom {fg_live}",
+            f"panel.normal.border.color.custom {dock_border_live}",
+            f"panel.normal.border.color.alpha {rim_alpha:.3f}",
+        ],
+    )
     if qdbus_bin and (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
         subprocess.run([qdbus_bin, "org.kde.KWin", "/KWin", "reconfigure"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3)
         subprocess.run([qdbus_bin, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "glass"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3)
 
     print(
-        f"LIQUID_GLASS={val} dock_alpha={dock_alpha:.2f} top_frosted_alpha={top_alpha:.2f} "
-        f"blur={blur_strength} konsole_opacity={konsole_op:.2f} rim_alpha={rim_alpha:.2f}"
+        f"LIQUID_GLASS={val} theme={'light' if light else 'dark'} dock_alpha={dock_alpha:.2f} "
+        f"top_frosted_alpha={top_alpha:.2f} blur={blur_strength} konsole_opacity={konsole_op:.2f} rim_alpha={rim_alpha:.2f}"
     )
     return 0
 

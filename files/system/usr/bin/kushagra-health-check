@@ -477,8 +477,8 @@ else
     record_fail "IndicVoices-R voice manifest contract or kushagra-voice-bench invalid/missing"
 fi
 
-# 30. v1.1.0: kushagra-ui-mode, Golden Gate 2-Panel Layouts, AppMenu, Wallpapers, Inter 19-Field Typography & SingleClick=false
-echo -n "Checking v1.1.0 UI mode, layouts, typography & wallpapers... "
+# 30. v1.1.1: kushagra-ui-mode, Golden Gate 2-Panel Layouts, AppMenu, Wallpapers, Inter 19-Field Typography & SingleClick=false
+echo -n "Checking v1.1.1 UI mode, layouts, typography & wallpapers... "
 if [ -x "/usr/bin/kushagra-ui-mode" ] \
     && [ -f "/usr/share/kushagra-os/layouts/mac-glass.js" ] \
     && [ -f "/usr/share/kushagra-os/layouts/windows-11.js" ] \
@@ -497,7 +497,7 @@ if [ -x "/usr/bin/kushagra-ui-mode" ] \
     && /usr/bin/kushagra-ui-mode status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("mode") in ("mac-glass","windows-11")' 2>/dev/null; then
     record_pass "kushagra-ui-mode, Golden Gate layouts, Inter 19-field typography, wallpapers & SingleClick=false verified"
 else
-    record_fail "v1.1.0 UI mode, layout scripts, wallpapers, or Breeze kdeglobals defaults missing/invalid"
+    record_fail "v1.1.1 UI mode, layout scripts, wallpapers, or Breeze kdeglobals defaults missing/invalid"
 fi
 
 # 31. v0.9.0: kushagra-control-center Qt6/Kirigami Runtime Readiness
@@ -515,7 +515,7 @@ else
     record_fail "kushagra-control-center files missing"
 fi
 
-# 32. v1.1.0: Golden Gate Liquid Glass, Aurorae, G2 Icons, Schemes & Panel Colorizer Presets
+# 32. v1.1.1: Golden Gate Liquid Glass, Aurorae, G2 Icons, Schemes & Panel Colorizer Presets
 echo -n "Checking Golden Gate Liquid Glass, G2 icons & Panel Colorizer presets... "
 if [ -x "/usr/bin/kushagra-glass-toggle" ] \
     && [ -x "/usr/bin/kushagra-liquid-glass" ] \

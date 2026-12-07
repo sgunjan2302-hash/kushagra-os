@@ -23,6 +23,7 @@ ApplicationWindow {
     property string uiMode: controlBackend.uiStatus.mode || "unknown"
     property string uiMicaTheme: controlBackend.uiStatus.mica_theme || "dark"
     property string uiGlassTint: controlBackend.uiStatus.glass_tint || "tinted"
+    property int uiLiquidGlassLevel: Number(controlBackend.uiStatus.liquid_glass_level ?? 50)
 
     function t(en, hi) {
         return root.isHindi ? hi : en
@@ -1307,6 +1308,56 @@ ApplicationWindow {
                                             onClicked: controlBackend.setGlassTint("clear")
                                         }
                                     }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Label {
+                                        text: "Liquid Glass Intensity:"
+                                        font.family: "sans-serif"
+                                        font.weight: Font.Medium
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: (root.uiLiquidGlassLevel <= 20 ? "Ultra Clear" : (root.uiLiquidGlassLevel >= 80 ? "Tinted" : "Balanced")) + " (" + root.uiLiquidGlassLevel + "%)"
+                                        font.family: "sans-serif"
+                                        font.features: ({ "tnum": 1 })
+                                        color: Kirigami.Theme.activeTextColor
+                                    }
+                                    Button {
+                                        text: "Clear"
+                                        Accessible.name: "Set Liquid Glass to Ultra Clear 0 percent"
+                                        highlighted: root.uiLiquidGlassLevel <= 10
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.setLiquidGlassLevel(0)
+                                    }
+                                    Button {
+                                        text: "Balanced"
+                                        Accessible.name: "Set Liquid Glass to Balanced 50 percent"
+                                        highlighted: Math.abs(root.uiLiquidGlassLevel - 50) <= 10
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.setLiquidGlassLevel(50)
+                                    }
+                                    Button {
+                                        text: "Tinted"
+                                        Accessible.name: "Set Liquid Glass to Tinted 100 percent"
+                                        highlighted: root.uiLiquidGlassLevel >= 90
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.setLiquidGlassLevel(100)
+                                    }
+                                }
+
+                                Slider {
+                                    id: ccLiquidGlassSlider
+                                    Layout.fillWidth: true
+                                    from: 0
+                                    to: 100
+                                    stepSize: 1
+                                    value: root.uiLiquidGlassLevel
+                                    enabled: !controlBackend.busy
+                                    Accessible.name: "Liquid Glass Transparency Slider"
+                                    onMoved: controlBackend.setLiquidGlassLevel(Math.round(value))
                                 }
 
                                 Rectangle { Layout.fillWidth: true; height: 1; color: root.cardBorderColor(false) }

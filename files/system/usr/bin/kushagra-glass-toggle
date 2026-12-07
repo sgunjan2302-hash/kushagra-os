@@ -195,9 +195,9 @@ read_high_contrast_pref() {
         val="$(ini_get "${A11Y_STATE_FILE}" "Accessibility" "HighContrast" "")"
     fi
     if [ -z "${val}" ]; then
-        local outline=""
-        outline="$(ini_get "${BREEZERC}" "Common" "OutlineIntensity" "")"
-        if [ "${outline}" = "OutlineHigh" ]; then
+        local kg_contrast=""
+        kg_contrast="$(ini_get "${KDEGLOBALS}" "KDE" "contrast" "4")"
+        if [ "${kg_contrast}" -ge 7 ] 2>/dev/null; then
             val="true"
         else
             val="false"
@@ -485,7 +485,7 @@ apply_high_contrast() {
 
         ini_set "${PREFS_FILE}" "Glass" "HighContrast" "true"
         ini_set "${A11Y_STATE_FILE}" "Accessibility" "HighContrast" "true"
-        ini_set "${BREEZERC}" "Common" "OutlineIntensity" "OutlineHigh"
+        ini_set "${BREEZERC}" "Common" "OutlineEnabled" "true"
         ini_set "${KDEGLOBALS}" "KDE" "contrast" "7"
         apply_color_scheme_safe "${target_scheme}"
 
@@ -499,7 +499,7 @@ apply_high_contrast() {
 
         ini_set "${PREFS_FILE}" "Glass" "HighContrast" "false"
         ini_set "${A11Y_STATE_FILE}" "Accessibility" "HighContrast" "false"
-        ini_set "${BREEZERC}" "Common" "OutlineIntensity" "OutlineLow"
+        ini_set "${BREEZERC}" "Common" "OutlineEnabled" "true"
         ini_set "${KDEGLOBALS}" "KDE" "contrast" "4"
 
         if [ "${was_hc}" = "true" ] || [[ "${cur_scheme}" == *HC ]]; then
@@ -697,7 +697,7 @@ usage() {
 Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off] [--json] [--force] [--guard]
 
 Commands:
-  on        Enable Liquid Glass blur (Contrast=1.15, BlurStrength=6, NoiseStrength=2, Translucency=off)
+  on           Enable Liquid Glass blur (Contrast=1.14, BlurStrength=12, NoiseStrength=2, Translucency=off)
   off       Disable Liquid Glass blur (performance / low-RAM safe mode)
   auto         Evaluate hardware guard (disables on < 3.5 GiB emergency RAM or sw-GPU)
   force-on     Enable Liquid Glass blur and override hardware guard

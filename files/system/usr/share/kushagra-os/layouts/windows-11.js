@@ -111,16 +111,17 @@ clock.writeConfig("dateFormat", "custom");
 clock.writeConfig("customDateFormat", "ddd, MMM d ·");
 clock.writeConfig("showSeconds", 0);
 clock.writeConfig("autoFontAndSize", false);
-clock.writeConfig("fontFamily", "sans-serif");
+clock.writeConfig("fontFamily", "Inter");
 clock.writeConfig("fontSize", 10);
-clock.writeConfig("fontWeight", 600);
+clock.writeConfig("fontStyleName", "Regular");
+clock.writeConfig("fontWeight", 400);
 
 var desktopList = desktopsForActivity(currentActivity());
 for (var dIdx = 0; dIdx < desktopList.length; dIdx++) {
     var d = desktopList[dIdx];
     d.wallpaperPlugin = "org.kde.image";
     d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
-    d.writeConfig("Image", "file:///usr/share/wallpapers/KushagraAurora/contents/images/3840x2160.svg");
+    d.writeConfig("Image", "file:///usr/share/wallpapers/KushagraGoldenGate/contents/images/3840x2160.png");
     d.currentConfigGroup = ["General"];
     d.writeConfig("textColor", "white");
 }

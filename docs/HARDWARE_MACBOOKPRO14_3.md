@@ -18,7 +18,8 @@ Kushagra OS strictly avoids bundling proprietary non-redistributable Apple/Broad
 ## 3. Cirrus Logic `CS8409` Internal Audio & Apple `iBridge` (`05ac:8600`)
 - **Audio:** Upstream Linux `snd_hda_codec_cs8409` logs `speaker_outs=0` on MacBookPro14,3 (internal speakers stay silent while HDMI/USB/headphone jack work natively). External community out-of-tree DKMS/build (`snd_hda_macbookpro`) is required for internal amps and is intentionally not baked into the immutable image.
 - **Audio Resilience:** `wireplumber.service` ships with `Restart=always` (`10-kushagra-restart.conf`) for clean hotplug recovery across DisplayPort/HDMI/USB audio switches.
-- **Camera/Touch Bar (`05ac:8600`):** UVC 1.50 camera and HID sensor hub bind cleanly via `uvcvideo` / `hid-generic` alongside upstream `39-usbmuxd.rules`.
+- **Camera / Touch Bar (`05ac:8600` iBridge):** HID keyboard/sensor-hub interfaces bind cleanly via `hid-generic` / `hid-sensor-hub` (`39-usbmuxd.rules` included). However, on mainline/Fedora signed kernels without out-of-tree `apple-ibridge` / `apple-ib-tb` / `facetimehd` modules, `uvcvideo` reports `No streaming interface found for terminal 32770` (no `/dev/video*` webcam node) and the Touch Bar DFR display remains uninitialized.
+- **ACPI Sleep (`S3 deep` vs `S0ix`):** Kaby Lake `MacBookPro14,3` uses firmware ACPI S3 `[deep]` sleep natively; `kushagra-s0ix-audit` reports this cleanly as `INFO` rather than a spurious warning when no `mem_sleep_default=deep` kernel override is set.
 
 ## 4. Thermals & Thunderbolt Power (`d3cold=1`)
 - Thunderbolt/xHCI controllers settle cleanly into `control=auto` / `d3cold=1` under `tuned` `balanced` profile (`lm_sensors` CLI `sensors` included for local inspection).

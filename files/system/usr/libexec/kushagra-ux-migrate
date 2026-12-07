@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.1.0 Golden Gate)
-# Safely upgrades v1.0.x users into macOS 27 Golden Gate 2-panel architecture,
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.1.1 Golden Gate)
+# Safely upgrades v1.0.x / v1.1.0 users into macOS 27 Golden Gate 2-panel architecture,
 # 19-field Qt6 Inter typography, KushagraSpatial G2 icons, Kushagra-GoldenGate-27
-# Aurorae, Konsole kxmlgui6 defaults, and clean plasma caches without overwriting
+# Aurorae, Konsole kxmlgui6 defaults, Light/Dark GG27 presets, and clean plasma caches without overwriting
 # non-conflicting user data.
 
-TARGET_UX_VERSION="1.1.0"
+TARGET_UX_VERSION="1.1.1"
 PRE_SHELL=0
 if [ "${1:-}" = "--pre-shell" ]; then
     PRE_SHELL=1

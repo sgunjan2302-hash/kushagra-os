@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
+import org.kde.kirigami as Kirigami
 import org.kde.taskmanager as TaskManager
 import org.kde.plasma.plasma5support as P5Support
 
@@ -22,6 +23,14 @@ PlasmoidItem {
     property string openMenuKey: ""
     property var activeMenuItems: []
     property int cmdSeq: 0
+
+    readonly property color fgColor: Kirigami.Theme.textColor
+    readonly property bool lightSurface: fgColor.r <= 0.5
+    readonly property color hoverSurface: lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.12) : Qt.rgba(1, 1, 1, 0.14)
+    readonly property color popupSurface: lightSurface ? Qt.rgba(0.96, 0.97, 0.99, 0.95) : Qt.rgba(0.10, 0.12, 0.16, 0.94)
+    readonly property color popupBorder: lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.16) : Qt.rgba(1, 1, 1, 0.18)
+    readonly property color sepSurface: lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.12) : Qt.rgba(1, 1, 1, 0.12)
+    readonly property color itemTextColor: lightSurface ? "#0F172A" : "#F5F7FA"
 
     function mapMacName(raw) {
         const s = String(raw || "").trim();
@@ -90,9 +99,9 @@ PlasmoidItem {
         closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
         background: Rectangle {
             radius: 12
-            color: Qt.rgba(0.10, 0.12, 0.16, 0.94)
+            color: root.popupSurface
             border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.18)
+            border.color: root.popupBorder
         }
         contentItem: ColumnLayout {
             spacing: 2
@@ -127,7 +136,7 @@ PlasmoidItem {
                         anchors.leftMargin: 8
                         anchors.rightMargin: 8
                         height: 1
-                        color: Qt.rgba(1, 1, 1, 0.12)
+                        color: root.sepSurface
                     }
 
                     MouseArea {
@@ -152,7 +161,7 @@ PlasmoidItem {
                             anchors.left: parent.left
                             anchors.leftMargin: 10
                             text: modelData.label
-                            color: "#F5F7FA"
+                            color: mi.containsMouse ? "#FFFFFF" : root.itemTextColor
                             font.family: "Inter"
                             font.pixelSize: 13
                             font.weight: Font.Normal
@@ -174,9 +183,9 @@ PlasmoidItem {
         onClosed: root.openMenuKey = ""
         background: Rectangle {
             radius: 12
-            color: Qt.rgba(0.10, 0.12, 0.16, 0.94)
+            color: root.popupSurface
             border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.18)
+            border.color: root.popupBorder
         }
         contentItem: ColumnLayout {
             spacing: 2
@@ -195,7 +204,7 @@ PlasmoidItem {
                         anchors.leftMargin: 8
                         anchors.rightMargin: 8
                         height: 1
-                        color: Qt.rgba(1, 1, 1, 0.12)
+                        color: root.sepSurface
                     }
 
                     MouseArea {
@@ -220,7 +229,7 @@ PlasmoidItem {
                             anchors.left: parent.left
                             anchors.leftMargin: 10
                             text: modelData.label
-                            color: "#F5F7FA"
+                            color: fmi.containsMouse ? "#FFFFFF" : root.itemTextColor
                             font.family: "Inter"
                             font.pixelSize: 13
                             font.weight: Font.Normal
@@ -253,18 +262,18 @@ PlasmoidItem {
             Rectangle {
                 anchors.fill: parent
                 radius: 5
-                color: (brandArea.containsMouse || sysMenu.visible) ? Qt.rgba(1, 1, 1, 0.16) : "transparent"
+                color: (brandArea.containsMouse || sysMenu.visible)
+                    ? (root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.14) : Qt.rgba(1, 1, 1, 0.16))
+                    : "transparent"
             }
 
-            Image {
+            Kirigami.Icon {
                 anchors.centerIn: parent
                 width: 15
                 height: 15
                 source: Qt.resolvedUrl("emblem.svg")
-                sourceSize.width: 30
-                sourceSize.height: 30
-                fillMode: Image.PreserveAspectFit
-                smooth: true
+                isMask: true
+                color: root.fgColor
             }
         }
 
@@ -289,7 +298,7 @@ PlasmoidItem {
             Rectangle {
                 anchors.fill: parent
                 radius: 5
-                color: appArea.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                color: appArea.containsMouse ? root.hoverSurface : "transparent"
             }
 
             Text {
@@ -300,7 +309,7 @@ PlasmoidItem {
                 anchors.right: parent.right
                 anchors.rightMargin: 5
                 text: root.activeAppLabel.length > 0 ? root.activeAppLabel : "Finder"
-                color: "#FFFFFF"
+                color: root.fgColor
                 font.family: "Inter"
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
@@ -391,14 +400,14 @@ PlasmoidItem {
                     Rectangle {
                         anchors.fill: parent
                         radius: 5
-                        color: (fbtn.containsMouse || (finderPopup.visible && root.openMenuKey === modelData.label)) ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                        color: (fbtn.containsMouse || (finderPopup.visible && root.openMenuKey === modelData.label)) ? root.hoverSurface : "transparent"
                     }
 
                     Text {
                         id: fTxt
                         anchors.centerIn: parent
                         text: modelData.label
-                        color: "#F8FAFC"
+                        color: root.fgColor
                         opacity: 0.94
                         font.family: "Inter"
                         font.pixelSize: 13

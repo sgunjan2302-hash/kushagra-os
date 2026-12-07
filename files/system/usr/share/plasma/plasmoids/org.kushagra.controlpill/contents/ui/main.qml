@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
+import org.kde.kirigami as Kirigami
 import org.kde.plasma.plasma5support as P5Support
 
 PlasmoidItem {
@@ -19,6 +20,13 @@ PlasmoidItem {
 
     property int glassLevel: 50
     property int cmdSeq: 0
+
+    readonly property color fgColor: Kirigami.Theme.textColor
+    readonly property bool lightSurface: fgColor.r <= 0.5
+    readonly property color primaryInk: lightSurface ? "#0F172A" : "#F8FAFC"
+    readonly property color mutedInk: lightSurface ? "#475569" : "#98A1B2"
+    readonly property color subtleFill: lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.07) : Qt.rgba(1, 1, 1, 0.07)
+    readonly property color subtleHoverFill: lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.14) : Qt.rgba(1, 1, 1, 0.14)
 
     P5Support.DataSource {
         id: execSource
@@ -64,9 +72,9 @@ PlasmoidItem {
 
         background: Rectangle {
             radius: 14
-            color: Qt.rgba(0.11, 0.13, 0.18, 0.90)
+            color: root.lightSurface ? Qt.rgba(0.96, 0.97, 0.99, 0.94) : Qt.rgba(0.11, 0.13, 0.18, 0.90)
             border.width: 1
-            border.color: Qt.rgba(1, 1, 1, 0.22)
+            border.color: root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.16) : Qt.rgba(1, 1, 1, 0.22)
         }
 
         contentItem: ColumnLayout {
@@ -76,7 +84,7 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 Text {
                     text: "Control Center"
-                    color: "#F8FAFC"
+                    color: root.primaryInk
                     font.family: "Inter"
                     font.pixelSize: 13
                     font.weight: Font.DemiBold
@@ -84,7 +92,7 @@ PlasmoidItem {
                 }
                 Text {
                     text: root.glassLevel <= 20 ? "Clear" : (root.glassLevel >= 80 ? "Tinted" : "Balanced")
-                    color: "#60A5FA"
+                    color: root.lightSurface ? "#007AFF" : "#60A5FA"
                     font.family: "Inter"
                     font.pixelSize: 11
                     font.weight: Font.Medium
@@ -95,9 +103,9 @@ PlasmoidItem {
                 Layout.fillWidth: true
                 height: 66
                 radius: 10
-                color: Qt.rgba(1, 1, 1, 0.06)
+                color: root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.05) : Qt.rgba(1, 1, 1, 0.06)
                 border.width: 1
-                border.color: Qt.rgba(1, 1, 1, 0.10)
+                border.color: root.lightSurface ? Qt.rgba(0.08, 0.12, 0.20, 0.10) : Qt.rgba(1, 1, 1, 0.10)
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -108,7 +116,7 @@ PlasmoidItem {
                         Layout.fillWidth: true
                         Text {
                             text: "Liquid Glass"
-                            color: "#F5F7FA"
+                            color: root.primaryInk
                             font.family: "Inter"
                             font.pixelSize: 12
                             font.weight: Font.Medium
@@ -116,7 +124,7 @@ PlasmoidItem {
                         }
                         Text {
                             text: root.glassLevel + "%"
-                            color: "#98A1B2"
+                            color: root.mutedInk
                             font.family: "Inter"
                             font.pixelSize: 11
                         }
@@ -146,6 +154,7 @@ PlasmoidItem {
                     ]
                     delegate: MouseArea {
                         required property var modelData
+                        readonly property bool activePreset: Math.abs(root.glassLevel - modelData.val) <= 10
                         Layout.fillWidth: true
                         height: 26
                         hoverEnabled: true
@@ -157,14 +166,14 @@ PlasmoidItem {
                         Rectangle {
                             anchors.fill: parent
                             radius: 7
-                            color: Math.abs(root.glassLevel - modelData.val) <= 10
+                            color: parent.activePreset
                                 ? "#0A84FF"
-                                : (parent.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.07))
+                                : (parent.containsMouse ? root.subtleHoverFill : root.subtleFill)
                         }
                         Text {
                             anchors.centerIn: parent
                             text: modelData.label
-                            color: "#F8FAFC"
+                            color: parent.activePreset ? "#FFFFFF" : root.primaryInk
                             font.family: "Inter"
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -188,12 +197,12 @@ PlasmoidItem {
                 Rectangle {
                     anchors.fill: parent
                     radius: 8
-                    color: fullBtn.containsMouse ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.07)
+                    color: fullBtn.containsMouse ? root.subtleHoverFill : root.subtleFill
                 }
                 Text {
                     anchors.centerIn: parent
                     text: "Kushagra Control Center..."
-                    color: "#F8FAFC"
+                    color: root.primaryInk
                     font.family: "Inter"
                     font.pixelSize: 12
                     font.weight: Font.Medium
@@ -225,18 +234,16 @@ PlasmoidItem {
         Rectangle {
             anchors.fill: parent
             radius: 5
-            color: (hit.containsMouse || ccPopup.visible) ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+            color: (hit.containsMouse || ccPopup.visible) ? root.subtleHoverFill : "transparent"
         }
 
-        Image {
+        Kirigami.Icon {
             anchors.centerIn: parent
             width: 16
             height: 16
             source: Qt.resolvedUrl("sliders.svg")
-            sourceSize.width: 32
-            sourceSize.height: 32
-            fillMode: Image.PreserveAspectFit
-            smooth: true
+            isMask: true
+            color: root.fgColor
         }
     }
 }

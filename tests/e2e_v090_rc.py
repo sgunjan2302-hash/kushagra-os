@@ -95,6 +95,7 @@ class V090OfflineUnitTests(unittest.TestCase):
                 "KUSHAGRA_SYSTEM_KONSOLE_DIR": str(SYSTEM_DIR / "usr/share/konsole"),
                 "KUSHAGRA_SYSTEM_XDG_DIR": str(SYSTEM_DIR / "etc/xdg"),
                 "KUSHAGRA_GLASS_TOGGLE_BIN": str(BIN_DIR / "kushagra-glass-toggle"),
+                "KUSHAGRA_LIQUID_GLASS_BIN": str(BIN_DIR / "kushagra-liquid-glass"),
                 "KUSHAGRA_GLASS_BACKEND_FILE": str(glass_backend),
                 "KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE": str(colorizer_backend),
                 "KUSHAGRA_SYSTEM_KWINRULESRC": str(SYSTEM_DIR / "etc/xdg/kwinrulesrc"),
@@ -162,6 +163,12 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertEqual(d_light["tint"], "clear")
             self.assertEqual(d_light["color_scheme"], "KushagraGoldenGateLight")
 
+            # Verify GG27 Panel Colorizer presets automatically synchronize Light polarity (#0F172A text on #F4F7FC glass)
+            top_light_cfg = json.loads((Path(env["XDG_CONFIG_HOME"]) / "panel-colorizer/presets/Kushagra-GG27-Top/settings.json").read_text(encoding="utf-8"))
+            dock_light_cfg = json.loads((Path(env["XDG_CONFIG_HOME"]) / "panel-colorizer/presets/Kushagra-GG27-Dock/settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(top_light_cfg["globalSettings"]["panel"]["normal"]["foregroundColor"]["custom"], "#0F172A")
+            self.assertEqual(dock_light_cfg["globalSettings"]["panel"]["normal"]["backgroundColor"]["custom"], "#F4F7FC")
+
             # High Contrast on + off must restore GoldenGateLight cleanly
             glass_bin = str(BIN_DIR / "kushagra-glass-toggle")
             r_hc_on = subprocess.run(
@@ -186,9 +193,17 @@ class V090OfflineUnitTests(unittest.TestCase):
             self.assertFalse(d_hc_off["high_contrast"])
             self.assertFalse(d_hc_off["reduce_transparency"])
             self.assertEqual(d_hc_off["color_scheme"], "KushagraGoldenGateLight")
+            self.assertNotIn("OutlineIntensity", (home / ".config/breezerc").read_text(encoding="utf-8"))
             r_g_off = subprocess.run([glass_bin, "status", "--json"], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_g_off.returncode, 0, r_g_off.stderr)
             self.assertEqual(json.loads(r_g_off.stdout)["mica_opacity_active"], 95)
+
+            # Switching back to dark restores #F8FAFC / #0B1020 GG27 presets
+            r_dark = subprocess.run([ui_mode, "mac-glass", "--mica", "dark", "--json"], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(r_dark.returncode, 0, r_dark.stderr)
+            top_dark_cfg = json.loads((Path(env["XDG_CONFIG_HOME"]) / "panel-colorizer/presets/Kushagra-GG27-Top/settings.json").read_text(encoding="utf-8"))
+            self.assertEqual(top_dark_cfg["globalSettings"]["panel"]["normal"]["foregroundColor"]["custom"], "#F8FAFC")
+            self.assertEqual(top_dark_cfg["globalSettings"]["panel"]["normal"]["backgroundColor"]["custom"], "#0B1020")
 
     def test_02_glass_toggle_specs_and_no_overblur(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -334,10 +349,14 @@ class V090OfflineUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             old_home = os.environ.get("HOME")
             old_cfg = os.environ.get("XDG_CONFIG_HOME")
+            old_data = os.environ.get("XDG_DATA_HOME")
             try:
                 os.environ["HOME"] = td
                 os.environ["XDG_CONFIG_HOME"] = str(Path(td) / ".config")
+                os.environ["XDG_DATA_HOME"] = str(Path(td) / ".local" / "share")
                 os.environ["KUSHAGRA_UI_MODE_BIN"] = str(BIN_DIR / "kushagra-ui-mode")
+                os.environ["KUSHAGRA_LIQUID_GLASS_BIN"] = str(BIN_DIR / "kushagra-liquid-glass")
+                os.environ["KUSHAGRA_SKEL_PRESETS_DIR"] = str(SYSTEM_DIR / "etc/skel/.config/panel-colorizer/presets")
                 os.environ["KUSHAGRA_WALLPAPER_DIR"] = str(SYSTEM_DIR / "usr/share/wallpapers")
                 wp_gg = mod.find_wallpaper_asset("goldengate")
                 self.assertIsNotNone(wp_gg)
@@ -347,11 +366,19 @@ class V090OfflineUnitTests(unittest.TestCase):
                 self.assertIn("KushagraAurora", str(wp))
                 ui_state = mod.probe_ui_status()
                 self.assertIn("glass_tint", ui_state)
+                self.assertIn("liquid_glass_level", ui_state)
+                r_lg_cc = subprocess.run([str(BIN_DIR / "kushagra-liquid-glass"), "75"], env=os.environ, capture_output=True, text=True, check=False)
+                self.assertEqual(r_lg_cc.returncode, 0, r_lg_cc.stderr)
+                self.assertEqual(mod.probe_ui_status()["liquid_glass_level"], 75)
             finally:
                 if old_home is not None:
                     os.environ["HOME"] = old_home
                 if old_cfg is not None:
                     os.environ["XDG_CONFIG_HOME"] = old_cfg
+                if old_data is not None:
+                    os.environ["XDG_DATA_HOME"] = old_data
+                elif "XDG_DATA_HOME" in os.environ:
+                    del os.environ["XDG_DATA_HOME"]
 
         # Regression test: closing Control Center mid-refreshAll() must cleanly stop QThreads without SIGABRT
         qthread_exit_probe = subprocess.run(
@@ -627,7 +654,7 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.1.0")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.1.1")
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-GG27-Top/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-GG27-Dock/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHud/settings.json").is_file())
@@ -694,13 +721,13 @@ class V090OfflineUnitTests(unittest.TestCase):
 
             r_upg = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_upg.returncode, 0, r_upg.stderr + r_upg.stdout)
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.1.0")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.1.1")
             state_upg = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
             self.assertEqual(state_upg["wallpaper"], "goldengate")
 
         apply_txt = (LIBEXEC_DIR / "kushagra-apply-user-layout").read_text(encoding="utf-8")
         self.assertIn("--mica dark --tint tinted --wallpaper goldengate --seed-desktop", apply_txt)
-        self.assertIn("1.1.0", apply_txt)
+        self.assertIn("1.1.1", apply_txt)
 
         desktop_icons = {}
         for name in ("kushagra-control-center.desktop", "k-ai-drawer.desktop", "k-ai-followalong.desktop", "k-ai-ocr.desktop"):
@@ -1019,7 +1046,7 @@ def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") 
 def _assert_v090_guest_telemetry(body: str, extract_block: Any, extract_kv: Any) -> None:
     """Assert v0.9.0 runtime telemetry parsed from live KVM guest."""
     os_rel = extract_block(body, "# V090_OS_RELEASE_START", "# V090_OS_RELEASE_END")
-    assert "v1.1.0" in os_rel, f"Expected v1.1.0 in /etc/os-release:\n{os_rel}"
+    assert "v1.1.1" in os_rel, f"Expected v1.1.1 in /etc/os-release:\n{os_rel}"
     assert "VERSION_ID=45" in os_rel or 'VERSION_ID="45"' in os_rel, f"Missing VERSION_ID=45:\n{os_rel}"
 
     assert extract_kv(body, "V090_DOLPHIN_FILES") == "1", "org.kde.dolphin.desktop missing Name=Files"

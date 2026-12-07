@@ -1,6 +1,6 @@
 # Kushagra OS — Honest Hardware & Compatibility Guide
 
-This document establishes the real-world operational boundaries, verified hardware support, and known upstream limitations for **Kushagra OS (v0.1 Prototype)**.
+This document establishes the real-world operational boundaries, verified hardware support, and known upstream limitations for **Kushagra OS 45 (`v1.1.1` Golden Gate)**.
 
 ---
 
@@ -26,14 +26,14 @@ This document establishes the real-world operational boundaries, verified hardwa
   qemu-system-x86_64.exe -accel whpx -M q35 -m 4096 -smp 4 `
     -drive if=pflash,format=raw,readonly=on,file=OVMF_CODE.fd `
     -drive if=pflash,format=raw,file=OVMF_VARS.fd `
-    -cdrom KushagraOS-44.iso -boot d -vga virtio
+    -cdrom KushagraOS-45.iso -boot d -vga virtio
   ```
 
 ---
 
 ## 2. Bare-Metal USB Flashing
 
-When flashing `KushagraOS-44.iso` to a physical USB thumb drive:
+When flashing `KushagraOS-45.iso` to a physical USB thumb drive:
 - **Fedora Media Writer (Top Pick):** Cross-platform, validates sector writes automatically.
 - **Rufus:** Must be flashed in **DD Image Mode**.
   > ⚠️ **CRITICAL:** Do NOT choose *ISO Image Mode* in Rufus. ISO mode replaces the syslinux/GRUB boot chain and breaks atomic boot validation.
@@ -79,5 +79,9 @@ Alternatively, select the previous deployment in the GRUB boot menu to roll back
 ### D. Media & Creative Software
 - **DaVinci Resolve (Free on Linux):** Does not support hardware decoding/encoding of H.264/H.265 or AAC audio without paid Studio license or intermediate transcode to DNxHR/ProRes via FFmpeg. Use pre-installed **Kdenlive** for native H.264/AAC editing.
 
-### E. Gaming & Kernel-Level Anti-Cheat
+### E. Desktop Global Menu (`org.kde.plasma.appmenu`) & Wayland Electron/Browser Apps
+- Native KDE/Qt6 apps (e.g., **Dolphin**, **Konsole**, **System Settings**) and GTK3 apps (`plasma-gmenudbusmenuproxy.service`) export menus seamlessly to the 28px Golden Gate Global Menu bar.
+- Electron/Chromium/Firefox apps using custom client-side titlebars (CSD) or `--ozone-platform=wayland` without canonical DBus menu export render their own in-window menu bar, leaving the top Global Menu slot empty while displaying the active app name.
+
+### F. Gaming & Kernel-Level Anti-Cheat
 - Games requiring Windows kernel-level anti-cheat (e.g., **Valorant Vanguard**, **Fortnite EAC Linux v2**) will **NOT** run on Linux. Use a dual-boot setup for these titles. Standard Windows executables run securely via pre-installed **Bottles** and Proton runners.

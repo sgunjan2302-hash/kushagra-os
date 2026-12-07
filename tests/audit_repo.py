@@ -6,6 +6,9 @@ import sys
 import xml.etree.ElementTree as ET
 import yaml
 
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.chdir(REPO_ROOT)
+
 results = []
 
 
@@ -1946,12 +1949,15 @@ try:
         all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style', 'papirus-icon-theme', 'papirus-icon-theme-dark', 'papirus-icon-theme-light'])
         and '10-build-panel-colorizer.sh' in recipe_v9
         and '11-fix-distrobox-podman6.sh' in recipe_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 (v1.1.0)"' in recipe_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 (v1.1.1)"' in recipe_v9
         and recipe_v9.index('10-build-panel-colorizer.sh') < recipe_v9.index('type: initramfs')
         and recipe_v9.index('11-fix-distrobox-podman6.sh') < recipe_v9.index('type: initramfs')
-        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.1.0)"' in dx_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.1.0)"' in nv_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.1.0)"' in dxnv_v9
+        and 'Kushagra OS DX (v1.1.1)' in dx_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.1.1)"' in dx_v9
+        and 'Kushagra OS NVIDIA (v1.1.1)' in nv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.1.1)"' in nv_v9
+        and 'Kushagra OS DX NVIDIA (v1.1.1)' in dxnv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.1.1)"' in dxnv_v9
     )
 
     colorizer_hook = open('files/scripts/10-build-panel-colorizer.sh', 'r', encoding='utf-8').read()
@@ -2422,7 +2428,7 @@ try:
         'files/system/usr/share/kushagra-os/icons/squircle/systemsettings.svg',
     ]
     has_migration_v101 = (
-        'TARGET_UX_VERSION="1.1.0"' in ux_mig_src
+        'TARGET_UX_VERSION="1.1.1"' in ux_mig_src
         and 'org.kde.desktopcontainment' in ux_mig_src
         and 'Containment=org.kde.desktopcontainment' in tuning_v102
         and 'Containment=org.kde.plasma.desktop' not in tuning_v102
@@ -2436,13 +2442,13 @@ try:
         and not wm_missing
     )
     if has_rag_idle_zero and has_vram_safe_detect and scrim_alphas_ok and layouts_clean and has_migration_v101:
-        record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'PASS', '0MB socket ragd, 2GB VRAM detect cap, APCA >=0.80 scrims + GG27 glass alphas, tray hiddenItems, tasks.svgz, squircles, immutable polkit, v1.1.0 migration verified')
+        record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'PASS', '0MB socket ragd, 2GB VRAM detect cap, APCA >=0.80 scrims + GG27 glass alphas, tray hiddenItems, tasks.svgz, squircles, immutable polkit, v1.1.1 migration verified')
     else:
         record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'FAIL', f'rag={has_rag_idle_zero}, vram={has_vram_safe_detect}, scrim={scrim_alphas_ok}, layouts={layouts_clean}, mig={has_migration_v101}, wm_missing={wm_missing}')
 except Exception as e:
     record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'FAIL', str(e))
 
-# 34. v1.1.0 macOS 27 Golden Gate Liquid Glass, 19-Field Qt6 Fonts, Custom G2 Icons & Zero Hardcoded User Paths Contract
+# 34. v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Mode Parity, Unified Control Center & Zero Hardcoded User Paths Contract
 try:
     import configparser as _cp_gg
     import gzip as _gzip_gg
@@ -2493,7 +2499,7 @@ try:
             if '/var/home/' in cleaned_txt or re.search(r'(?<![A-Za-z0-9_])/home/[a-zA-Z0-9._-]+', cleaned_txt):
                 hardcoded_user_paths.append(fp)
 
-    # 34c. All 6 Golden Gate plasmoids, Kushagra-GoldenGate-27 Aurorae, kushagra-spatial desktoptheme, zero-box tasks.svgz
+    # 34c. All 6 Golden Gate plasmoids (+ Light polarity & Kirigami masking), Aurorae, desktoptheme, zero-box tasks.svgz
     gg_plasmoids = [
         'org.kushagra.tophud', 'org.kushagra.spotlight', 'org.kushagra.aiorb',
         'org.kushagra.controlpill', 'org.kushagra.dockdivider', 'org.kushagra.docktrash',
@@ -2502,6 +2508,13 @@ try:
         os.path.isfile(f'files/system/usr/share/plasma/plasmoids/{p}/metadata.json')
         and os.path.isfile(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/main.qml')
         for p in gg_plasmoids
+    )
+    light_polarity_ok = all(
+        'lightSurface' in open(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/main.qml', 'r', encoding='utf-8').read()
+        for p in ('org.kushagra.tophud', 'org.kushagra.spotlight', 'org.kushagra.aiorb', 'org.kushagra.controlpill', 'org.kushagra.dockdivider')
+    ) and all(
+        'isMask: true' in open(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/main.qml', 'r', encoding='utf-8').read()
+        for p in ('org.kushagra.tophud', 'org.kushagra.spotlight', 'org.kushagra.controlpill')
     )
     cpill_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml', 'r', encoding='utf-8').read()
     cpill_ok = '/usr/bin/kushagra-liquid-glass' in cpill_qml and '/var/home/' not in cpill_qml
@@ -2535,11 +2548,39 @@ try:
         tasks_ok = 'fill-opacity="0"' in tasks_xml and '<circle ' in tasks_xml
 
     liquid_glass_sh = open('files/system/usr/bin/kushagra-liquid-glass', 'r', encoding='utf-8').read()
+    glass_toggle_v111 = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
+    ui_mode_v111 = open('files/system/usr/bin/kushagra-ui-mode', 'r', encoding='utf-8').read()
+    cc_py_v111 = open('files/system/usr/share/kushagra-os/control-center/main.py', 'r', encoding='utf-8').read()
+    cc_qml_v111 = open('files/system/usr/share/kushagra-os/control-center/Main.qml', 'r', encoding='utf-8').read()
+    win11_v111 = open('files/system/usr/share/kushagra-os/layouts/windows-11.js', 'r', encoding='utf-8').read()
+    winc_v111 = open('files/system/usr/share/kushagra-os/layouts/windows-classic.js', 'r', encoding='utf-8').read()
+    kai_py_v111 = open('files/system/usr/share/kushagra-os/kai/main.py', 'r', encoding='utf-8').read()
     health_gg = open('files/system/usr/bin/kushagra-health-check', 'r', encoding='utf-8').read()
     plasmarc_txt = open('files/system/etc/xdg/plasmarc', 'r', encoding='utf-8').read()
     konsolerc_txt = open('files/system/etc/xdg/konsolerc', 'r', encoding='utf-8').read()
     kded6rc_gg = open('files/system/etc/xdg/kded6rc', 'r', encoding='utf-8').read()
     tuning_gg = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
+    readme_v111 = open('README.md', 'r', encoding='utf-8').read()
+    changelog_v111 = open('CHANGELOG.md', 'r', encoding='utf-8').read()
+    design_v111 = open('DESIGN.md', 'r', encoding='utf-8').read()
+
+    v111_polish_ok = (
+        light_polarity_ok
+        and '--sync-theme' in liquid_glass_sh
+        and 'is_light_theme' in liquid_glass_sh
+        and 'setLiquidGlassLevel' in cc_py_v111
+        and 'liquid_glass_level' in cc_py_v111
+        and 'setLiquidGlassLevel' in cc_qml_v111
+        and 'OutlineIntensity' not in cc_py_v111
+        and 'OutlineIntensity' not in glass_toggle_v111
+        and '"0.9"' not in cc_py_v111
+        and 'Contrast=1.14, BlurStrength=12' in glass_toggle_v111
+        and 'target_seed_ver="1.1.1"' in ui_mode_v111
+        and 'KushagraGoldenGate' in win11_v111 and '"Inter"' in win11_v111
+        and 'KushagraGoldenGate' in winc_v111 and '"Inter"' in winc_v111
+        and 'KushagraGoldenGateDark' in kai_py_v111 and '"KushagraMicaDark"' not in kai_py_v111
+        and 'v1.1.1' in readme_v111 and 'v1.1.1' in changelog_v111 and 'v1.1.1' in design_v111
+    )
     gg_infra_ok = (
         os.path.isfile('files/system/usr/bin/kushagra-liquid-glass')
         and 'LIQUID_GLASS=' in liquid_glass_sh
@@ -2563,22 +2604,22 @@ try:
 
     if (
         not font_19_errors and kg_settings_ok and not hardcoded_user_paths
-        and gg_plasmoids_ok and cpill_ok and g2_icons_ok and aurorae_ok and tasks_ok and gg_infra_ok
+        and gg_plasmoids_ok and cpill_ok and g2_icons_ok and aurorae_ok and tasks_ok and gg_infra_ok and v111_polish_ok
     ):
         record(
-            'v1.1.0 macOS 27 Golden Gate Liquid Glass & G2 Icons Contract',
+            'v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Parity & Control Center Contract',
             'PASS',
-            '19-field Inter Regular Qt6 fonts, zero user paths, 6 GG27 plasmoids, KushagraSpatial G2 icons, Kushagra-GoldenGate-27 Aurorae, zero-box tasks.svgz, and desktopcontainment verified',
+            '19-field Inter Regular Qt6 fonts, Light/Dark GG27 polarity, Control Center Liquid Glass slider, zero OutlineIntensity, synced docs/recipes & desktopcontainment verified',
         )
     else:
         record(
-            'v1.1.0 macOS 27 Golden Gate Liquid Glass & G2 Icons Contract',
+            'v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Parity & Control Center Contract',
             'FAIL',
             f'font_err={font_19_errors}, kg={kg_settings_ok}, user_paths={hardcoded_user_paths}, '
             f'plasmoids={gg_plasmoids_ok}, cpill={cpill_ok}, g2={g2_icons_ok}, aurorae={aurorae_ok}, '
-            f'tasks={tasks_ok}, infra={gg_infra_ok}',
+            f'tasks={tasks_ok}, infra={gg_infra_ok}, v111_polish={v111_polish_ok}, light_pol={light_polarity_ok}',
         )
 except Exception as e:
-    record('v1.1.0 macOS 27 Golden Gate Liquid Glass & G2 Icons Contract', 'FAIL', str(e))
+    record('v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Parity & Control Center Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

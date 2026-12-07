@@ -34,6 +34,10 @@ GLASS_TOGGLE_BIN="${KUSHAGRA_GLASS_TOGGLE_BIN:-/usr/bin/kushagra-glass-toggle}"
 if [ ! -x "${GLASS_TOGGLE_BIN}" ] && [ -x "${SCRIPT_DIR}/kushagra-glass-toggle" ]; then
     GLASS_TOGGLE_BIN="${SCRIPT_DIR}/kushagra-glass-toggle"
 fi
+LIQUID_GLASS_BIN="${KUSHAGRA_LIQUID_GLASS_BIN:-/usr/bin/kushagra-liquid-glass}"
+if [ ! -x "${LIQUID_GLASS_BIN}" ] && [ -x "${SCRIPT_DIR}/kushagra-liquid-glass" ]; then
+    LIQUID_GLASS_BIN="${SCRIPT_DIR}/kushagra-liquid-glass"
+fi
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 KDEGLOBALS="${CONFIG_DIR}/kdeglobals"
@@ -245,7 +249,7 @@ enforce_desktop_defaults() {
 }
 
 seed_desktop_shortcuts() {
-    local target_seed_ver="0.9.4"
+    local target_seed_ver="1.1.1"
     local stamp_dir="${CONFIG_DIR}/kushagra"
     local stamp_file="${stamp_dir}/desktop-seeded"
     if [ -e "${HOME}/Desktop/Files.desktop" ] && grep -q '^Icon=system-file-manager$' "${HOME}/Desktop/Files.desktop" 2>/dev/null; then
@@ -504,6 +508,18 @@ apply_mica_theme() {
     fi
 
     ini_set "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "${theme}"
+
+    # Synchronize GG27 Panel Colorizer presets (Dark/Light glass chrome) and Golden Gate wallpaper
+    if [ -x "${LIQUID_GLASS_BIN}" ]; then
+        KUSHAGRA_SKEL_PRESETS_DIR="${SKEL_PRESETS_DIR}" "${LIQUID_GLASS_BIN}" --sync-theme >/dev/null 2>&1 || true
+    fi
+    if [ -z "${WALLPAPER_ARG:-}" ]; then
+        local cur_wp
+        cur_wp="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
+        if [ "${cur_wp}" = "goldengate" ] || [ -z "${cur_wp}" ]; then
+            apply_wallpaper "goldengate" >/dev/null 2>&1 || true
+        fi
+    fi
 }
 
 read_state_json_field() {
@@ -839,12 +855,12 @@ if [ -n "${MODE_ARG}" ]; then
     apply_layout_mode "${MODE_ARG}"
 fi
 
-if [ -n "${WALLPAPER_ARG}" ]; then
-    apply_wallpaper "${WALLPAPER_ARG}"
-fi
-
 if [ -n "${MICA_ARG}" ]; then
     apply_mica_theme "${MICA_ARG}"
+fi
+
+if [ -n "${WALLPAPER_ARG}" ]; then
+    apply_wallpaper "${WALLPAPER_ARG}"
 fi
 
 # Persist synchronized state snapshot
