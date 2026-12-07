@@ -17,21 +17,26 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
+import concurrent.futures
 
-# Enforce Breeze-compatible Qt Quick Controls 2 desktop style (never Union).
+# Enforce Breeze-compatible Qt Quick Controls 2 desktop style (never Union) and precompiled QML bytecode cache.
 os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
 
 CONTROL_CENTER_DIR = Path(__file__).resolve().parent
 MAIN_QML_PATH = CONTROL_CENTER_DIR / "Main.qml"
+RCC_PATH = CONTROL_CENTER_DIR / "control-center.rcc"
+UI_MODULE_DIR = CONTROL_CENTER_DIR.parent / "ui"
 DEFAULT_ICON_PATH = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
 DEFAULT_DESKTOP_PATH = Path("/usr/share/applications/kushagra-control-center.desktop")
 DEFAULT_LAUNCHER_PATH = Path("/usr/bin/kushagra-control-center")
 QML_IMPORT_PATHS = ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml")
 
 VALID_UI_MODES = ("mac-glass", "windows-11")
-VALID_WALLPAPERS = ("goldengate", "aurora", "sunrise", "forest", "silver")
+VALID_WALLPAPERS = ("spatial", "aurora", "sunrise", "forest", "silver")
 VALID_MICA_THEMES = ("light", "dark")
 VALID_GLASS_TINTS = ("tinted", "clear")
+VALID_GLASS_TIERS = ("auto", "tier1", "tier2", "tier3")
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -58,6 +63,7 @@ try:
     from PyQt6.QtCore import (  # type: ignore[import-not-found]
         QCoreApplication,
         QObject,
+        QResource,
         QThread,
         QTimer,
         QUrl,
@@ -76,6 +82,11 @@ try:
 except ImportError:
     _pyqt_sip = None
     HAS_PYQT6 = False
+
+    class QResource:  # type: ignore[no-redef]
+        @staticmethod
+        def registerResource(_path: str) -> bool:
+            return False
 
     class QObject:  # type: ignore[no-redef]
         def __init__(self, parent: Any = None) -> None:
@@ -216,8 +227,14 @@ def resolve_icon_path() -> Path:
     return fallback if fallback.is_file() else DEFAULT_ICON_PATH
 
 
+_WORKER_TLS = threading.local()
+
+
 def _current_async_worker() -> Any:
-    """Return active AsyncTaskWorker if running inside one, else None."""
+    """Return active AsyncTaskWorker if running inside one (or its child pool), else None."""
+    tls_worker = getattr(_WORKER_TLS, "worker", None)
+    if tls_worker is not None:
+        return tls_worker
     if not HAS_PYQT6:
         return None
     try:
@@ -375,30 +392,32 @@ def read_appearance_prefs() -> dict[str, str]:
     """Read persisted UI appearance preferences from ~/.config/kushagra/ui-appearance.conf."""
     pref_path = get_config_dir() / "kushagra" / "ui-appearance.conf"
     return {
-        "wallpaper": ini_get(pref_path, "Appearance", "Wallpaper", "goldengate"),
+        "wallpaper": ini_get(pref_path, "Appearance", "Wallpaper", "spatial"),
         "glass_tint": ini_get(pref_path, "Appearance", "GlassTint", "tinted"),
+        "glass_tier": ini_get(pref_path, "Glass", "TierMode", "auto"),
         "mica_theme": ini_get(pref_path, "Appearance", "MicaTheme", ""),
+        "circadian": ini_get(pref_path, "Appearance", "CircadianSchedule", "false"),
         "ui_mode": ini_get(pref_path, "Appearance", "UiMode", ""),
         "language": ini_get(pref_path, "Appearance", "Language", ""),
+        "sound_muted": ini_get(pref_path, "Sound", "Muted", ""),
     }
 
 
-def write_appearance_pref(key: str, value: str) -> None:
+def write_appearance_pref(key: str, value: str, group: str = "Appearance") -> None:
     """Persist UI appearance selection cleanly in ~/.config/kushagra/ui-appearance.conf."""
     pref_path = get_config_dir() / "kushagra" / "ui-appearance.conf"
-    ini_set(pref_path, "Appearance", key, value)
+    ini_set(pref_path, group, key, value)
 
 
 def find_wallpaper_asset(name: str) -> Path | None:
     """Locate a Kushagra wallpaper image or Plasma wallpaper bundle on disk."""
     clean = name.strip().lower()
-    cap = {"goldengate": "GoldenGate"}.get(clean, clean.capitalize())
-    candidates = [
-        Path(f"/usr/share/wallpapers/Kushagra{cap}"),
-        Path(f"/usr/share/wallpapers/kushagra-{clean}"),
-        Path(f"/usr/share/wallpapers/Kushagra-{cap}"),
-        Path(f"/usr/share/wallpapers/{cap}"),
-    ]
+    if clean in ("spatial", "kushagraspatial", "goldengate"):
+        cap_names = ["KushagraSpatial", "kushagra-spatial"]
+    else:
+        cap = clean.capitalize()
+        cap_names = [f"Kushagra{cap}", f"kushagra-{clean}", f"Kushagra-{cap}", cap]
+    candidates = [Path("/usr/share/wallpapers") / item for item in cap_names]
     for base in (
         Path(os.environ["KUSHAGRA_WALLPAPER_DIR"]) if os.environ.get("KUSHAGRA_WALLPAPER_DIR") else None,
         Path("/usr/share/kushagra-os/wallpapers"),
@@ -408,8 +427,9 @@ def find_wallpaper_asset(name: str) -> Path | None:
     ):
         if base is None:
             continue
-        candidates.extend([base / f"Kushagra{cap}", base / f"kushagra-{clean}"])
-        for prefix in (f"kushagra-{clean}", f"Kushagra{cap}", clean):
+        for item in cap_names:
+            candidates.append(base / item)
+        for prefix in cap_names + [clean]:
             for ext in (".png", ".jpg", ".jpeg", ".webp", ".svg"):
                 candidates.append(base / f"{prefix}{ext}")
     for cand in candidates:
@@ -461,6 +481,9 @@ def probe_ui_status() -> dict[str, Any]:
     glass_enabled = True
     glass_backend = "stock-blur-fallback"
     glass_tint = prefs.get("glass_tint") if prefs.get("glass_tint") in VALID_GLASS_TINTS else "tinted"
+    glass_tier_mode = prefs.get("glass_tier") if prefs.get("glass_tier") in VALID_GLASS_TIERS else "auto"
+    glass_tier = "tier2"
+    glass_tier_label = "Tier 2 · Balanced Blur"
     reduce_transparency = False
     glass_high_contrast: bool | None = None
     glass_color_scheme = ""
@@ -473,6 +496,14 @@ def probe_ui_status() -> dict[str, Any]:
             raw_tint = str(gdata.get("tint") or "").lower()
             if raw_tint in VALID_GLASS_TINTS:
                 glass_tint = raw_tint
+            raw_tier_mode = str(gdata.get("tier_mode") or "").lower()
+            if raw_tier_mode in VALID_GLASS_TIERS:
+                glass_tier_mode = raw_tier_mode
+            raw_active_tier = str(gdata.get("active_tier") or "").lower()
+            if raw_active_tier in ("tier1", "tier2", "tier3"):
+                glass_tier = raw_active_tier
+            if gdata.get("tier_label"):
+                glass_tier_label = str(gdata.get("tier_label"))
             if "reduce_transparency" in gdata:
                 reduce_transparency = bool(gdata.get("reduce_transparency"))
             if "high_contrast" in gdata:
@@ -496,11 +527,20 @@ def probe_ui_status() -> dict[str, Any]:
                 color_scheme = str(cs)
 
     if not color_scheme and Path("/etc/xdg/kdeglobals").is_file():
-        color_scheme = ini_get(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraGoldenGateDark")
+        color_scheme = ini_get(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraLight")
 
     mica_theme = prefs.get("mica_theme") or (
         "light" if "light" in color_scheme.lower() else "dark"
     )
+    circadian_schedule = str(prefs.get("circadian") or "").lower() in ("true", "1", "yes", "on")
+
+    notify_muted_raw = ini_get(cfg / "plasmanotifyrc", "DoNotDisturb", "NotificationSoundsMuted", "").lower()
+    if notify_muted_raw in ("true", "1", "yes", "on"):
+        sound_muted = True
+    elif notify_muted_raw in ("false", "0", "no", "off"):
+        sound_muted = False
+    else:
+        sound_muted = str(prefs.get("sound_muted") or "").lower() in ("true", "1", "yes", "on")
 
     baloo_idx = ini_get(cfg / "baloofilerc", "Basic Settings", "Indexing-Enabled", "true").lower()
     anim_factor = ini_get(cfg / "kwinrc", "KDE", "AnimationDurationFactor", "") or ini_get(
@@ -526,9 +566,13 @@ def probe_ui_status() -> dict[str, Any]:
 
     return {
         "mode": mode,
-        "wallpaper": prefs.get("wallpaper") or "goldengate",
-        "mica_theme": mica_theme if mica_theme in VALID_MICA_THEMES else "dark",
+        "wallpaper": prefs.get("wallpaper") or "spatial",
+        "mica_theme": mica_theme if mica_theme in VALID_MICA_THEMES else "light",
+        "circadian_schedule": circadian_schedule,
         "glass_tint": glass_tint,
+        "glass_tier": glass_tier,
+        "glass_tier_mode": glass_tier_mode,
+        "glass_tier_label": glass_tier_label,
         "liquid_glass_level": liquid_glass_level,
         "glass_enabled": glass_enabled,
         "glass_backend": glass_backend,
@@ -537,9 +581,10 @@ def probe_ui_status() -> dict[str, Any]:
         "magnifier_enabled": magnifier_enabled,
         "screen_reader_enabled": screen_reader_enabled,
         "low_ram_mode": low_ram_mode,
-        "color_scheme": color_scheme or "KushagraGoldenGateDark",
+        "sound_muted": sound_muted,
+        "color_scheme": color_scheme or "KushagraLight",
         "ui_mode_cli_available": bool(ui_mode_bin and Path(ui_mode_bin).is_file()),
-        "summary": f"Mode: {mode} · Mica: {mica_theme} · Glass: {'Off' if not glass_enabled else 'On'}",
+        "summary": f"Mode: {mode} · Theme: {mica_theme} · Glass: {glass_tier}",
     }
 
 
@@ -641,8 +686,28 @@ def build_recommended_profile(
     ram_gib = float(kai_data.get("ram_gib") or 0.0)
     vram_gib = float(kai_data.get("vram_gib") or 0.0)
     tier = int(kai_data.get("tier") or 1)
+    tier_name = str(kai_data.get("tier_name") or "")
     vulkan_ok = bool(kai_data.get("vulkan_available", str(kai_data.get("backend", "")).lower() == "vulkan"))
     sw_gpu = bool(ginfo.get("software_renderer", False))
+
+    if tier_name == "probing":
+        ram_txt = f"{ram_gib:.1f} GiB RAM · " if ram_gib > 0.0 else ""
+        return {
+            "profile_id": "probing",
+            "tier": tier,
+            "ram_gib": ram_gib,
+            "vram_gib": vram_gib,
+            "software_renderer": sw_gpu,
+            "low_ram_mode": False,
+            "glass_enabled": True,
+            "glass_tint": "tinted",
+            "reduce_transparency": False,
+            "unload_model": False,
+            "title_en": "Detecting hardware profile...",
+            "title_hi": "हार्डवेयर प्रोफ़ाइल जांची जा रही है...",
+            "summary_en": f"{ram_txt}Checking GPU, VRAM & K-AI runtime tier...",
+            "summary_hi": f"{ram_txt}GPU, VRAM और Ai साथी टियर जांचा जा रहा है...",
+        }
 
     if sw_gpu or (0.0 < ram_gib < 3.5) or (not vulkan_ok and 0.0 < ram_gib <= 4.5):
         return {
@@ -956,11 +1021,35 @@ def probe_bootc_status() -> dict[str, Any]:
                 staged_img = ((staged.get("image") or {}).get("image") or {}).get("image")
                 staged_update = str(staged_img or "Staged deployment ready")
         else:
-            rc_t, out_t, _ = run_cmd([bootc_bin, "status"], timeout=6.0)
-            if rc_t == 0 and out_t.strip():
-                booted_image = out_t.splitlines()[0].strip()
-            elif err:
-                booted_image = err.splitlines()[0].strip()
+            # bootc status requires root on Fedora 45; fall back to unprivileged rpm-ostree status --json
+            ro_bin = resolve_tool("rpm-ostree", ("bin",))
+            ro_ok = False
+            if ro_bin:
+                rc_r, rdata, _ = run_json_cmd([ro_bin, "status", "--json"], timeout=6.0)
+                if rc_r == 0 and isinstance(rdata, dict):
+                    deps = rdata.get("deployments") or []
+                    b_dep = next((d for d in deps if d.get("booted")), None)
+                    if b_dep:
+                        ro_ok = True
+                        ref = str(b_dep.get("container-image-reference") or "")
+                        if ":" in ref and ref.startswith("ostree-image"):
+                            ref = ref.split(":", 2)[-1].lstrip("/")
+                        booted_image = ref or booted_image
+                        booted_version = str(b_dep.get("version") or booted_version)
+                        dig = str(b_dep.get("base-commit-meta", {}).get("ostree.manifest-digest") or b_dep.get("checksum") or "")
+                        if dig:
+                            booted_digest = dig[:24]
+                        staged_dep = next((d for d in deps if d.get("staged")), None)
+                        if staged_dep:
+                            staged_update = str(staged_dep.get("version") or "Staged deployment ready")
+            if not ro_ok:
+                rc_t, out_t, _ = run_cmd([bootc_bin, "status"], timeout=6.0)
+                if rc_t == 0 and out_t.strip():
+                    booted_image = out_t.splitlines()[0].strip()
+                elif err and "root privilege" in err.lower():
+                    booted_image = f"{os_name} {os_version} (admin auth required for live bootc write status)"
+                elif err:
+                    booted_image = err.splitlines()[0].strip()
 
     windows_detected = False
     windows_bootnum = "none"
@@ -1068,8 +1157,13 @@ def collect_cli_readiness() -> dict[str, Any]:
                 app = QGuiApplication([sys.argv[0]])
                 created_app = True
             engine = QQmlApplicationEngine()
-            for import_path in QML_IMPORT_PATHS:
-                engine.addImportPath(import_path)
+            for import_path in (
+                *QML_IMPORT_PATHS,
+                str(UI_MODULE_DIR),
+                str(CONTROL_CENTER_DIR.parent),
+            ):
+                if os.path.isdir(import_path):
+                    engine.addImportPath(import_path)
             comp = QQmlComponent(engine, QUrl.fromLocalFile(str(MAIN_QML_PATH)))
             if comp.isError():
                 qml_valid = False
@@ -1200,11 +1294,62 @@ class KushagraControlBackend(QObject):
         self._workers: list[AsyncTaskWorker] = []
         self._shutting_down = False
 
+        cfg_dir = get_config_dir()
+        prefs = read_appearance_prefs()
+        init_mode = prefs.get("ui_mode") or ""
+        if init_mode not in VALID_UI_MODES:
+            mf = cfg_dir / "kushagra" / "ui-mode"
+            if mf.is_file():
+                raw_m = mf.read_text(encoding="utf-8", errors="ignore").strip().lower()
+                if raw_m in VALID_UI_MODES:
+                    init_mode = raw_m
+        if init_mode not in VALID_UI_MODES:
+            sj = cfg_dir / "kushagra-ui-mode.json"
+            if sj.is_file():
+                try:
+                    raw_m = str(json.loads(sj.read_text(encoding="utf-8", errors="ignore")).get("mode", "")).lower()
+                    if raw_m in VALID_UI_MODES:
+                        init_mode = raw_m
+                except Exception:
+                    pass
+        if init_mode not in VALID_UI_MODES:
+            init_mode = "probing"
+
+        init_scheme = ini_get(cfg_dir / "kdeglobals", "General", "ColorScheme", "") or "KushagraLight"
+        init_mica = prefs.get("mica_theme") or ("light" if "light" in init_scheme.lower() else "dark")
+        if init_mica not in VALID_MICA_THEMES:
+            init_mica = "light"
+        init_tint = prefs.get("glass_tint") if prefs.get("glass_tint") in VALID_GLASS_TINTS else "tinted"
+        init_tier_mode = prefs.get("glass_tier") if prefs.get("glass_tier") in VALID_GLASS_TIERS else "auto"
+        init_circadian = str(prefs.get("circadian") or "").lower() in ("true", "1", "yes", "on")
+        init_sound_muted = ini_get(cfg_dir / "plasmanotifyrc", "DoNotDisturb", "NotificationSoundsMuted", "").lower() in ("true", "1", "yes", "on")
+        init_lg = 50
+        lg_file = cfg_dir / "kushagra" / "liquid-glass-level"
+        if lg_file.is_file():
+            try:
+                init_lg = max(0, min(100, int(lg_file.read_text(encoding="utf-8", errors="ignore").strip())))
+            except Exception:
+                init_lg = 50
+
+        init_ram = 0.0
+        try:
+            for ln in Path("/proc/meminfo").read_text(encoding="utf-8", errors="ignore").splitlines():
+                if ln.startswith("MemTotal:"):
+                    init_ram = round(int(ln.split()[1]) / (1024 * 1024), 1)
+                    break
+        except Exception:
+            pass
+
         self._ui_status: dict[str, Any] = {
-            "mode": "unknown",
-            "wallpaper": "goldengate",
-            "mica_theme": "dark",
-            "glass_tint": "tinted",
+            "mode": init_mode,
+            "wallpaper": prefs.get("wallpaper") or "spatial",
+            "mica_theme": init_mica,
+            "circadian_schedule": init_circadian,
+            "glass_tint": init_tint,
+            "glass_tier": "tier2",
+            "glass_tier_mode": init_tier_mode,
+            "glass_tier_label": "Tier 2 · Balanced Blur",
+            "liquid_glass_level": init_lg,
             "glass_enabled": True,
             "glass_backend": "stock-blur-fallback",
             "reduce_transparency": False,
@@ -1212,12 +1357,14 @@ class KushagraControlBackend(QObject):
             "magnifier_enabled": False,
             "screen_reader_enabled": False,
             "low_ram_mode": False,
+            "sound_muted": init_sound_muted,
+            "color_scheme": init_scheme,
             "summary": "Probing desktop style...",
         }
         self._kai_status: dict[str, Any] = {
             "tier": 1,
             "tier_name": "probing",
-            "ram_gib": 0.0,
+            "ram_gib": init_ram,
             "vram_gib": 0.0,
             "local_enabled": False,
             "recommended_model": "Probing...",
@@ -1470,6 +1617,10 @@ class KushagraControlBackend(QObject):
         ]
         for worker in workers:
             try:
+                worker.taskDone.disconnect()
+            except Exception:
+                pass
+            try:
                 worker.cancel()
             except Exception:
                 pass
@@ -1547,12 +1698,31 @@ class KushagraControlBackend(QObject):
             return bool(worker is not None and worker.isInterruptionRequested())
 
         def _work() -> dict[str, Any]:
+            parent_worker = _current_async_worker()
             results: dict[str, Any] = {}
-            for key, probe_fn in probes:
-                if _is_cancelled():
-                    return {"_cancelled": True}
-                results[key] = probe_fn()
-            return results
+
+            def _run_probe(probe_fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+                _WORKER_TLS.worker = parent_worker
+                try:
+                    return probe_fn()
+                finally:
+                    _WORKER_TLS.worker = None
+
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=len(probes))
+            try:
+                futs = {pool.submit(_run_probe, probe_fn): key for key, probe_fn in probes}
+                pending = set(futs.keys())
+                while pending:
+                    if _is_cancelled():
+                        return {"_cancelled": True}
+                    done, pending = concurrent.futures.wait(
+                        pending, timeout=0.05, return_when=concurrent.futures.FIRST_COMPLETED
+                    )
+                    for fut in done:
+                        results[futs[fut]] = fut.result()
+                return results
+            finally:
+                pool.shutdown(wait=not _is_cancelled(), cancel_futures=True)
 
         def _done(payload: dict[str, Any]) -> None:
             if self._shutting_down or payload.get("cancelled"):
@@ -1637,8 +1807,10 @@ class KushagraControlBackend(QObject):
     @pyqtSlot(str)
     def setWallpaper(self, name: str) -> None:
         clean = name.strip().lower()
+        if clean == "goldengate":
+            clean = "spatial"
         if clean not in VALID_WALLPAPERS:
-            self._set_status("fail", f"Unknown wallpaper '{name}' (expected goldengate, aurora, sunrise, forest, or silver)")
+            self._set_status("fail", f"Unknown wallpaper '{name}' (expected spatial, aurora, sunrise, forest, or silver)")
             return
 
         def _work() -> dict[str, Any]:
@@ -1694,15 +1866,22 @@ class KushagraControlBackend(QObject):
 
         def _work() -> dict[str, Any]:
             cfg = get_config_dir()
-            scheme = "KushagraGoldenGateLight" if clean == "light" else "KushagraGoldenGateDark"
-            if Path("/usr/share/icons/KushagraSpatial").is_dir():
-                icon_theme = "KushagraSpatial"
+            scheme = "KushagraLight" if clean == "light" else "KushagraDeep"
+            user_data = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share")))
+            has_spatial = Path("/usr/share/icons/KushagraSpatial").is_dir() or (user_data / "icons/KushagraSpatial").is_dir()
+            has_spatial_light = Path("/usr/share/icons/KushagraSpatialLight").is_dir() or (user_data / "icons/KushagraSpatialLight").is_dir()
+            if clean == "light":
+                if has_spatial_light:
+                    icon_theme = "KushagraSpatialLight"
+                elif has_spatial:
+                    icon_theme = "KushagraSpatial"
+                else:
+                    icon_theme = "Papirus-Light" if Path("/usr/share/icons/Papirus-Light").is_dir() else "breeze"
             else:
-                icon_theme = (
-                    ("Papirus-Light" if Path("/usr/share/icons/Papirus-Light").is_dir() else "breeze")
-                    if clean == "light"
-                    else ("Papirus-Dark" if Path("/usr/share/icons/Papirus-Dark").is_dir() else "breeze-dark")
-                )
+                if has_spatial:
+                    icon_theme = "KushagraSpatial"
+                else:
+                    icon_theme = "Papirus-Dark" if Path("/usr/share/icons/Papirus-Dark").is_dir() else "breeze-dark"
             lnf = "org.kde.breeze.desktop" if clean == "light" else "org.kde.breezedark.desktop"
             logs: list[str] = []
 
@@ -1718,6 +1897,8 @@ class KushagraControlBackend(QObject):
                 ini_set(cfg / "kdeglobals", "General", "ColorScheme", scheme)
                 ini_set(cfg / "kdeglobals", "Icons", "Theme", icon_theme)
                 ini_set(cfg / "kdeglobals", "KDE", "LookAndFeelPackage", lnf)
+                ini_set(cfg / "kwinrc", "org.kde.kdecoration2", "library", "org.kushagra.decoration")
+                ini_set(cfg / "kwinrc", "org.kde.kdecoration2", "theme", "kushagra")
                 gsettings_bin = resolve_tool("gsettings", ("bin",))
                 if gsettings_bin:
                     run_cmd(
@@ -1732,12 +1913,139 @@ class KushagraControlBackend(QObject):
             return {
                 "ok": True,
                 "level": "pass",
-                "summary": f"Mica theme set to {clean.capitalize()} ({refreshed.get('color_scheme', scheme)})",
+                "summary": f"Kushagra theme set to {clean.capitalize()} ({refreshed.get('color_scheme', scheme)})",
                 "detail": "\n".join(l for l in logs if l) or f"Applied {scheme} and icon theme {icon_theme}",
                 "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
             }
 
-        self._run_async(f"Switching Mica theme to {clean}...", _work, lambda p: self._handle_action_payload("setMicaTheme", p))
+        self._run_async(f"Switching theme to {clean}...", _work, lambda p: self._handle_action_payload("setMicaTheme", p))
+
+    @pyqtSlot(bool)
+    def setCircadianSchedule(self, enabled: bool) -> None:
+        clean = bool(enabled)
+
+        def _work() -> dict[str, Any]:
+            write_appearance_pref("CircadianSchedule", "true" if clean else "false")
+            write_appearance_pref("CircadianLightStart", "07:00")
+            write_appearance_pref("CircadianDeepStart", "19:00")
+            target_polar = ""
+            if clean:
+                hour = time.localtime().tm_hour
+                target_polar = "light" if 7 <= hour < 19 else "dark"
+                ui_mode_bin = resolve_tool("kushagra-ui-mode", ("bin",))
+                if ui_mode_bin and has_ui_mode_subcommand(ui_mode_bin, "theme"):
+                    run_cmd([ui_mode_bin, "theme", target_polar], timeout=10.0)
+                else:
+                    cfg = get_config_dir()
+                    scheme = "KushagraLight" if target_polar == "light" else "KushagraDeep"
+                    ini_set(cfg / "kdeglobals", "General", "ColorScheme", scheme)
+                    reconfigure_kwin()
+                write_appearance_pref("MicaTheme", target_polar)
+            refreshed = probe_ui_status()
+            summary = (
+                f"Circadian Light/Deep schedule ENABLED (07:00 Light / 19:00 Deep · active: {target_polar})"
+                if clean
+                else "Circadian Light/Deep schedule DISABLED (manual theme control)"
+            )
+            return {
+                "ok": True,
+                "level": "pass",
+                "summary": summary,
+                "detail": summary,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(
+            "Updating Circadian Light/Deep schedule...",
+            _work,
+            lambda p: self._handle_action_payload("setCircadianSchedule", p),
+        )
+
+    @pyqtSlot(str)
+    def setGlassTier(self, tier: str) -> None:
+        clean = tier.strip().lower()
+        alias = {"1": "tier1", "2": "tier2", "3": "tier3"}.get(clean, clean)
+        if alias not in VALID_GLASS_TIERS:
+            self._set_status("fail", f"Invalid glass tier '{tier}' (expected auto, tier1, tier2, or tier3)")
+            return
+
+        def _work() -> dict[str, Any]:
+            cfg = get_config_dir()
+            glass_bin = resolve_tool("kushagra-glass-toggle", ("bin",))
+            rc = 0
+            detail = ""
+            supports_tier = False
+            if glass_bin and Path(glass_bin).is_file():
+                rc_h, out_h, err_h = run_cmd([glass_bin, "--help"], timeout=3.0)
+                if rc_h in (0, 1, 2) and "--tier" in (out_h + "\n" + err_h):
+                    supports_tier = True
+            if glass_bin and supports_tier:
+                rc, out, err = run_cmd([glass_bin, "--tier", alias, "--json"], timeout=8.0)
+                detail = strip_ansi((out + "\n" + err).strip())
+            else:
+                write_appearance_pref("TierMode", alias, group="Glass")
+                eff_tier = "tier2" if alias == "auto" else alias
+                write_appearance_pref("ActiveTier", eff_tier, group="Glass")
+                if eff_tier == "tier3":
+                    ini_set(cfg / "kwinrc", "Plugins", "glassEnabled", "false")
+                    ini_set(cfg / "kwinrc", "Plugins", "blurEnabled", "false")
+                else:
+                    ini_set(cfg / "kwinrc", "Plugins", "glassEnabled", "true")
+                    ini_set(cfg / "kwinrc", "Effect-blurplus", "BlurStrength", "14" if eff_tier == "tier1" else "12")
+                reconfigure_kwin()
+                detail = f"Saved Glass TierMode={alias} (active={eff_tier})"
+
+            refreshed = probe_ui_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"Glass Tier set to {alias.upper()}",
+                "detail": detail,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(
+            f"Applying Glass {alias.upper()}...",
+            _work,
+            lambda p: self._handle_action_payload("setGlassTier", p),
+        )
+
+    @pyqtSlot(bool)
+    def setSoundMuted(self, muted: bool) -> None:
+        clean = bool(muted)
+
+        def _work() -> dict[str, Any]:
+            cfg = get_config_dir()
+            ini_set(cfg / "plasmanotifyrc", "DoNotDisturb", "NotificationSoundsMuted", "true" if clean else "false")
+            ini_set(cfg / "plasmanotifyrc", "Sounds", "Theme", "kushagra")
+            write_appearance_pref("Muted", "true" if clean else "false", group="Sound")
+
+            audio_detail = "Notification cues muted" if clean else "Notification cues unmuted"
+            wpctl_bin = resolve_tool("wpctl", ("bin",))
+            pactl_bin = resolve_tool("pactl", ("bin",))
+            if wpctl_bin:
+                rc_a, _, _ = run_cmd([wpctl_bin, "set-mute", "@DEFAULT_AUDIO_SINK@", "1" if clean else "0"], timeout=3.0)
+                if rc_a == 0:
+                    audio_detail += " + PipeWire default sink updated"
+            elif pactl_bin:
+                rc_a, _, _ = run_cmd([pactl_bin, "set-sink-mute", "@DEFAULT_SINK@", "1" if clean else "0"], timeout=3.0)
+                if rc_a == 0:
+                    audio_detail += " + PulseAudio default sink updated"
+
+            refreshed = probe_ui_status()
+            return {
+                "ok": True,
+                "level": "pass",
+                "summary": f"System & Notification Sound {'MUTED' if clean else 'UNMUTED'}",
+                "detail": audio_detail,
+                "after_emit": lambda: self._apply_probe_result("_ui_status", self.uiStatusChanged, refreshed),
+            }
+
+        self._run_async(
+            "Updating system sound mute...",
+            _work,
+            lambda p: self._handle_action_payload("setSoundMuted", p),
+        )
 
     @pyqtSlot(str)
     def setGlassTint(self, tint: str) -> None:
@@ -2508,13 +2816,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     os.environ["QT_QUICK_CONTROLS_STYLE"] = "org.kde.desktop"
+    os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
 
     app = QGuiApplication(sys.argv)
     app.setApplicationName("Kushagra Control Center")
     app.setOrganizationName("Kushagra OS")
     app.setDesktopFileName("kushagra-control-center")
 
-    base_font = QFont("sans-serif")
+    base_font = QFont("Inter", 10)
     app.setFont(base_font)
 
     icon_path = resolve_icon_path()
@@ -2525,10 +2834,17 @@ def main(argv: list[str] | None = None) -> int:
     _install_signal_handlers(app)
 
     engine = QQmlApplicationEngine()
-    for import_path in QML_IMPORT_PATHS:
-        engine.addImportPath(import_path)
+    for import_path in (
+        *QML_IMPORT_PATHS,
+        "qrc:/kushagra-os/ui",
+        "qrc:/kushagra-os",
+        str(UI_MODULE_DIR),
+        str(CONTROL_CENTER_DIR.parent),
+    ):
+        if import_path.startswith("qrc:") or os.path.isdir(import_path):
+            engine.addImportPath(import_path)
 
-    backend = KushagraControlBackend(parent=engine)
+    backend = KushagraControlBackend(parent=app)
     ctx = engine.rootContext()
     ctx.setContextProperty("controlBackend", backend)
     ctx.setContextProperty(
@@ -2536,7 +2852,12 @@ def main(argv: list[str] | None = None) -> int:
         QUrl.fromLocalFile(str(icon_path)) if icon_path.is_file() else "",
     )
 
-    engine.load(QUrl.fromLocalFile(str(MAIN_QML_PATH)))
+    loaded_from_rcc = False
+    if RCC_PATH.is_file() and QResource.registerResource(str(RCC_PATH)):
+        engine.load(QUrl("qrc:/kushagra-os/control-center/Main.qml"))
+        loaded_from_rcc = bool(engine.rootObjects())
+    if not loaded_from_rcc:
+        engine.load(QUrl.fromLocalFile(str(MAIN_QML_PATH)))
     if not engine.rootObjects():
         return 1
 
@@ -2552,6 +2873,7 @@ def main(argv: list[str] | None = None) -> int:
         return int(app.exec())
     finally:
         backend.shutdownWorkers()
+        del engine
         if _pyqt_sip is None or not _pyqt_sip.isdeleted(backend):
             backend.setParent(None)
 

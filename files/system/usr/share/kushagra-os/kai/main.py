@@ -40,6 +40,7 @@ from typing import Any
 
 from PyQt6.QtCore import (
     QObject,
+    QResource,
     QSize,
     QSocketNotifier,
     QThread,
@@ -51,6 +52,9 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
+
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
 
 try:
     from PyQt6 import sip as _pyqt_sip
@@ -131,7 +135,7 @@ def detect_ui_theme() -> tuple[bool, bool]:
 
     scheme = _read_ini_key(cfg / "kdeglobals", "General", "ColorScheme", "")
     if not scheme:
-        scheme = _read_ini_key(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraGoldenGateDark")
+        scheme = _read_ini_key(Path("/etc/xdg/kdeglobals"), "General", "ColorScheme", "KushagraLight")
 
     is_hc = ("hc" in scheme.lower()) or (
         _read_ini_key(cfg / "kdeglobals", "KDE", "contrast", "") == "7"
@@ -1857,6 +1861,7 @@ class KaiBackend(QObject):
         self._history: list[dict[str, str]] = []
         self._pending_cards: dict[str, dict[str, Any]] = {}
         self._active_workers: list[QThread] = []
+        self._shutting_down = False
         self._chat_worker: ChatWorker | None = None
         self._status_worker: StatusWorker | None = None
         self._voice_capture_worker: VoiceCaptureWorker | None = None
@@ -2109,18 +2114,52 @@ class KaiBackend(QObject):
         worker.finished.connect(worker.deleteLater)
 
     def shutdownWorkers(self) -> None:
-        """Stop timers and wait briefly for background QThreads before exit."""
+        """Stop timers, interrupt workers, and wait cleanly before exit."""
+        self._shutting_down = True
         self._poll_timer.stop()
         if self._is_worker_running(self._chat_worker):
             self._chat_worker.cancel()
         if self._is_worker_running(self._voice_capture_worker):
             self._voice_capture_worker.stop_capture()
-        for worker in list(self._active_workers):
+
+        workers = list(self._active_workers)
+        for worker in workers:
+            if _pyqt_sip is not None and _pyqt_sip.isdeleted(worker):
+                continue
+            try:
+                worker.requestInterruption()
+                if hasattr(worker, "cancel"):
+                    worker.cancel()
+                worker.quit()
+            except Exception:
+                pass
+
+        deadline = time.monotonic() + 0.6
+        for worker in workers:
             if self._is_worker_running(worker):
                 try:
-                    worker.wait(1200)
+                    rem_ms = max(50, int((deadline - time.monotonic()) * 1000))
+                    worker.wait(rem_ms)
                 except RuntimeError:
                     pass
+
+        for worker in workers:
+            if self._is_worker_running(worker):
+                try:
+                    worker.terminate()
+                    worker.wait(400)
+                except RuntimeError:
+                    pass
+
+        for worker in workers:
+            try:
+                if not self._is_worker_running(worker):
+                    if worker in self._active_workers:
+                        self._active_workers.remove(worker)
+                    worker.setParent(None)
+                    worker.deleteLater()
+            except Exception:
+                pass
 
     def _emit_message(
         self,
@@ -2992,21 +3031,34 @@ def main() -> int:
         ):
             return 0
 
-    os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+    os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
 
     app = QGuiApplication(sys.argv)
     app.setApplicationName("Ai साथी")
     app.setOrganizationName("Kushagra OS")
     app.setDesktopFileName("k-ai-drawer")
-    base_font = QFont("sans-serif")
+    base_font = QFont("Inter", 10)
     app.setFont(base_font)
     _install_signal_handlers(app)
 
     initial_hindi = (args.lang == "hi") if args.lang else read_persisted_hindi()
     engine = QQmlApplicationEngine()
-    backend = KaiBackend(preview_mode=args.preview, initial_hindi=initial_hindi, parent=engine)
-
     base_dir = Path(__file__).resolve().parent
+    rcc_path = base_dir / "kai.rcc"
+    for import_path in (
+        "/usr/lib64/qt6/qml",
+        "/usr/lib/qt6/qml",
+        "qrc:/kushagra-os/ui",
+        "qrc:/kushagra-os",
+        str(base_dir.parent / "ui"),
+        str(base_dir.parent),
+    ):
+        if import_path.startswith("qrc:") or os.path.isdir(import_path):
+            engine.addImportPath(import_path)
+
+    backend = KaiBackend(preview_mode=args.preview, initial_hindi=initial_hindi, parent=app)
+
     logo_path = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
     if not logo_path.exists():
         logo_path = base_dir.parent / "branding" / "logo-symbol.svg"
@@ -3019,7 +3071,12 @@ def main() -> int:
     ctx.setContextProperty("isPreviewMode", args.preview)
 
     qml_path = base_dir / "Main.qml"
-    engine.load(QUrl.fromLocalFile(str(qml_path)))
+    loaded_from_rcc = False
+    if rcc_path.is_file() and QResource.registerResource(str(rcc_path)):
+        engine.load(QUrl("qrc:/kushagra-os/kai/Main.qml"))
+        loaded_from_rcc = bool(engine.rootObjects())
+    if not loaded_from_rcc:
+        engine.load(QUrl.fromLocalFile(str(qml_path)))
     if not engine.rootObjects():
         return 1
 
@@ -3039,7 +3096,13 @@ def main() -> int:
             lambda: backend.apply_cli_launch(args.prompt, context_text, args.action),
         )
 
-    return app.exec()
+    try:
+        return int(app.exec())
+    finally:
+        backend.shutdownWorkers()
+        del engine
+        if _pyqt_sip is None or not _pyqt_sip.isdeleted(backend):
+            backend.setParent(None)
 
 
 if __name__ == "__main__":

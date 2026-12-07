@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - Safe Liquid Glass, Mica Opacity & Contrast Controller (Plasma 6.8.3 / KWin Wayland)
-# Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--tint tinted|clear]
-#        [--reduce-transparency on|off] [--high-contrast on|off] [--json] [--force] [--guard]
+# Kushagra OS - Liquid Glass 3-Tier GPU/VRAM Governor, Mica Opacity & Contrast Controller
+# Usage: kushagra-glass-toggle [on|off|auto|force-on|repair-rules|status]
+#        [--tier auto|tier1|tier2|tier3] [--tint tinted|clear]
+#        [--reduce-transparency on|off] [--high-contrast on|off]
+#        [--watch-ai] [--json] [--force] [--guard]
 
 BACKEND_FILE="${KUSHAGRA_GLASS_BACKEND_FILE:-/etc/kushagra-glass-backend}"
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
@@ -19,10 +21,18 @@ PREFS_FILE="${CONFIG_DIR}/kushagra-glass-prefs"
 APPEARANCE_CONF="${CONFIG_DIR}/kushagra/ui-appearance.conf"
 A11Y_STATE_FILE="${CONFIG_DIR}/kushagra/accessibility.conf"
 PREV_SCHEME_FILE="${STATE_DIR}/kushagra-prev-color-scheme"
+TIER_STATE_FILE="${STATE_DIR}/kushagra-glass-tier"
 GUARD_STATUS_FILE="${STATE_DIR}/kushagra-glass-guard.status"
+MEMINFO_FILE="${KUSHAGRA_MEMINFO_FILE:-/proc/meminfo}"
+SYS_DRM_DIR="${KUSHAGRA_SYS_DRM_DIR:-/sys/class/drm}"
+SYS_POWER_DIR="${KUSHAGRA_SYS_POWER_DIR:-/sys/class/power_supply}"
 
-BACKEND_NAME="stock-blur-fallback"
-BACKEND_PLUGIN=""
+LOW_RAM_THRESHOLD_KB=3670016 # 3.5 GiB in KiB
+VRAM_TIER1_MIN_MIB=4096      # >= 4 GiB VRAM required for Tier 1 (<= 4 GiB falls to Tier 2)
+
+BACKEND_NAME="kwin-effects-glass"
+BACKEND_PLUGIN="glass"
+BACKEND_PLUGIN_PATH=""
 
 load_backend_info() {
     if [ -f "${BACKEND_FILE}" ]; then
@@ -37,10 +47,14 @@ load_backend_info() {
                 val="$(printf '%s' "${val}" | xargs)"
                 case "${key}" in
                     backend) [ -n "${val}" ] && BACKEND_NAME="${val}" ;;
-                    plugin) BACKEND_PLUGIN="${val}" ;;
+                    plugin) [ -n "${val}" ] && BACKEND_PLUGIN="${val}" ;;
+                    plugin_path) BACKEND_PLUGIN_PATH="${val}" ;;
                 esac
             fi
         done < "${BACKEND_FILE}"
+    fi
+    if [ -z "${BACKEND_PLUGIN}" ] || [ "${BACKEND_PLUGIN}" = "blur" ]; then
+        BACKEND_PLUGIN="glass"
     fi
 }
 
@@ -87,7 +101,7 @@ if os.path.exists(path):
         cp.read_file(fp)
 if not cp.has_section(group):
     cp.add_section(group)
-cp.set(group, key, value)
+cp.set(group, key, value.replace("\\", "\\\\"))
 with open(path, "w", encoding="utf-8", newline="\n") as fp:
     cp.write(fp, space_around_delimiters=False)
 PYEOF
@@ -140,6 +154,44 @@ kwinrc_get() {
     ini_get "${KWINRC}" "$1" "$2" "${3:-}"
 }
 
+read_tier_pref() {
+    local tier_pref=""
+    if [ -f "${PREFS_FILE}" ]; then
+        tier_pref="$(ini_get "${PREFS_FILE}" "Glass" "TierMode" "")"
+    fi
+    tier_pref="$(printf '%s' "${tier_pref}" | tr '[:upper:]' '[:lower:]')"
+    case "${tier_pref}" in
+        auto|tier1|tier2|tier3) printf '%s' "${tier_pref}" ;;
+        *) printf 'auto' ;;
+    esac
+}
+
+read_active_tier() {
+    local active=""
+    if [ -f "${TIER_STATE_FILE}" ]; then
+        active="$(awk -F= '/^tier=/{print $2; exit}' "${TIER_STATE_FILE}" 2>/dev/null | tr -d '\r' || true)"
+    fi
+    if [ -z "${active}" ] && [ -f "${BACKEND_FILE}" ]; then
+        active="$(awk -F= '/^tier=/{print $2; exit}' "${BACKEND_FILE}" 2>/dev/null | tr -d '\r' || true)"
+    fi
+    if [ -z "${active}" ]; then
+        local glass_on pbr
+        glass_on="$(kwinrc_get "Plugins" "glassEnabled" "true")"
+        pbr="$(kwinrc_get "Effect-blurplus" "PhysicallyBasedRefraction" "true")"
+        if [ "${glass_on}" = "false" ]; then
+            active="tier3"
+        elif [ "${pbr}" = "false" ]; then
+            active="tier2"
+        else
+            active="tier1"
+        fi
+    fi
+    case "${active}" in
+        tier1|tier2|tier3) printf '%s' "${active}" ;;
+        *) printf 'tier2' ;;
+    esac
+}
+
 read_tint_pref() {
     local tint=""
     if [ -f "${PREFS_FILE}" ]; then
@@ -150,7 +202,7 @@ read_tint_pref() {
     fi
     if [ -z "${tint}" ]; then
         local contrast
-        contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "1.15")"
+        contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "1.14")"
         if [ "${contrast}" = "1.02" ] || [ "${contrast}" = "1.0" ] || [ "${contrast}" = "1" ]; then
             tint="clear"
         else
@@ -209,8 +261,30 @@ read_high_contrast_pref() {
     esac
 }
 
-has_dedicated_plugin() {
-    [ -n "${BACKEND_PLUGIN}" ] && [ "${BACKEND_PLUGIN}" != "blur" ] && [ "${BACKEND_NAME}" != "stock-blur-fallback" ]
+current_color_scheme() {
+    local scheme=""
+    scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
+    if [ -z "${scheme}" ] && [ -f "${SYSTEM_KDEGLOBALS}" ]; then
+        scheme="$(ini_get "${SYSTEM_KDEGLOBALS}" "General" "ColorScheme" "KushagraLight")"
+    fi
+    printf '%s' "${scheme:-KushagraLight}"
+}
+
+is_light_scheme() {
+    local scheme
+    scheme="$(current_color_scheme | tr '[:upper:]' '[:lower:]')"
+    [[ "${scheme}" == *light* ]]
+}
+
+find_qdbus() {
+    local candidate
+    for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
+        if [ -x "${candidate}" ] || command -v "${candidate}" >/dev/null 2>&1; then
+            printf '%s' "${candidate}"
+            return 0
+        fi
+    done
+    return 1
 }
 
 reconfigure_kwin() {
@@ -218,47 +292,382 @@ reconfigure_kwin() {
         return 0
     fi
     local qdbus_bin=""
-    local candidate
-    for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
-        if [ -x "${candidate}" ] || command -v "${candidate}" >/dev/null 2>&1; then
-            qdbus_bin="${candidate}"
-            break
-        fi
-    done
-
+    qdbus_bin="$(find_qdbus || true)"
     if [ -n "${qdbus_bin}" ]; then
         local -a prefix=()
         if command -v timeout >/dev/null 2>&1; then
             prefix=(timeout 2)
         fi
         "${prefix[@]}" "${qdbus_bin}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
-        if has_dedicated_plugin; then
+        "${prefix[@]}" "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.reconfigureEffect glass >/dev/null 2>&1 || true
+        if [ -n "${BACKEND_PLUGIN}" ] && [ "${BACKEND_PLUGIN}" != "glass" ] && [ "${BACKEND_PLUGIN}" != "blur" ]; then
             "${prefix[@]}" "${qdbus_bin}" org.kde.KWin /Effects org.kde.kwin.Effects.reconfigureEffect "${BACKEND_PLUGIN}" >/dev/null 2>&1 || true
         fi
     fi
 }
 
-apply_tint_settings() {
+detect_ram_kb() {
+    local kb=0
+    if [ -r "${MEMINFO_FILE}" ]; then
+        kb="$(awk '/^MemTotal:/ { print $2; exit }' "${MEMINFO_FILE}" 2>/dev/null || echo 0)"
+    fi
+    if ! [[ "${kb}" =~ ^[0-9]+$ ]]; then
+        kb=0
+    fi
+    printf '%s' "${kb}"
+}
+
+detect_sw_renderer() {
+    case "$(printf '%s' "${KUSHAGRA_SW_RENDER:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes) printf 'true'; return 0 ;;
+        0|false|no) printf 'false'; return 0 ;;
+    esac
+    case "$(printf '%s' "${LIBGL_ALWAYS_SOFTWARE:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes) printf 'true'; return 0 ;;
+    esac
+    if [[ "${MESA_LOADER_DRIVER_OVERRIDE:-}" =~ ^(llvmpipe|softpipe|lavapipe|swrast)$ ]]; then
+        printf 'true'
+        return 0
+    fi
+    if [ "${KWIN_COMPOSE:-}" = "Q" ]; then
+        printf 'true'
+        return 0
+    fi
+    if [ -f "${GUARD_STATUS_FILE}" ]; then
+        local guard_sw
+        guard_sw="$(awk -F= '/^software_renderer=/{print $2; exit}' "${GUARD_STATUS_FILE}" 2>/dev/null | tr -d '\r' || true)"
+        if [ "${guard_sw}" = "true" ]; then
+            printf 'true'
+            return 0
+        fi
+    fi
+    if command -v vulkaninfo >/dev/null 2>&1; then
+        local vk_out=""
+        vk_out="$(timeout 2 vulkaninfo --summary 2>/dev/null || true)"
+        if [ -n "${vk_out}" ]; then
+            if printf '%s\n' "${vk_out}" | grep -qE 'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE|VIRTUAL)_GPU'; then
+                printf 'false'
+                return 0
+            elif printf '%s\n' "${vk_out}" | grep -qiE 'PHYSICAL_DEVICE_TYPE_CPU|llvmpipe|lavapipe'; then
+                printf 'true'
+                return 0
+            fi
+        fi
+    fi
+    if [ -d "${SYS_DRM_DIR}" ]; then
+        local has_hw=0 has_virtio=0 has_sw=0 has_render=0 drv="" card_dir=""
+        shopt -s nullglob
+        for _ in "${SYS_DRM_DIR}"/renderD*; do
+            has_render=1
+            break
+        done
+        for card_dir in "${SYS_DRM_DIR}"/card[0-9]*; do
+            [ -d "${card_dir}/device" ] || continue
+            drv=""
+            if [ -f "${card_dir}/device/uevent" ]; then
+                drv="$(awk -F= '/^DRIVER=/{print $2; exit}' "${card_dir}/device/uevent" 2>/dev/null || true)"
+            fi
+            case "${drv}" in
+                i915|xe|amdgpu|radeon|nouveau|nvidia|panfrost|lima|etnaviv|msm|tegra|v3d|vc4) has_hw=1 ;;
+                virtio-pci|virtio_gpu|vmwgfx) has_virtio=1 ;;
+                bochs-drm|simple-framebuffer|efifb|vesafb|cirrus|mgag200|qxl|vkms|udl) has_sw=1 ;;
+            esac
+        done
+        shopt -u nullglob
+        if [ "${has_hw}" -eq 1 ]; then
+            printf 'false'
+            return 0
+        elif [ "${has_virtio}" -eq 1 ]; then
+            [ "${has_render}" -eq 1 ] && printf 'false' || printf 'true'
+            return 0
+        elif [ "${has_sw}" -eq 1 ]; then
+            printf 'true'
+            return 0
+        fi
+    fi
+    printf 'false'
+}
+
+detect_vram_mib() {
+    if [[ "${KUSHAGRA_VRAM_MIB:-}" =~ ^[0-9]+$ ]]; then
+        printf '%s' "${KUSHAGRA_VRAM_MIB}"
+        return 0
+    fi
+
+    local max_mib=0
+    if [ -d "${SYS_DRM_DIR}" ]; then
+        local fpath="" raw_bytes=0 mib=0
+        shopt -s nullglob
+        for fpath in "${SYS_DRM_DIR}"/card[0-9]*/device/mem_info_vram_total "${SYS_DRM_DIR}"/card[0-9]*/device/mem_info_lmem_total; do
+            [ -r "${fpath}" ] || continue
+            raw_bytes="$(tr -d '[:space:]' < "${fpath}" 2>/dev/null || echo 0)"
+            if [[ "${raw_bytes}" =~ ^[0-9]+$ ]] && [ "${raw_bytes}" -gt 0 ]; then
+                mib=$((raw_bytes / 1048576))
+                if [ "${mib}" -gt "${max_mib}" ]; then
+                    max_mib="${mib}"
+                fi
+            fi
+        done
+        shopt -u nullglob
+    fi
+
+    if [ "${max_mib}" -eq 0 ] && command -v nvidia-smi >/dev/null 2>&1; then
+        local nv_mib=0
+        nv_mib="$(timeout 2 nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk 'NR==1 && $1 ~ /^[0-9]+$/ {print $1}' || true)"
+        if [[ "${nv_mib}" =~ ^[0-9]+$ ]] && [ "${nv_mib}" -gt "${max_mib}" ]; then
+            max_mib="${nv_mib}"
+        fi
+    fi
+
+    printf '%s' "${max_mib}"
+}
+
+detect_display_max_height() {
+    if [[ "${KUSHAGRA_DISPLAY_HEIGHT:-}" =~ ^[0-9]+$ ]]; then
+        printf '%s' "${KUSHAGRA_DISPLAY_HEIGHT}"
+        return 0
+    fi
+
+    local max_h=0
+    if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v kscreen-doctor >/dev/null 2>&1; then
+        local ks_h=0
+        ks_h="$(timeout 2 kscreen-doctor -o 2>/dev/null | awk '
+            /\*/ {
+                for (i=1; i<=NF; i++) {
+                    if ($i ~ /^[0-9]+x[0-9]+/) {
+                        split($i, a, /[x@*]/);
+                        h = a[2] + 0;
+                        w = a[1] + 0;
+                        if (w >= 2560 && h < 1440) h = 1440;
+                        if (h > mh) mh = h;
+                    }
+                }
+            }
+            END { if (mh > 0) print mh }' || true)"
+        if [[ "${ks_h}" =~ ^[0-9]+$ ]] && [ "${ks_h}" -gt "${max_h}" ]; then
+            max_h="${ks_h}"
+        fi
+    fi
+
+    if [ "${max_h}" -eq 0 ] && [ -d "${SYS_DRM_DIR}" ]; then
+        local conn="" st="" mode_line="" w=0 h=0
+        shopt -s nullglob
+        for conn in "${SYS_DRM_DIR}"/card[0-9]*-*; do
+            [ -r "${conn}/status" ] && [ -r "${conn}/modes" ] || continue
+            st="$(tr -d '[:space:]' < "${conn}/status" 2>/dev/null || true)"
+            [ "${st}" = "connected" ] || continue
+            mode_line="$(head -n1 "${conn}/modes" 2>/dev/null || true)"
+            if [[ "${mode_line}" =~ ^([0-9]+)x([0-9]+) ]]; then
+                w="${BASH_REMATCH[1]}"
+                h="${BASH_REMATCH[2]}"
+                if [ "${w}" -ge 2560 ] && [ "${h}" -lt 1440 ]; then
+                    h=1440
+                fi
+                if [ "${h}" -gt "${max_h}" ]; then
+                    max_h="${h}"
+                fi
+            fi
+        done
+        shopt -u nullglob
+    fi
+
+    if [ "${max_h}" -eq 0 ]; then
+        max_h=1080
+    fi
+    printf '%s' "${max_h}"
+}
+
+detect_on_battery() {
+    case "$(printf '%s' "${KUSHAGRA_ON_BATTERY:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes) printf 'true'; return 0 ;;
+        0|false|no) printf 'false'; return 0 ;;
+    esac
+
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        local pp=""
+        pp="$(timeout 1 powerprofilesctl get 2>/dev/null | tr -d '[:space:]' || true)"
+        if [ "${pp}" = "power-saver" ]; then
+            printf 'true'
+            return 0
+        fi
+    fi
+
+    if [ -r /sys/firmware/acpi/platform_profile ]; then
+        local ap=""
+        ap="$(tr -d '[:space:]' < /sys/firmware/acpi/platform_profile 2>/dev/null || true)"
+        if [ "${ap}" = "low-power" ]; then
+            printf 'true'
+            return 0
+        fi
+    fi
+
+    if [ -d "${SYS_POWER_DIR}" ]; then
+        local ps="" ptype="" online="" bstatus="" has_mains_online=0 has_bat_discharging=0
+        shopt -s nullglob
+        for ps in "${SYS_POWER_DIR}"/*; do
+            [ -r "${ps}/type" ] || continue
+            ptype="$(tr -d '[:space:]' < "${ps}/type" 2>/dev/null || true)"
+            if [ "${ptype}" = "Mains" ] && [ -r "${ps}/online" ]; then
+                online="$(tr -d '[:space:]' < "${ps}/online" 2>/dev/null || echo 0)"
+                [ "${online}" = "1" ] && has_mains_online=1
+            elif [ "${ptype}" = "Battery" ] && [ -r "${ps}/status" ]; then
+                bstatus="$(tr -d '[:space:]' < "${ps}/status" 2>/dev/null || true)"
+                [ "${bstatus}" = "Discharging" ] && has_bat_discharging=1
+            fi
+        done
+        shopt -u nullglob
+        if [ "${has_mains_online}" -eq 0 ] && [ "${has_bat_discharging}" -eq 1 ]; then
+            printf 'true'
+            return 0
+        fi
+    fi
+    printf 'false'
+}
+
+detect_ai_engine_active() {
+    case "$(printf '%s' "${KUSHAGRA_AI_ACTIVE:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes) printf 'true'; return 0 ;;
+        0|false|no) printf 'false'; return 0 ;;
+    esac
+
+    if { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${XDG_RUNTIME_DIR:-}" ]; } && command -v systemctl >/dev/null 2>&1; then
+        if systemctl --user is-active --quiet k-ai-engine.service 2>/dev/null; then
+            printf 'true'
+            return 0
+        fi
+    fi
+    if command -v pgrep >/dev/null 2>&1; then
+        if pgrep -u "$(id -u)" -x llama-server >/dev/null 2>&1; then
+            printf 'true'
+            return 0
+        fi
+    fi
+    printf 'false'
+}
+
+tier_metadata() {
+    local tier="$1"
+    local max_h="${2:-1080}"
+    case "${tier}" in
+        tier1)
+            printf 'Full Refraction FP16|FP16|47.5'
+            ;;
+        tier2)
+            if [ "${max_h}" -ge 2160 ] 2>/dev/null; then
+                printf 'Balanced Frost RGBA8|RGBA8|94.9'
+            else
+                printf 'Balanced Frost RGBA8|RGBA8|23.7'
+            fi
+            ;;
+        tier3|*)
+            printf 'Crisp Mica Opaque|Opaque|0.0'
+            ;;
+    esac
+}
+
+sync_backend_tier_metadata() {
+    local tier="$1"
+    local tier_label="$2"
+    local precision="$3"
+    local vram_est="$4"
+    local reason="$5"
+
+    mkdir -p "${STATE_DIR}"
+    cat <<EOF > "${TIER_STATE_FILE}"
+tier=${tier}
+tier_label=${tier_label}
+precision=${precision}
+vram_budget_mib=${vram_est}
+reason=${reason}
+EOF
+
+    if [ -w "${BACKEND_FILE}" ] || { [ ! -e "${BACKEND_FILE}" ] && [ -w "$(dirname "${BACKEND_FILE}")" ]; }; then
+        mkdir -p "$(dirname "${BACKEND_FILE}")"
+        cat <<EOF > "${BACKEND_FILE}"
+backend=${BACKEND_NAME}
+plugin=${BACKEND_PLUGIN}
+plugin_path=${BACKEND_PLUGIN_PATH}
+tier=${tier}
+tier_label=${tier_label}
+precision=${precision}
+vram_budget_mib=${vram_est}
+EOF
+        chmod 0644 "${BACKEND_FILE}" 2>/dev/null || true
+    fi
+}
+
+apply_optical_settings() {
     local tint="$1"
+    local tier="$2"
     local blur_strength="12"
     local deco_blur="10"
     local dock_blur="12"
     local contrast="1.14"
     local brightness="0.98"
     local saturation="1.15"
+    local rim_specular="false"
+    local rim_specular_scale="10"
+    local rim_glow="true"
+    local glow_color="#38FFFFFF"
+    local pbr="true"
+    local refraction_strength="14"
+    local refraction_bevel="10"
+    local edge_lighting="true"
+    local edge_lighting_dock="true"
+    local blur_finetune="3"
+    local dock_finetune="3"
+
+    if is_light_scheme; then
+        # Light optical profile: inner specular highlight + reduced saturation (<= 1.05) + noise dithering 2
+        brightness="1.00"
+        saturation="1.04"
+        rim_specular="true"
+        rim_specular_scale="8"
+        rim_glow="false"
+        glow_color="#B8FFFFFF"
+    else
+        # Deep optical profile: Fresnel rim + moderate saturation (1.15) + noise dithering 2
+        brightness="0.98"
+        saturation="1.15"
+        rim_specular="false"
+        rim_specular_scale="10"
+        rim_glow="true"
+        glow_color="#38FFFFFF"
+    fi
 
     if [ "${tint}" = "clear" ]; then
         blur_strength="10"
         deco_blur="8"
         dock_blur="10"
         contrast="1.02"
-        brightness="1.0"
         saturation="1.02"
+    fi
+
+    if [ "${tier}" = "tier2" ]; then
+        # Balanced Frost RGBA8: preserve Dual Kawase frost without FP16 refraction offscreen churn
+        pbr="false"
+        refraction_strength="0"
+        refraction_bevel="0"
+        edge_lighting="false"
+        edge_lighting_dock="true"
+        blur_finetune="2"
+        dock_finetune="2"
+        deco_blur="8"
+        dock_blur="10"
+    elif [ "${tier}" = "tier3" ]; then
+        pbr="false"
+        refraction_strength="0"
+        refraction_bevel="0"
+        edge_lighting="false"
+        edge_lighting_dock="false"
+        blur_finetune="1"
+        dock_finetune="1"
     fi
 
     kwinrc_set "Effect-blurplus" "AutoTintAlpha" "false"
     kwinrc_set "Effect-blurplus" "BlurDecorations" "true"
     kwinrc_set "Effect-blurplus" "BlurDocks" "true"
+    kwinrc_set "Effect-blurplus" "BlurFinetune" "${blur_finetune}"
     kwinrc_set "Effect-blurplus" "BlurMatching" "true"
     kwinrc_set "Effect-blurplus" "BlurMenus" "true"
     kwinrc_set "Effect-blurplus" "ExcludeDecorations" "false"
@@ -268,26 +677,28 @@ apply_tint_settings() {
     kwinrc_set "Effect-blurplus" "NoiseStrength" "2"
     kwinrc_set "Effect-blurplus" "DecorationBlurStrength" "${deco_blur}"
     kwinrc_set "Effect-blurplus" "DecorationNoiseStrength" "2"
-    kwinrc_set "Effect-blurplus" "DockBlurFinetune" "true"
+    kwinrc_set "Effect-blurplus" "DockBlurFinetune" "${dock_finetune}"
     kwinrc_set "Effect-blurplus" "DockBlurStrength" "${dock_blur}"
     kwinrc_set "Effect-blurplus" "DockNoiseStrength" "2"
-    kwinrc_set "Effect-blurplus" "TopCornerRadius" "13"
-    kwinrc_set "Effect-blurplus" "BottomCornerRadius" "13"
+    kwinrc_set "Effect-blurplus" "TopCornerRadius" "14"
+    kwinrc_set "Effect-blurplus" "BottomCornerRadius" "14"
     kwinrc_set "Effect-blurplus" "MenuCornerRadius" "12"
     kwinrc_set "Effect-blurplus" "DockCornerRadius" "20"
     kwinrc_set "Effect-blurplus" "UseDeclaredCornerRadius" "true"
     kwinrc_set "Effect-blurplus" "DynamicCorners" "true"
     kwinrc_set "Effect-blurplus" "DynamicCornersExcludeDocks" "false"
-    kwinrc_set "Effect-blurplus" "EdgeLighting" "true"
-    kwinrc_set "Effect-blurplus" "EdgeLightingDock" "true"
-    kwinrc_set "Effect-blurplus" "PhysicallyBasedRefraction" "true"
-    kwinrc_set "Effect-blurplus" "RefractionBevelIntensity" "10"
+    kwinrc_set "Effect-blurplus" "EdgeLighting" "${edge_lighting}"
+    kwinrc_set "Effect-blurplus" "EdgeLightingDock" "${edge_lighting_dock}"
+    kwinrc_set "Effect-blurplus" "GlowColor" "${glow_color}"
+    kwinrc_set "Effect-blurplus" "PhysicallyBasedRefraction" "${pbr}"
+    kwinrc_set "Effect-blurplus" "RefractionBevelIntensity" "${refraction_bevel}"
     kwinrc_set "Effect-blurplus" "RefractionEdgeSize" "12"
     kwinrc_set "Effect-blurplus" "RefractionExcludeDocks" "true"
     kwinrc_set "Effect-blurplus" "RefractionExcludeWindows" "false"
-    kwinrc_set "Effect-blurplus" "RefractionStrength" "14"
-    kwinrc_set "Effect-blurplus" "RimSpecular" "false"
-    kwinrc_set "Effect-blurplus" "RimSpecularScale" "1.0"
+    kwinrc_set "Effect-blurplus" "RefractionStrength" "${refraction_strength}"
+    kwinrc_set "Effect-blurplus" "RimGlow" "${rim_glow}"
+    kwinrc_set "Effect-blurplus" "RimSpecular" "${rim_specular}"
+    kwinrc_set "Effect-blurplus" "RimSpecularScale" "${rim_specular_scale}"
     kwinrc_set "Effect-blurplus" "RoundCornersOfMaximizedWindows" "false"
     kwinrc_set "Effect-blurplus" "TransparentBlur" "true"
     kwinrc_set "Effect-blurplus" "Contrast" "${contrast}"
@@ -391,59 +802,141 @@ apply_mica_opacity_rules() {
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "opacityinactive" "${inactive_op}"
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "opacityinactiverule" "2"
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "types" "1"
-    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclass" "^(dolphin|org\\\\.kde\\\\.dolphin|org\\\\.kde\\\\.konsole|systemsettings|kushagra-control-center)$"
+    ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclass" '^(dolphin|org\.kde\.dolphin|konsole|org\.kde\.konsole|systemsettings|org\.kde\.systemsettings|kushagra-control-center|kushagra-this-pc)$'
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclasscomplete" "false"
     ini_set "${KWINRULESRC}" "kushagra-mica-apps" "wmclassmatch" "3"
     repair_kwinrulesrc
 }
 
-apply_glass_state() {
-    local enabled="$1" # "true" or "false"
+resolve_tier_and_apply() {
+    local req_tier="$1"    # auto | tier1 | tier2 | tier3
+    local mode_override="$2" # "" or force-on/off/on
     local cur_tint
     cur_tint="$(read_tint_pref)"
 
-    if has_dedicated_plugin; then
-        # Prevent stock KWin blur conflict with upstream kwin-effects-glass / forceblur plugins
-        kwinrc_set "Plugins" "blurEnabled" "false"
-        kwinrc_set "Plugins" "${BACKEND_PLUGIN}Enabled" "${enabled}"
-    else
-        kwinrc_set "Plugins" "blurEnabled" "${enabled}"
+    local mem_kb low_ram sw_render vram_mib max_h on_bat ai_active reduce_trans
+    mem_kb="$(detect_ram_kb)"
+    low_ram="false"
+    if [ "${mem_kb}" -gt 0 ] && [ "${mem_kb}" -lt "${LOW_RAM_THRESHOLD_KB}" ]; then
+        low_ram="true"
     fi
-    # Always keep stock Translucency off to preserve opaque readable text interiors
-    kwinrc_set "Plugins" "kwin4_effect_translucencyEnabled" "false"
-    apply_tint_settings "${cur_tint}"
+    sw_render="$(detect_sw_renderer)"
+    vram_mib="$(detect_vram_mib)"
+    max_h="$(detect_display_max_height)"
+    on_bat="$(detect_on_battery)"
+    ai_active="$(detect_ai_engine_active)"
+    reduce_trans="$(read_reduce_transparency_pref)"
 
+    local eff_tier="tier2"
+    local reason="capable_gpu_ac"
+
+    if [ "${reduce_trans}" = "true" ]; then
+        eff_tier="tier3"
+        reason="reduce_transparency"
+    elif [ "${mode_override}" != "force-on" ] && { [ "${low_ram}" = "true" ] || [ "${sw_render}" = "true" ]; }; then
+        eff_tier="tier3"
+        if [ "${low_ram}" = "true" ] && [ "${sw_render}" = "true" ]; then
+            reason="low_ram,software_renderer"
+        elif [ "${low_ram}" = "true" ]; then
+            reason="low_ram"
+        else
+            reason="software_renderer"
+        fi
+    elif [ "${req_tier}" = "tier3" ] || [ "${mode_override}" = "off" ]; then
+        eff_tier="tier3"
+        reason="user_tier3"
+    elif [ "${req_tier}" = "tier1" ]; then
+        eff_tier="tier1"
+        reason="user_tier1"
+    elif [ "${req_tier}" = "tier2" ]; then
+        eff_tier="tier2"
+        reason="user_tier2"
+    else
+        if [ "${ai_active}" = "true" ]; then
+            eff_tier="tier2"
+            reason="k_ai_engine_active"
+        elif [ "${on_bat}" = "true" ]; then
+            eff_tier="tier2"
+            reason="battery_saver"
+        elif [ "${max_h}" -ge 1440 ] 2>/dev/null; then
+            eff_tier="tier2"
+            reason="high_res_display"
+        elif [ "${vram_mib}" -le "${VRAM_TIER1_MIN_MIB}" ] 2>/dev/null; then
+            eff_tier="tier2"
+            reason="low_or_shared_vram"
+        else
+            eff_tier="tier1"
+            reason="capable_gpu_ac"
+        fi
+    fi
+
+    local meta tier_label precision vram_est
+    meta="$(tier_metadata "${eff_tier}" "${max_h}")"
+    IFS='|' read -r tier_label precision vram_est <<< "${meta}"
+
+    # Strictly keep stock blurEnabled=false and kwin4_effect_translucencyEnabled=false
+    kwinrc_set "Plugins" "blurEnabled" "false"
+    kwinrc_set "Plugins" "kwin4_effect_translucencyEnabled" "false"
+
+    if [ "${eff_tier}" = "tier3" ]; then
+        kwinrc_set "Plugins" "glassEnabled" "false"
+        if [ "${BACKEND_PLUGIN}" != "glass" ]; then
+            kwinrc_set "Plugins" "${BACKEND_PLUGIN}Enabled" "false"
+        fi
+        apply_mica_opacity_rules "100" "100"
+    else
+        kwinrc_set "Plugins" "glassEnabled" "true"
+        if [ "${BACKEND_PLUGIN}" != "glass" ]; then
+            kwinrc_set "Plugins" "${BACKEND_PLUGIN}Enabled" "true"
+        fi
+        if [ "${reduce_trans}" = "false" ]; then
+            apply_mica_opacity_rules "95" "96"
+        fi
+    fi
+
+    apply_optical_settings "${cur_tint}" "${eff_tier}"
+    sync_backend_tier_metadata "${eff_tier}" "${tier_label}" "${precision}" "${vram_est}" "${reason}"
+    ini_set "${PREFS_FILE}" "Glass" "TierMode" "${req_tier}"
+    ini_set "${PREFS_FILE}" "Glass" "ActiveTier" "${eff_tier}"
     reconfigure_kwin
+}
+
+apply_glass_state() {
+    local enabled="$1" # "true" or "false"
+    if [ "${enabled}" = "false" ]; then
+        resolve_tier_and_apply "tier3" "off"
+    else
+        local req_tier
+        req_tier="$(read_tier_pref)"
+        if [ "${req_tier}" = "tier3" ]; then
+            req_tier="auto"
+        fi
+        resolve_tier_and_apply "${req_tier}" "$( [ "${FORCE_FLAG:-0}" -eq 1 ] && echo "force-on" || echo "on" )"
+    fi
 }
 
 apply_reduce_transparency() {
     local mode="$1" # "on" or "off"
+    local cur_tier_pref
+    cur_tier_pref="$(read_tier_pref)"
     if [ "${mode}" = "on" ]; then
         ini_set "${PREFS_FILE}" "Glass" "ReduceTransparency" "true"
         write_mode_pref "off"
-        apply_mica_opacity_rules "100" "100"
-        apply_glass_state "false"
+        resolve_tier_and_apply "${cur_tier_pref}" "off"
     else
         ini_set "${PREFS_FILE}" "Glass" "ReduceTransparency" "false"
-        apply_mica_opacity_rules "95" "96"
         write_mode_pref "auto"
-        apply_glass_state "true"
+        if [ "${cur_tier_pref}" = "tier3" ]; then
+            cur_tier_pref="auto"
+        fi
+        resolve_tier_and_apply "${cur_tier_pref}" ""
     fi
-}
-
-current_color_scheme() {
-    local scheme=""
-    scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
-    if [ -z "${scheme}" ] && [ -f "${SYSTEM_KDEGLOBALS}" ]; then
-        scheme="$(ini_get "${SYSTEM_KDEGLOBALS}" "General" "ColorScheme" "KushagraGoldenGateDark")"
-    fi
-    printf '%s' "${scheme:-KushagraGoldenGateDark}"
 }
 
 apply_color_scheme_safe() {
     local scheme="$1"
     local is_light=0
-    if [[ "${scheme}" == *Light* ]]; then
+    if [[ "${scheme,,}" == *light* ]]; then
         is_light=1
     fi
 
@@ -453,7 +946,9 @@ apply_color_scheme_safe() {
 
     # Never write Union anywhere in kdeglobals; preserve Breeze LookAndFeelPackage + widgetStyle
     ini_set "${KDEGLOBALS}" "General" "ColorScheme" "${scheme}"
-    if [ -d /usr/share/icons/KushagraSpatial ]; then
+    if [ "${is_light}" -eq 1 ] && [ -d /usr/share/icons/KushagraSpatialLight ]; then
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "KushagraSpatialLight"
+    elif [ -d /usr/share/icons/KushagraSpatial ]; then
         ini_set "${KDEGLOBALS}" "Icons" "Theme" "KushagraSpatial"
     elif [ "${is_light}" -eq 1 ]; then
         ini_set "${KDEGLOBALS}" "Icons" "Theme" "$([ -d /usr/share/icons/Papirus-Light ] && echo Papirus-Light || echo breeze)"
@@ -478,9 +973,9 @@ apply_high_contrast() {
         if [[ "${cur_scheme}" != *HC ]]; then
             printf '%s\n' "${cur_scheme}" > "${PREV_SCHEME_FILE}"
         fi
-        local target_scheme="KushagraMicaDarkHC"
-        if [[ "${cur_scheme}" == *Light* ]]; then
-            target_scheme="KushagraMicaLightHC"
+        local target_scheme="KushagraDeepHC"
+        if [[ "${cur_scheme,,}" == *light* ]]; then
+            target_scheme="KushagraLightHC"
         fi
 
         ini_set "${PREFS_FILE}" "Glass" "HighContrast" "true"
@@ -509,10 +1004,10 @@ apply_high_contrast() {
                 rm -f "${PREV_SCHEME_FILE}"
             fi
             if [ -z "${restore_scheme}" ] || [[ "${restore_scheme}" == *HC ]]; then
-                if [[ "${cur_scheme}" == *Light* ]]; then
-                    restore_scheme="KushagraGoldenGateLight"
+                if [[ "${cur_scheme,,}" == *light* ]]; then
+                    restore_scheme="KushagraLight"
                 else
-                    restore_scheme="KushagraGoldenGateDark"
+                    restore_scheme="KushagraDeep"
                 fi
             fi
             apply_color_scheme_safe "${restore_scheme}"
@@ -529,36 +1024,41 @@ print_status() {
     local json_mode="$1"
     local mode blur_cfg plugin_cfg translucency_cfg blur_strength noise_strength enabled guard_reason guard_action
     local tint contrast brightness saturation blur_decorations blur_docks blur_menus reduce_transparency high_contrast color_scheme mica_active mica_inactive
+    local active_tier tier_mode tier_label precision vram_est tier_reason vram_mib max_h on_bat ai_active
 
     mode="$(read_mode_pref)"
-    blur_cfg="$(kwinrc_get "Plugins" "blurEnabled" "unset")"
-    plugin_cfg="unset"
-    if has_dedicated_plugin; then
-        plugin_cfg="$(kwinrc_get "Plugins" "${BACKEND_PLUGIN}Enabled" "unset")"
+    blur_cfg="$(kwinrc_get "Plugins" "blurEnabled" "false")"
+    plugin_cfg="$(kwinrc_get "Plugins" "glassEnabled" "true")"
+    if [ "${BACKEND_PLUGIN}" != "glass" ] && [ "${plugin_cfg}" = "unset" ]; then
+        plugin_cfg="$(kwinrc_get "Plugins" "${BACKEND_PLUGIN}Enabled" "true")"
     fi
-    translucency_cfg="$(kwinrc_get "Plugins" "kwin4_effect_translucencyEnabled" "unset")"
-    if has_dedicated_plugin; then
-        blur_strength="$(kwinrc_get "Effect-blurplus" "BlurStrength" "12")"
-        noise_strength="$(kwinrc_get "Effect-blurplus" "NoiseStrength" "2")"
-        if [ "${plugin_cfg}" = "true" ]; then
-            enabled="true"
-        else
-            enabled="false"
-        fi
+    translucency_cfg="$(kwinrc_get "Plugins" "kwin4_effect_translucencyEnabled" "false")"
+    blur_strength="$(kwinrc_get "Effect-blurplus" "BlurStrength" "12")"
+    noise_strength="$(kwinrc_get "Effect-blurplus" "NoiseStrength" "2")"
+    if [ "${plugin_cfg}" = "true" ]; then
+        enabled="true"
     else
-        blur_strength="$(kwinrc_get "Effect-blur" "BlurStrength" "12")"
-        noise_strength="$(kwinrc_get "Effect-blur" "NoiseStrength" "2")"
-        if [ "${blur_cfg}" = "false" ]; then
-            enabled="false"
-        else
-            enabled="true"
-        fi
+        enabled="false"
+    fi
+
+    active_tier="$(read_active_tier)"
+    tier_mode="$(read_tier_pref)"
+    vram_mib="$(detect_vram_mib)"
+    max_h="$(detect_display_max_height)"
+    on_bat="$(detect_on_battery)"
+    ai_active="$(detect_ai_engine_active)"
+    local meta
+    meta="$(tier_metadata "${active_tier}" "${max_h}")"
+    IFS='|' read -r tier_label precision vram_est <<< "${meta}"
+    tier_reason="configured"
+    if [ -f "${TIER_STATE_FILE}" ]; then
+        tier_reason="$(awk -F= '/^reason=/{print $2; exit}' "${TIER_STATE_FILE}" 2>/dev/null | tr -d '\r' || echo "configured")"
     fi
 
     tint="$(read_tint_pref)"
     contrast="$(kwinrc_get "Effect-blurplus" "Contrast" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.14")")"
-    brightness="$(kwinrc_get "Effect-blurplus" "Brightness" "$([ "${tint}" = "clear" ] && echo "1.0" || echo "0.98")")"
-    saturation="$(kwinrc_get "Effect-blurplus" "Saturation" "$([ "${tint}" = "clear" ] && echo "1.02" || echo "1.15")")"
+    brightness="$(kwinrc_get "Effect-blurplus" "Brightness" "$(is_light_scheme && echo "1.00" || echo "0.98")")"
+    saturation="$(kwinrc_get "Effect-blurplus" "Saturation" "$([ "${tint}" = "clear" ] && echo "1.02" || (is_light_scheme && echo "1.04" || echo "1.15"))")"
     local excl_deco excl_dock excl_menu
     excl_deco="$(kwinrc_get "Effect-blurplus" "ExcludeDecorations" "false")"
     excl_dock="$(kwinrc_get "Effect-blurplus" "ExcludeDocks" "false")"
@@ -589,7 +1089,13 @@ print_status() {
 
     if [ "${json_mode}" -eq 1 ]; then
         if command -v python3 >/dev/null 2>&1; then
-            python3 - "${enabled}" "${mode}" "${BACKEND_NAME}" "${BACKEND_PLUGIN}" "${blur_cfg}" "${plugin_cfg}" "${translucency_cfg}" "${blur_strength}" "${noise_strength}" "${guard_action}" "${guard_reason}" "${KWINRC}" "${tint}" "${contrast}" "${brightness}" "${saturation}" "${blur_decorations}" "${blur_docks}" "${blur_menus}" "${reduce_transparency}" "${high_contrast}" "${color_scheme}" "${mica_active}" "${mica_inactive}" <<'PYEOF'
+            python3 - \
+                "${enabled}" "${mode}" "${BACKEND_NAME}" "${BACKEND_PLUGIN}" "${blur_cfg}" "${plugin_cfg}" \
+                "${translucency_cfg}" "${blur_strength}" "${noise_strength}" "${guard_action}" "${guard_reason}" \
+                "${KWINRC}" "${tint}" "${contrast}" "${brightness}" "${saturation}" "${blur_decorations}" \
+                "${blur_docks}" "${blur_menus}" "${reduce_transparency}" "${high_contrast}" "${color_scheme}" \
+                "${mica_active}" "${mica_inactive}" "${active_tier}" "${tier_mode}" "${tier_label}" \
+                "${precision}" "${vram_est}" "${tier_reason}" "${vram_mib}" "${max_h}" "${on_bat}" "${ai_active}" <<'PYEOF'
 import json
 import sys
 
@@ -618,7 +1124,17 @@ import sys
     color_scheme,
     mica_active,
     mica_inactive,
-) = sys.argv[1:25]
+    active_tier,
+    tier_mode,
+    tier_label,
+    precision,
+    vram_est,
+    tier_reason,
+    vram_mib,
+    max_h,
+    on_bat,
+    ai_active,
+) = sys.argv[1:35]
 
 def to_int(val, fallback):
     try:
@@ -637,6 +1153,16 @@ payload = {
     "mode": mode,
     "backend": backend,
     "plugin": plugin if plugin else None,
+    "tier": active_tier,
+    "tier_mode": tier_mode,
+    "tier_label": tier_label,
+    "precision": precision,
+    "tier_vram_estimate_mib": to_float(vram_est, 0.0),
+    "tier_reason": tier_reason,
+    "vram_mib": to_int(vram_mib, 0),
+    "display_max_height": to_int(max_h, 1080),
+    "on_battery": on_bat == "true",
+    "ai_engine_active": ai_active == "true",
     "kwinrc": kwinrc,
     "blur_enabled_config": blur_cfg,
     "plugin_enabled_config": plugin_cfg if plugin else None,
@@ -645,8 +1171,8 @@ payload = {
     "noise_strength": to_int(noise_strength, 2),
     "tint": tint,
     "contrast": to_float(contrast, 1.14),
-    "brightness": to_float(brightness, 0.98),
-    "saturation": to_float(saturation, 1.15),
+    "brightness": to_float(brightness, 1.0),
+    "saturation": to_float(saturation, 1.04),
     "blur_decorations": blur_decorations.lower() == "true",
     "blur_docks": blur_docks.lower() == "true",
     "blur_menus": blur_menus.lower() == "true",
@@ -663,25 +1189,19 @@ payload = {
 print(json.dumps(payload, indent=2))
 PYEOF
         else
-            printf '{"enabled":%s,"mode":"%s","backend":"%s","plugin":%s,"translucency_disabled":%s,"blur_strength":%s,"noise_strength":%s,"tint":"%s","contrast":%s,"reduce_transparency":%s,"high_contrast":%s}\n' \
-                "${enabled}" \
-                "${mode}" \
-                "${BACKEND_NAME}" \
-                "$([ -n "${BACKEND_PLUGIN}" ] && printf '"%s"' "${BACKEND_PLUGIN}" || printf 'null')" \
-                "$([ "${translucency_cfg}" = "false" ] && printf 'true' || printf 'false')" \
-                "${blur_strength}" \
-                "${noise_strength}" \
-                "${tint}" \
-                "${contrast}" \
-                "${reduce_transparency}" \
-                "${high_contrast}"
+            printf '{"enabled":%s,"mode":"%s","tier":"%s","tier_label":"%s","backend":"%s","plugin":"%s","blur_enabled_config":"%s","translucency_disabled":%s,"blur_strength":%s,"noise_strength":%s,"tint":"%s","contrast":%s,"reduce_transparency":%s,"high_contrast":%s}\n' \
+                "${enabled}" "${mode}" "${active_tier}" "${tier_label}" "${BACKEND_NAME}" "${BACKEND_PLUGIN}" \
+                "${blur_cfg}" "$([ "${translucency_cfg}" = "false" ] && printf 'true' || printf 'false')" \
+                "${blur_strength}" "${noise_strength}" "${tint}" "${contrast}" "${reduce_transparency}" "${high_contrast}"
         fi
     else
         echo "=== Kushagra OS Liquid Glass Status ==="
-        echo "State:               $([ "${enabled}" = "true" ] && echo "ENABLED" || echo "DISABLED") (blurEnabled=${blur_cfg})"
+        echo "State:               $([ "${enabled}" = "true" ] && echo "ENABLED" || echo "DISABLED") (glassEnabled=${plugin_cfg}, blurEnabled=${blur_cfg})"
+        echo "GPU/VRAM Tier:       ${active_tier} (${tier_label}, ~${vram_est} MiB, policy=${tier_mode}, reason=${tier_reason})"
+        echo "Telemetry:           VRAM=${vram_mib} MiB, MaxDisplay=${max_h}p, OnBattery=${on_bat}, K-AI=${ai_active}"
         echo "User Mode:           ${mode} (${MODE_FILE})"
         echo "Backend:             ${BACKEND_NAME}$([ -n "${BACKEND_PLUGIN}" ] && echo " [plugin: ${BACKEND_PLUGIN}]" || true)"
-        echo "Blur Settings:       BlurStrength=${blur_strength}, NoiseStrength=${noise_strength}, Contrast=${contrast} (tint=${tint})"
+        echo "Blur Settings:       BlurStrength=${blur_strength}, NoiseStrength=${noise_strength}, Contrast=${contrast}, Saturation=${saturation} (tint=${tint})"
         echo "Blur Targets:        Decorations=${blur_decorations}, Docks=${blur_docks}, Menus=${blur_menus}"
         echo "Reduce Transparency: ${reduce_transparency} (Mica opacity=${mica_active}/${mica_inactive}%)"
         echo "High Contrast:       ${high_contrast} (ColorScheme=${color_scheme})"
@@ -692,22 +1212,52 @@ PYEOF
     fi
 }
 
+watch_ai_loop() {
+    local max_iters="${KUSHAGRA_WATCH_AI_MAX_ITERATIONS:-0}"
+    local iter=0
+    local prev_ai="" prev_bat="" cur_ai="" cur_bat=""
+
+    resolve_tier_and_apply "auto" ""
+    prev_ai="$(detect_ai_engine_active)"
+    prev_bat="$(detect_on_battery)"
+
+    while true; do
+        iter=$((iter + 1))
+        if [ "${max_iters}" -gt 0 ] 2>/dev/null && [ "${iter}" -ge "${max_iters}" ]; then
+            break
+        fi
+        sleep 2
+        cur_ai="$(detect_ai_engine_active)"
+        cur_bat="$(detect_on_battery)"
+        if [ "${cur_ai}" != "${prev_ai}" ] || [ "${cur_bat}" != "${prev_bat}" ]; then
+            prev_ai="${cur_ai}"
+            prev_bat="${cur_bat}"
+            resolve_tier_and_apply "auto" ""
+        fi
+    done
+}
+
 usage() {
     cat <<'EOF'
-Usage: kushagra-glass-toggle [on|off|auto|force-on|status] [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off] [--json] [--force] [--guard]
+Usage: kushagra-glass-toggle [on|off|auto|force-on|repair-rules|status]
+                             [--tier auto|tier1|tier2|tier3] [--tint tinted|clear]
+                             [--reduce-transparency on|off] [--high-contrast on|off]
+                             [--watch-ai] [--json] [--force] [--guard]
 
 Commands:
-  on           Enable Liquid Glass blur (Contrast=1.14, BlurStrength=12, NoiseStrength=2, Translucency=off)
-  off       Disable Liquid Glass blur (performance / low-RAM safe mode)
-  auto         Evaluate hardware guard (disables on < 3.5 GiB emergency RAM or sw-GPU)
-  force-on     Enable Liquid Glass blur and override hardware guard
+  on           Enable Liquid Glass via active tier policy (stock blurEnabled=false, Translucency=off)
+  off          Switch to Tier 3 Crisp Mica Opaque (0 MiB compositor glass VRAM)
+  auto         Evaluate hardware, display, battery, and k-ai-engine.service state for Tier 1/2/3
+  force-on     Enable Liquid Glass and override hardware guard
   repair-rules Synchronize kwinrulesrc Order/rules/count & baseline Kushagra rules
-  status       Show current Liquid Glass state (add --json for machine-readable output)
+  status       Show current Liquid Glass tier and optical state (--json for machine-readable output)
 
 Options:
-  --tint [tinted|clear]                  Switch blur contrast/saturation between tinted (1.15) and clear (1.02)
-  --reduce-transparency [on|off]         Disable blur and enforce 100% opaque Mica windows when on
-  --high-contrast [on|off]               Toggle 1px crisp Breeze outlines and high-contrast color scheme
+  --tier [auto|tier1|tier2|tier3]        Select GPU/VRAM governor tier (tier1=FP16, tier2=RGBA8, tier3=Opaque)
+  --watch-ai                             Watch k-ai-engine.service & AC/battery transitions and auto-govern tiers
+  --tint [tinted|clear]                  Switch blur contrast/saturation between tinted and clear
+  --reduce-transparency [on|off]         Enforce Tier 3 Crisp Mica Opaque (100% Mica opacity) when on
+  --high-contrast [on|off]               Toggle 1px crisp structural outlines and HC color scheme
   --json                                 Emit machine-readable JSON status
 EOF
 }
@@ -731,6 +1281,8 @@ ACTION=""
 JSON_OUTPUT=0
 FORCE_FLAG=0
 GUARD_FLAG=0
+WATCH_AI_FLAG=0
+TIER_ARG=""
 TINT_ARG=""
 REDUCE_TRANS_ARG=""
 HIGH_CONTRAST_ARG=""
@@ -745,6 +1297,19 @@ while [ $# -gt 0 ]; do
                 exit 1
             fi
             ACTION="${arg}"
+            shift
+            ;;
+        --tier)
+            [ $# -ge 2 ] || { echo "ERROR: --tier requires auto|tier1|tier2|tier3." >&2; exit 1; }
+            TIER_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --tier=*)
+            TIER_ARG="$(printf '%s' "${arg#*=}" | tr '[:upper:]' '[:lower:]')"
+            shift
+            ;;
+        --watch-ai)
+            WATCH_AI_FLAG=1
             shift
             ;;
         --tint)
@@ -799,9 +1364,26 @@ if [ -n "${TINT_ARG}" ]; then
     esac
 fi
 
+if [ -n "${TIER_ARG}" ]; then
+    case "${TIER_ARG}" in
+        auto|tier1|tier2|tier3) ;;
+        *)
+            echo "ERROR: Invalid --tier value '${TIER_ARG}' (expected auto, tier1, tier2, or tier3)." >&2
+            exit 1
+            ;;
+    esac
+fi
+
+if [ "${WATCH_AI_FLAG}" -eq 1 ]; then
+    watch_ai_loop
+    exit 0
+fi
+
 OPTION_MUTATED=0
 if [ -n "${TINT_ARG}" ]; then
-    apply_tint_settings "${TINT_ARG}"
+    ini_set "${PREFS_FILE}" "Glass" "Tint" "${TINT_ARG}"
+    ini_set "${APPEARANCE_CONF}" "Appearance" "GlassTint" "${TINT_ARG}"
+    apply_optical_settings "${TINT_ARG}" "$(read_active_tier)"
     reconfigure_kwin
     OPTION_MUTATED=1
 fi
@@ -813,14 +1395,23 @@ if [ -n "${HIGH_CONTRAST_ARG}" ]; then
     apply_high_contrast "${HIGH_CONTRAST_ARG}"
     OPTION_MUTATED=1
 fi
+if [ -n "${TIER_ARG}" ] && [ -z "${ACTION}" ]; then
+    if [ "${TIER_ARG}" = "tier3" ]; then
+        write_mode_pref "off"
+        resolve_tier_and_apply "tier3" "off"
+    elif [ "${TIER_ARG}" = "auto" ]; then
+        write_mode_pref "auto"
+        resolve_tier_and_apply "auto" ""
+    else
+        write_mode_pref "on"
+        resolve_tier_and_apply "${TIER_ARG}" "on"
+    fi
+    OPTION_MUTATED=1
+fi
 
 if [ -z "${ACTION}" ]; then
     if [ "${OPTION_MUTATED}" -eq 1 ]; then
-        if [ "${JSON_OUTPUT}" -eq 1 ]; then
-            print_status 1
-        else
-            print_status 0
-        fi
+        print_status "${JSON_OUTPUT}"
         exit 0
     fi
     ACTION="status"
@@ -846,20 +1437,24 @@ case "${ACTION}" in
         else
             write_mode_pref "on"
         fi
-        apply_glass_state "true"
+        if [ -n "${TIER_ARG}" ]; then
+            resolve_tier_and_apply "${TIER_ARG}" "$( [ "${FORCE_FLAG}" -eq 1 ] && echo "force-on" || echo "on" )"
+        else
+            apply_glass_state "true"
+        fi
         if [ "${JSON_OUTPUT}" -eq 1 ]; then
             print_status 1
         elif [ "${GUARD_FLAG}" -eq 0 ]; then
-            echo "Kushagra Liquid Glass enabled (backend: ${BACKEND_NAME}, BlurStrength=12, NoiseStrength=2, Translucency=off)."
+            echo "Kushagra Liquid Glass enabled (tier: $(read_active_tier), backend: ${BACKEND_NAME}, Translucency=off)."
         fi
         ;;
     force-on)
         write_mode_pref "force-on"
-        apply_glass_state "true"
+        resolve_tier_and_apply "${TIER_ARG:-auto}" "force-on"
         if [ "${JSON_OUTPUT}" -eq 1 ]; then
             print_status 1
         else
-            echo "Kushagra Liquid Glass force-enabled (hardware guard bypassed)."
+            echo "Kushagra Liquid Glass force-enabled (tier: $(read_active_tier), hardware guard bypassed)."
         fi
         ;;
     off)
@@ -870,26 +1465,26 @@ case "${ACTION}" in
         else
             write_mode_pref "off"
         fi
-        apply_glass_state "false"
+        resolve_tier_and_apply "tier3" "off"
         if [ "${JSON_OUTPUT}" -eq 1 ]; then
             print_status 1
         elif [ "${GUARD_FLAG}" -eq 0 ]; then
-            echo "Kushagra Liquid Glass disabled (Translucency=off)."
+            echo "Kushagra Liquid Glass switched to Tier 3 Crisp Mica Opaque (0 MiB, Translucency=off)."
         fi
         ;;
     auto)
         write_mode_pref "auto"
         if [ "${KUSHAGRA_GUARD_ACTIVE:-0}" = "1" ]; then
-            apply_glass_state "true"
+            resolve_tier_and_apply "${TIER_ARG:-auto}" ""
         else
             guard_bin="${KUSHAGRA_GLASS_GUARD_BIN:-$(dirname "$0")/kushagra-glass-guard}"
             if [ ! -x "${guard_bin}" ]; then
                 guard_bin="/usr/bin/kushagra-glass-guard"
             fi
             if [ -x "${guard_bin}" ]; then
-                KUSHAGRA_GUARD_ACTIVE=1 "${guard_bin}" >/dev/null
+                KUSHAGRA_GUARD_ACTIVE=1 "${guard_bin}" --tier "${TIER_ARG:-auto}" >/dev/null
             else
-                apply_glass_state "true"
+                resolve_tier_and_apply "${TIER_ARG:-auto}" ""
             fi
         fi
         if [ "${JSON_OUTPUT}" -eq 1 ]; then

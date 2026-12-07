@@ -1,160 +1,135 @@
-# Kushagra OS Design System (`DESIGN.md` — `v1.1.1` Golden Gate)
+# Kushagra OS Design System (`DESIGN.md` — `v1.2.0` Architectural Glass)
 
-> Canonical VoltAgent/awesome-design-md design system specification for **Kushagra OS 45** (`bootc` + `composefs`, KDE Plasma 6.8 Wayland).
-> All UI surfaces—KDE Plasma 6 shells, Panel Colorizer presets, Qt6/Kirigami apps (`kushagra-control-center`, `k-ai-drawer`, `kushagra-setup`, `kushagra-installer`), and SVG iconography—MUST follow these locked tokens and invariants.
+> Canonical design system specification for **Kushagra OS 45** (`bootc` + `composefs`, KDE Plasma 6.8 Wayland).
+> Generated & verified from single-source [`tokens.json`](files/system/usr/share/kushagra-os/tokens.json) via [`build_ui_tokens.py`](files/scripts/build_ui_tokens.py).
+> All UI surfaces—KDE Plasma 6 shells, 3 Panel Colorizer presets, native C++ `KDecoration3` chrome, Qt6/Kirigami `.rcc` apps (`kushagra-control-center`, `k-ai-drawer`, `kushagra-this-pc`, `kushagra-installer`, `kushagra-oobe`), GTK3/GTK4 unified `@media` themes, and SVG iconography—MUST obey these locked tokens and invariants.
 
 ---
 
 ## 1. Visual Theme & Atmosphere
 
-Kushagra OS **`v1.1.1` ("Golden Gate")** combines macOS 27 spatial Liquid Glass aesthetics with **"A calmer way to compute"**: high-signal, distraction-free desktop clarity grounded in bilingual English + Hindi (Devanagari) ergonomics and a strict `0 MB` idle local AI architecture.
+Kushagra OS **`v1.2.0` ("Architectural Glass")** replaces external OS tropes with an unmistakably original desktop architecture grounded in circadian dual-polarity clarity, **edge-pinned Fitts's Law Floating Liquid Glass dock ergonomics**, native C++ `KDecoration3` chrome, and strict **`0 MB` idle local AI**.
 
-- **Crisp Content Windows & Dark/Light Polarity:** Application interiors prioritize sustained reading over heavy washout. Native Qt/KDE workspaces render on **Golden Gate (`KushagraGoldenGateDark` / `KushagraGoldenGateLight`)** or **94–95% opaque Dark/Light Mica** (`KushagraMicaDark` / `KushagraMicaLight`), while GTK4, Chromium, Electron, and Flatpak apps remain **100% opaque** (`kwinrulesrc`).
-- **Liquid Glass Floating Chrome (`80%/85%` Legible Contrast & APCA `|Lc| >= 80`):** Atmospheric depth is reserved for floating chrome—Top Bar frosted states, Liquid Glass bottom dock, Control Pill popup, Welcome card, and the `Ai साथी` drawer—tuned via `kwin-effects-glass` (`Effect-blurplus`) and `kushagra-liquid-glass` (`0..100`) to preserve **APCA `|Lc| >= 80`** legibility in both Dark and Light modes.
-- **Classic Breeze Foundation:** Built exclusively on classic **Breeze** (`widgetStyle=Breeze`, `org.kde.breezedark.desktop` / `org.kde.breeze.desktop`) with crisp `1px` structural outlines—never `Breeze (Union)`.
+- **Circadian Dual Polarity (`KushagraLight` Daytime Default ↔ `KushagraDeep` Evening Mode):**
+  - **Light Mode (Daytime Default, ≥250 lux circadian acuity):** Luminous alabaster-mist workspace interiors (`95%` opaque Mica `rgba(247,249,252,0.95)` + `#0F172A` text, **CR 15.21:1**, **APCA `|Lc| 93.7`**) paired with `84%` Liquid Glass shell chrome (`rgba(246,248,252,0.84)` + `#0B1120` text, **CR 12.22:1**, `|Lc| 78.0`, clarity slider floor `72%`), an **inner top specular bevel** (`rgba(255,255,255,0.88)`), a **crisp `1px` dark outer hairline stroke** (`rgba(11,17,32,0.12)`), and calibrated `1.04` OKLab saturation.
+  - **Deep Mode (Scheduled Evening Mode / `07:00`–`19:00` Circadian Option):** Deep obsidian-indigo Mica content interiors (`94%` opaque `rgba(14,17,23,0.94)` + `#F2F5FA` text, **CR 15.11:1**, **APCA `|Lc| 99.2`**) paired with `80%` Liquid Glass shell chrome (`rgba(13,17,26,0.80)` + `#F6F9FD` text, **CR 9.71:1**, `|Lc| 93.7`, clarity slider floor `66%`), a **`1px` Fresnel top rim** (`rgba(255,255,255,0.20)`), and `1.15` saturation compensation.
+- **High-Contrast & Opaque App Rules:** `KushagraLightHC` and `KushagraDeepHC` boost chrome opacity to `>= 92%` (`contrast=7`), while GTK4/libadwaita, Chromium, Electron, and Flatpak apps remain **100% opaque** (`kwinrulesrc`). Note: `k-ai.slice` caps AI memory pressure (`MemoryHigh=85%`) without disturbing compositor budgets.
+- **Classic Breeze Foundation:** Built exclusively on classic **Breeze** (`widgetStyle=Breeze`, `org.kde.breeze.desktop`) with crisp `1px` outlines—never `Breeze (Union)`.
 
 ---
 
 ## 2. Color Palette & Roles
 
-Verified across `files/system/usr/share/color-schemes/*.colors`, `files/system/etc/xdg/kdeglobals`, `files/system/etc/xdg/kwinrulesrc`, `files/system/etc/skel/.config/panel-colorizer/presets/`, `files/system/usr/share/kushagra-os/kai/Main.qml`, and `assets/branding/`.
+Compiled cleanly from `files/system/usr/share/kushagra-os/tokens.json` into `color-schemes/*.colors`, `panel-colorizer/presets/*/settings.json`, `konsole/*`, unified GTK3/4 `gtk.css`, `ui/KushagraTokens.qml`, and `desktoptheme/kushagra-spatial/tokens.js`.
 
-### Brand & Semantic Accents
+### Original Kushagra Accents
 
-| Token | Dark Surface HEX / RGB | Light Surface HEX / RGB | Usage Role |
+| Token | Light Surface HEX / RGB | Deep Surface HEX / RGB | Usage Role |
 | :--- | :--- | :--- | :--- |
-| **Apple / Golden Gate Blue (Desktop Primary)** | `#0A84FF` (`10,132,255`) | `#007AFF` (`0,122,255`) | `AccentColor` (`accentColorFromWallpaper=false`), focus rings, active selection, sliders & primary controls |
-| **Kushagra Saffron (OOBE / India Brand)** | `#FF9933` (`255,153,51`) | `#FF9933` / `#9A4400` text | Master shield brand mark, OOBE setup accents, progress badges |
-| **Chakra Navy** | `#002244` / `#003366` | `#002244` / `#003366` | Brand master shield & wordmark ink |
-| **Positive / Ready** | `#28C840` (`40,200,64`) / `#22C55E` | `#28C840` / `#107020` | Traffic-light maximize, pass states, active service indicators |
-| **Link / Info Accent** | `#60A5FA` (`96,165,250`) | `#007AFF` / `#1D4ED8` | Links, RAG citation badges, info banners |
-| **Warning / Neutral** | `#FEBC2E` / `#FBBF24` | `#FF9F0A` / `#92400E` | Traffic-light minimize, non-blocking advisories (`< 8 GiB` RAM) |
-| **Negative / Destructive** | `#FF5F57` / `#F87171` | `#FF3B30` / `#B91C1C` | Traffic-light close, partition wipe warnings, `[FAIL]` states |
+| **Indigo-Sapphire Primary** | `#3B82F6` (`59,130,246`) | `#5B9CF6` (`91,156,246`) | `AccentColor` (`accentColorFromWallpaper=false`), focus rings, active selection, sliders & primary CTAs |
+| **Saffron-Bronze Micro-Accent** | `#D97706` (`217,119,6`) | `#E89B4C` (`232,155,76`) | Architectural highlights, OOBE milestones, progress & subtle badges |
+| **Sapphire Secondary Link** | `#1D4ED8` | `#93C5FD` | Hyperlinks, RAG citations, active telemetry indicators |
+| **Positive / Ready** | `#15803D` | `#34D399` | Pass indicators, ready services, hardware status |
+| **Warning / Advisory** | `#B45309` | `#FBBF24` | Non-blocking advisories (`< 8 GiB` RAM, low battery) |
+| **Negative / Destructive** | `#B91C1C` | `#F87171` | Partition wipe warnings, error banners, `[FAIL]` telemetry |
 
-### Desktop & Window Surfaces
+### Surface & Chrome Tokens (`95%` / `94%` Mica Content + `84%` / `80%` Shell Glass)
 
-| Role | `KushagraGoldenGateDark` | `KushagraGoldenGateLight` | `KushagraMicaDark` | `KushagraMicaLight` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Window Background** | `#1A1D24` (`26,29,36`) | `#F2F4F8` (`242,244,248`) | `#191D24` (`25,29,36`) | `#F3F5F8` (`243,245,248`) |
-| **Window Alternate** | `#1F232C` (`31,35,44`) | `#ECEFF5` (`236,239,245`) | `#20252E` (`32,37,46`) | `#EAEEF4` (`234,238,244`) |
-| **View / Content Interior** | `#14171D` (`20,23,29`) | `#FFFFFF` (`255,255,255`) | `#13161C` (`19,22,28`) | `#FFFFFF` (`255,255,255`) |
-| **Header / Titlebar** | `#1A1D24` (`26,29,36`) | `#F2F4F8` (`242,244,248`) | `#1C212A` (`28,33,42`) | `#EEF1F6` (`238,241,246`) |
-| **Button Surface** | `#232832` (`35,40,50`) | `#F0F2F7` (`240,242,247`) | `#262C36` (`38,44,54`) | `#FAFBFD` (`250,251,253`) |
-| **Primary Text** | `#F5F7FA` (`245,247,250`) | `#111827` (`17,24,39`) | `#F1F5F9` (`241,245,249`) | `#181D27` (`24,29,39`) |
-| **Inactive / Secondary Text** | `#98A1B2` (`152,161,178`) | `#64748B` (`100,116,139`) | `#9AA4B2` (`154,164,178`) | `#525D6D` (`82,93,109`) |
+| Role | `KushagraLight` | `KushagraDeep` | Target Spec |
+| :--- | :--- | :--- | :--- |
+| **Mica Window Content** | `#F7F9FC` (`95%` opaque) | `#0E1117` (`94%` opaque) | `>= 94%` opaque (`95%` Light / `94%` Deep) |
+| **Shell Glass Chrome** | `#F6F8FC` (`84%`, floor `72%`) | `#0D111A` (`80%`, floor `66%`) | APCA `|Lc| >= 80` target (`|Lc| >= 78` Light / `93+` Deep) |
+| **View Interior** | `#FFFFFF` (`#0F172A` text) | `#12161E` (`#F2F5FA` text) | `CR > 15:1` |
+| **Top HUD / Dock Preset** | `Kushagra-TopHUD` / `Kushagra-FloatingDock` | Unified Light & Deep synced | `kushagra-liquid-glass` `0..100` slider |
 
-### Golden Gate Liquid Glass Floating Chrome (`80%/85%` Target & Continuous `0..100` Control)
+### BlurPlus & GPU VRAM Governor (`Tier 1` / `Tier 2` / `Tier 3`)
 
-- **Panel Colorizer Presets (`Kushagra-GG27-Top`, `Kushagra-GG27-Top-Frosted`, `Kushagra-GG27-Dock`):**
-  - **Dark Defaults (Level `50`):** Top Transparent (`#0B1020`, `alpha: 0.09`), Top Frosted (`#161A24`, `alpha: 0.56`, `blurBehind: true`), Floating Dock (`#1A1E2A`, `alpha: 0.36`, rim `alpha: 0.26`), `80%`–`85%` popups (`#E80B1120` AI drawer, `#E61C212E` Control Pill), `#F8FAFC` foreground.
-  - **Light Parity (`kushagra-liquid-glass --sync-theme`):** `#F4F7FC` frosted glass surfaces (`Top 0.18`, `Top-Frosted 0.56..0.90`, `Dock 0.40..0.84`) with crisp `#0F172A` foreground and specular `#FFFFFF` rim highlights.
-- **APCA Contrast Floor:** All primary text and interactive labels on floating chrome MUST achieve **APCA `|Lc| >= 80`** (`#F8FAFC` / `#FFFFFF` on dark glass; `#0F172A` / `#111827` on light glass).
-- **`BlurPlus` Calibration (`kushagra-liquid-glass` `0..100` ↔ `kushagra-glass-toggle`):**
-  - Slider range: `BlurStrength=10..14` (`12` default Balanced `50%`), `DecorationBlurStrength=10`, `DockBlurStrength=10..14` (`12` default), `NoiseStrength=2`, `Contrast=1.14` (`1.02` Clear), `Brightness=0.98`, `Saturation=1.15`, `EdgeLighting=true`, `PhysicallyBasedRefraction=true`.
-  - Stock `kwin4_effect_translucencyEnabled=false` always (prevents washed-out text interiors).
+- **Slider Calibration:** `BlurStrength=10..14` (`12` balanced), `DecorationBlurStrength=10`, `NoiseStrength=2`, `EdgeLighting=true`, `PhysicallyBasedRefraction=true`. `kwin4_effect_translucencyEnabled=false` always.
+- **VRAM Guardrails:** `kushagra-liquid-glass` & `kushagra-glass-guard` classify hardware into **Tier 1** (`<= 2 GiB` VRAM / iGPU: FP16/reduced `BlurStrength=8` / `--reduce-transparency` on `<3.5 GiB` RAM or `llvmpipe`/`lavapipe`), **Tier 2** (`3..6 GiB` VRAM: balanced `BlurStrength=12`), and **Tier 3** (`>= 8 GiB` dGPU/unified: full crispness `BlurStrength=14`).
 
 ---
 
 ## 3. Typography Rules
 
-Defined in `files/system/etc/fonts/conf.d/65-kushagra-typography.conf`, `files/system/etc/xdg/kdeglobals`, and QML UIs:
+Defined in `files/system/etc/fonts/conf.d/65-kushagra-typography.conf`, `files/system/etc/xdg/kdeglobals`, and `KushagraTokens.qml`:
 
 - **Font Stacks:**
   - `sans-serif` / `system-ui`: `Inter` -> `Noto Sans` -> `Noto Sans Devanagari` -> `Lohit Devanagari`
   - `monospace`: `Cascadia Code` -> `Cascadia Mono` -> `Noto Sans Mono` -> `Noto Sans Devanagari` -> `Lohit Devanagari`
   - Fontconfig rendering: `antialias=true`, `hinting=true`, `hintstyle=hintslight`, `rgba=rgb`, `lcdfilter=lcddefault`.
-- **CRITICAL Qt6 19-Field QFont Lock:**
-  - Qt6 clamps legacy 10-field `Inter,...,400,...` strings into `Inter Black 900`. ALL persistent config files (`/etc/xdg/kdeglobals`, Konsole `KushagraGG27.profile`, `kushagra-ux-migrate`, `kushagra-ui-mode`) MUST write full **19-field Qt6 strings**:
-    - `font=Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0` (`desktopFont`, `menuFont`, `toolBarFont` identical)
-    - `smallestReadableFont=Inter,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0`
-    - `fixed=Cascadia Code,10.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0`
-    - `[WM] activeFont=Inter,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0`
-  - **Line Height (`1.45–1.6`):** All body copy, descriptions, error notices, and Devanagari text MUST use `lineHeight: 1.45` to `1.6` (e.g., `1.5` in Welcome prose) so Devanagari *matras* and vowel marks never clip.
-  - **Numeric Discipline:** Telemetry and readouts enable tabular numerals (`font.features: ({ "tnum": 1 })`); Plasma top-bar clock uses `Inter`, `fontSize=10`, `fontStyleName="Regular"`, `fontWeight=400`, `customDateFormat="ddd d MMM"`.
+- **CRITICAL Qt6 19-Field `QFont` Lock:**
+  - Qt6 clamps legacy 10-field strings to `Inter Black 900`. ALL configs (`kdeglobals`, `Kushagra*.profile`, `kushagra-ux-migrate`, `kushagra-ui-mode`) MUST emit full **19-field Qt6 strings**:
+    - **Light Mode (Regular `400`):** `Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0` (`fixed`: `Cascadia Code,10.5,-1,5,400,...`)
+    - **Deep Mode (Medium `500` Compensatory Nocturnal Weight):** `Inter,10,-1,5,500,0,0,0,0,0,0,0,0,0,0,1,,0,0` (`>= 10 pt` minimum UI/terminal sizing; `fixed`: `Cascadia Code,10.5,-1,5,500,...`)
+    - **Window Titles (`600` SemiBold):** `[WM] activeFont=Inter,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0`
+  - **Line Height (`1.45–1.6`):** Body prose and Devanagari strings MUST use `lineHeight: 1.45`–`1.6` so vowel signs (*matras*) never clip.
+  - **Numeric Discipline:** All telemetry, clocks, and counters use `font.features: ({ "tnum": 1 })`.
 
 ---
 
 ## 4. Component Stylings & Brand Mark Geometry
 
-### G2-Continuous `100×100` Squircle Icon Geometry (`r=22.5, s=0.6`)
+### G2-Continuous `100×100` Squircle Icons & Flatpak Shadowing Protection
 
-- Custom `KushagraSpatial` G2 squircle icons (`files/system/usr/share/icons/KushagraSpatial/`) and app brand tiles follow **G2-continuous `100×100` squircle geometry (`r=22.5`, smoothing factor `s=0.6`)** with a crisp `1.2px` specular rim, scaled cleanly to `128×128` (`8px` safe margin) or `512×512` SVGs under `files/system/usr/share/icons/hicolor/scalable/apps/`.
-- Never embed `<feDropShadow>` SVG filter elements in icon masters consumed by QtSvg (`QIcon` / QML `Image`), which renders filters inconsistently.
+- `KushagraSpatial` (`Inherits=Papirus-Dark,breeze-dark,hicolor`) & `KushagraSpatialLight` (`Inherits=Papirus-Light,breeze,hicolor`) standardize launcher tiles on **G2-continuous `100×100` squircle geometry (`r=22.5`, smoothing `s=0.6`)** with **reverse-DNS Flatpak IDs** (`org.mozilla.firefox`, `com.visualstudio.code`, `org.onlyoffice.desktopeditors`, etc.) and `.ColorScheme-Text` monochrome symbolic icons.
+- No `<feDropShadow>` SVG filter elements (incompatible with QtSvg).
 
-### Flat Hindi `क` Brand Mark Rules
+### Flat Hindi `क` & Distinct `Ai साथी` Mark
 
-- The Kushagra OS / `Ai साथी` Hindi **`क`** brand mark MUST be rendered **flat** with uniform high-contrast geometry (`#FFFFFF` on Chakra Navy `#003366`/`#002244` or Saffron `#FF9933` accent pill), zero bevels, zero multi-stop AI purple-pink gradients, and clean stroke weights legible down to `16×16` and `20×20` top-bar chips.
+- **`क` System Mark (`emblem.svg`):** Strictly reserved for Kushagra OS entrypoints (Top HUD left launcher mark & Plymouth splash). Rendered **flat**, high-contrast monochrome (`#0B1120` Light / `#F6F9FD` Deep / `#FFFFFF` boot splash).
+- **`Ai साथी` Mark (`kai-mark.svg`):** Dedicated sparkle/neural geometric glyph paired with **`0 MB` idle status** in Top HUD & Launchpad—distinct from the OS `क` emblem.
 
-### Classic Breeze Enforcement (Never `Breeze (Union)`)
+### Classic Breeze & Native Icons / Accessibility
 
-- `kdeglobals`: `LookAndFeelPackage=org.kde.breezedark.desktop` (Dark) or `org.kde.breeze.desktop` (Light), `widgetStyle=Breeze`, `ShowIconsInMenuItems=false`.
-- Qt6 Quick Controls: `QT_QUICK_CONTROLS_STYLE=org.kde.desktop` in `control-center/main.py`; `QT_QUICK_CONTROLS_STYLE=Basic` in standalone frameless/kiosk apps (`kai`, `oobe`, `installer`).
-- **STRICT PROHIBITION:** Never write or assign `Union` or `Breeze (Union)` in `kdeglobals`, `Main.qml`, or `main.py` (enforced in `tests/audit_repo.py` and `tests/e2e_v090_rc.py`).
-
-### Native Icons & Accessibility Labels
-
-- Use `Kirigami.Icon` (`isMask: true` for monochrome top-bar SVGs) or `Button { icon.name: ... }` for all UI icons—**never** raw emoji characters (`📄`, `📋`, `🔊`, `🔇`, `🌐`, `🎙`, `⏹`, `🔒`, `⚙`) as UI icons.
-- Every interactive control (`Button`, `Switch`, `Slider`, `CheckBox`, `ComboBox`, `TextField`, `TextArea`, `ItemDelegate`, clickable `MouseArea`) MUST define `Accessible.name` (and `Accessible.role` on custom `MouseArea` buttons).
+- `LookAndFeelPackage=org.kde.breeze.desktop`, `widgetStyle=Breeze`, `ShowIconsInMenuItems=false` (`Union` strictly banned).
+- `QT_QUICK_CONTROLS_STYLE=org.kde.desktop` in `control-center`, `Basic` in frameless apps (`kai`, `oobe`, `installer`, `this-pc`).
+- Use `Kirigami.Icon` (`isMask: true` for monochrome panel glyphs)—never raw Unicode pictographs/emojis—and attach `Accessible.name` (plus `Accessible.role` on clickable `MouseArea`s) to every interactive element.
 
 ---
 
-## 5. Layout Principles
+## 5. Layout Principles & 4 Consolidated Plasmoids
 
-- **Kirigami Spacing Scale:** Use `Kirigami.Units.smallSpacing`, `Kirigami.Units.mediumSpacing`, `Kirigami.Units.largeSpacing`, `Kirigami.Units.gridUnit`, and `Kirigami.Units.iconSizes` across Qt6/Kirigami views.
-- **Desktop Layouts (`kushagra-ui-mode`):**
-  - `mac-glass` (**Default**): strict 2-panel Golden Gate architecture with `Containment=org.kde.desktopcontainment`:
-    1. `28px` Top Menu Bar (`org.kushagra.tophud`, `org.kde.plasma.appmenu`, expanding spacer, filtered `systemtray` with subtle chevron, `org.kushagra.spotlight`, `org.kushagra.aiorb`, `org.kushagra.controlpill`, `org.kde.plasma.digitalclock`).
-    2. `68px` Bottom Floating Liquid Glass Dock (`dodgewindows`, `Kushagra-GG27-Dock`, manual `icontasks` `sortingStrategy=1` + `org.kushagra.dockdivider` + `org.kushagra.docktrash`). Legacy 3rd Spaces panel is pruned on migration.
-  - `windows-11`: `54px` full-width docked bottom taskbar (`Kushagra-DockedBar`), centered launcher + `org.kushagra.searchpill` + pinned tasks, `statuspill`, pager, tray, clock (`Inter` Regular `400`).
-- **Desktop Ergonomics:** `SingleClick=false`, `Edit Tiles=Meta+T`, `org.kde.dolphin.desktop` titled `Name=Files`, `KushagraGoldenGate` dual dark/light wallpaper default alongside 4 bundled 4K SVG wallpapers (`KushagraAurora`, `KushagraSunrise`, `KushagraForest`, `KushagraSilver`).
+- **Kirigami Spacing Scale & Motion Tokens:** `Kirigami.Units.*` + [`KushagraMotion.qml`](files/system/usr/share/kushagra-os/ui/KushagraMotion.qml) (`micro 100ms`, `popup 150ms`, `panel 220ms`, `spatial 280ms`, zero arbitrary timings).
+- **Consolidated Shell Architecture (`13 -> 4` Plasmoids):**
+  1. `org.kushagra.tophud`: **32px Original Top HUD** (`Kushagra-TopHUD`, `क` mark -> Launchpad, spatial workspace pills `1 · 2 · 3`, focused app title, `tabular-nums` centered clock, `0 MB` idle / Active `Ai साथी` trigger, `अ/A` Fcitx5 indicator, filtered monochrome tray, Control Pill trigger). Zero fake macOS "Finder" bar.
+  2. `org.kushagra.dock`: **Floating Liquid Glass Bottom Dock** (`Kushagra-FloatingDock`, `68px` visual capsule, `dodgewindows`, **Fitts's Law `0 px` bottom hit strip** flush to `y = screenBottom`, `46–48 px` hit targets, `<= 1.08x` vertical lift without lateral wave displacement, `4×4 px` luminous running dots, internal `1px` divider + Downloads & Trash).
+  3. `org.kushagra.controlpill`: Unified Control Center popup (Light/Deep toggle, Auto Circadian `07:00`/`19:00` toggle, Clarity slider `66%`/`72%` APCA-clamped floor, Tier 1/2/3 GPU selector, Kushagra Sound Mute toggle).
+  4. `org.kushagra.launchpad`: Full-screen G2 squircle launcher + KRunner instant search + embedded `0 MB` idle `Ai साथी` quick bar.
+- **Familiar Mode (`windows-11`):** `54px` full-width docked bar (`Kushagra-DockedBar`) + `org.kde.desktopcontainment` (`Meta+T`, `SingleClick=false`, `Name=Files`, `KushagraSpatial` default dual-polarity Light/Deep wallpapers).
 
 ---
 
-## 6. Depth & Elevation
+## 6. Native C++ `KDecoration3`, Depth, Audio & Boot Continuity
 
-- **Single-Container Hierarchy:** Keep cards flat at **1–2 container levels max**—never triple-nested cards (`card > card > card`).
-- **Window Chrome & Radii:**
-  - `kwinrc` `[org.kde.kdecoration2]`: `library=org.kde.kwin.aurorae.v2`, `theme=__aurorae__svg__Kushagra-GoldenGate-27`, `ButtonsOnLeft=XIA`, `ButtonsOnRight=` (12px macOS traffic lights, 13px top/bottom radii).
-  - `breezerc`: `OutlineEnabled=true` (NEVER `OutlineIntensity`), `RoundedCorners=true`, `BorderSize=BorderNone`, `ShadowSize=ShadowVeryLarge`, `ShadowStrength=185`, `MenuOpacity=88`, `SidePanelDrawFrame=false`, `TitleAlignment=AlignCenterFullWidth`.
-  - `kwinrc` `[Effect-blurplus]`: `DockCornerRadius=20`, `MenuCornerRadius=12`, `TopCornerRadius=13`, `BottomCornerRadius=13`, `UseDeclaredCornerRadius=true`, `DynamicCorners=true`, `RoundCornersOfMaximizedWindows=false`, `AnimationDurationFactor=1.0`.
-  - Floating cards: `Kirigami.ShadowedRectangle` (`radius: 23`, `shadow.size: 28`, `yOffset: 10`) or `1px` border (`Qt.rgba(..., 0.16–0.28)`).
+- **Compiled C++ `KDecoration3` (`org.kushagra.decoration.so`):** Replaces Aurorae SVG themes cleanly under `/usr/lib64/qt6/plugins/org.kde.kdecoration3/` (`files/src/kushagra-decoration/`), delivering `1.25x` HiDPI pixel snapping, `14px` unmaximized / `0px` maximized corners, `1px` crisp structural border, and monochrome geometric Kushagra window buttons (`M` left / `IAX` right: `—`, `▢`, `×`).
+- **PyQt6 AOT Bytecode (`.qmlc` / `.rcc`) & Clean Window Rules:** `compile_qml_rcc.sh` + `13-compile-qml-rcc.sh` precompile all 5 apps for sub-300ms cold starts.
+- **Unified GTK3/GTK4 `@media` & Flatpak/Wayland Hygiene:** Single `gtk.css` with `@media (prefers-color-scheme: light/dark)` updates running GTK4/libadwaita apps immediately on toggle; `/etc/flatpak/overrides/global` & `/etc/environment.d/50-kushagra-wayland.conf` (`ELECTRON_OZONE_PLATFORM_HINT=auto`, zero `GTK_IM_MODULE`).
+- **Architectural Acoustic Theme (`kushagra`):** 13 subtle 48kHz Vorbis cues (`<= -18 LUFS`, `<= 280 ms`, muted globally via Control Pill/Notification config).
+- **Boot Continuity:** Matching Light-Mode `kushagra-spatial-light.png` wallpaper across Plymouth `क` HiDPI splash (`--retain-splash` handoff) -> `plasmalogin` -> Plasma desktop.
 
 ---
 
 ## 7. Do's and Don'ts
 
 ### Do
-- Keep `k-ai-engine.socket`, `k-ai-ragd.socket`, and `k-ai-voice.socket` lazy (`0 MB` idle RSS).
-- Pair every dynamic list/async view with explicit **empty** and **error** states.
-- Use `Kirigami.Icon`, `lightSurface` polarity, `Accessible.name`, tabular `"tnum": 1` numerals, and bilingual EN/HI strings.
-- Respect `kushagra-glass-guard` (`< 3.5 GiB` RAM or `llvmpipe`/`lavapipe` software GPU auto-disables blur).
+- Source ALL colors, alphas, typography, and motion durations from `tokens.json` -> `KushagraTokens` / `ThemeTokens.js` / `KushagraMotion`.
+- Keep `k-ai-engine.socket`, `k-ai-ragd.socket`, and `k-ai-voice.socket` socket-activated (`0 MB` idle RSS).
+- Pair dynamic lists with **empty** & **error** states, `Accessible.name`, `Kirigami.Icon`, and `tnum`.
+- Enforce `Containment=org.kde.desktopcontainment` and `kushagra-ux-migrate --pre-shell` safety.
 
 ### Don't
-- Never use `Breeze (Union)` / `Union` or deprecated `OutlineIntensity` anywhere in Qt/Plasma configs.
-- Never write 10-field `Inter,...,400,...` font strings or hardcode `/home/<user>` / `/var/home/<user>` paths in committed runtime files.
-- Never use `Containment=org.kde.plasma.desktop` in Plasma defaults.
-- Never enable `kwin4_effect_translucencyEnabled` or drop window content opacity below `94–95%`.
-- Never use raw emoji pictographs, triple-nested cards, generic purple-pink AI gradients, or global `GTK_IM_MODULE` / `QT_IM_MODULE` in `/etc/environment`.
+- Never hardcode raw `#RRGGBB` literals in shell plasmoid QML, `Union` / `Breeze (Union)`, deprecated `OutlineIntensity`, 10-field `Inter` fonts, `<feDropShadow>` SVG filters, Aurorae SVGs, or `/home/<user>` / `/var/home/<user>` paths.
+- Never drop window content opacity below `94–95%` or Liquid Glass below `66%` Deep / `72%` Light APCA readability floors.
+- Never place raw emoji pictographs in UI controls or allow `GTK_IM_MODULE` / `QT_IM_MODULE` in `/etc/environment`.
 
 ---
 
-## 8. Responsive Behavior & Accessibility
+## 8. Responsive Behavior & Verification Gate
 
-- **Responsive Grids:** Control Center overview switches `columns: width >= Kirigami.Units.gridUnit * 40 ? 2 : 1`; wallpaper picker adapts `4 : 2`; `k-ai-drawer` scales `min(460, max(360, 0.30 * availableWidth))`.
-- **Accessibility Modes (`kushagra-ui-mode`, `kushagra-glass-toggle`, `kushagra-accessibility`, `kushagra-control-center`):**
-  - `--reduce-transparency on`: disables KWin blur and locks `opacityactive=100` / `opacityinactive=100` in `kwinrulesrc`.
-  - `--high-contrast on`: switches to `KushagraMicaDarkHC` / `KushagraMicaLightHC`, sets `contrast=7` in `kdeglobals`, and `OutlineEnabled=true` in `breezerc`.
-  - `Low-RAM Mode`: disables Baloo indexing, disables blur, halves animation duration (`0.5`; restores `1.0`).
-  - Screen Reader & Zoom: Plasma 6 Wayland **AT-SPI2** (`Orca` + `speech-dispatcher`, `Meta+Alt+S`) and KWin Zoom Magnifier (`Meta+=` / `Meta+-` / `Meta+0`).
-
----
-
-## 9. Agent Prompt Guide
-
-When creating or modifying Kushagra OS UI files (`*.qml`, `*.colors`, `*.js`, `*.svg`), follow this checklist:
-
-1. **Theme & Polarity:** Import `org.kde.kirigami as Kirigami`; derive `lightSurface: Kirigami.Theme.textColor.r <= 0.5` on desktop chrome so Dark (`#F8FAFC`) and Light (`#0F172A`) maintain `APCA |Lc| >= 80`. Never reference `Union`.
-2. **Icons & A11y:** Use `Kirigami.Icon { isMask: true }` for monochrome panel SVGs (zero raw emoji icons) and attach `Accessible.name` to all interactive controls.
-3. **Typography:** Use 19-field Qt6 `Inter` Regular (`400`) + `Noto Sans Devanagari` fallback, `lineHeight: 1.45–1.6` for prose, and `font.features: ({ "tnum": 1 })` for numbers/telemetry.
-4. **Geometry & Containers:** Use `Kirigami.Units` spacing, `100×100` (`r=22.5, s=0.6`) G2 squircle icon geometry + flat `क` mark, max 1–2 container levels (zero triple-nested cards), and explicit empty + error states.
-5. **Verification:** Compile all `.qml` files with offscreen `QQmlComponent` and pass `python3 tests/audit_repo.py`, `bash tests/check_bash.sh`, and `python3 tests/e2e_v090_rc.py --unit-only`.
+- **Responsive Grids & Clamped Glass:** Wallpaper cards & Control Center columns adapt dynamically; `kushagra-liquid-glass` clamps Light (`>=0.72`) and Deep (`>=0.66`) alpha floors.
+- **Verification Gate (`5` Tools):**
+  1. `python3 files/scripts/build_ui_tokens.py --compile-repo --check` (APCA & WCAG contrast + token schema parity)
+  2. `bash files/scripts/compile_qml_rcc.sh --check` + `g++` CMake `KDecoration3` build (`-Wall -Wextra -Werror`)
+  3. `python3 tests/audit_repo.py`
+  4. `bash tests/check_bash.sh`
+  5. `python3 tests/e2e_v090_rc.py --unit-only`

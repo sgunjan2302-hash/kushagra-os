@@ -1,0 +1,3 @@
+module Kushagra.UI
+singleton KushagraTokens 1.0 KushagraTokens.qml
+singleton KushagraMotion 1.0 KushagraMotion.qml

@@ -108,9 +108,14 @@ for j in js_files:
 if js_ok:
     record('JS Layout API Validation', 'PASS', 'All layout JS scripts use string lengthMode')
 
-# 6. Line Endings Check (scripts, OOBE/Installer/WinRun Python/QML, systemd unit, MIME/profile)
+# 6. Line Endings Check (scripts, OOBE/Installer/WinRun Python/QML, C++ KDecoration3, systemd units, tokens, sounds, GTK)
 lf_targets = (
     glob.glob('files/scripts/*.sh')
+    + glob.glob('files/scripts/*.py')
+    + glob.glob('files/src/kushagra-decoration/*.cpp')
+    + glob.glob('files/src/kushagra-decoration/*.h')
+    + glob.glob('files/src/kushagra-decoration/*.json')
+    + ['files/src/kushagra-decoration/CMakeLists.txt']
     + glob.glob('files/system/usr/bin/kushagra-*')
     + glob.glob('files/system/usr/bin/k-ai-*')
     + glob.glob('files/system/usr/libexec/kushagra-*')
@@ -125,25 +130,37 @@ lf_targets = (
     + glob.glob('files/system/usr/share/kushagra-os/kai/*.qml')
     + glob.glob('files/system/usr/share/kushagra-os/control-center/*.py')
     + glob.glob('files/system/usr/share/kushagra-os/control-center/*.qml')
+    + glob.glob('files/system/usr/share/kushagra-os/this-pc/*.py')
+    + glob.glob('files/system/usr/share/kushagra-os/this-pc/*.qml')
+    + glob.glob('files/system/etc/skel/.config/gtk-*/*')
+    + glob.glob('files/system/etc/xdg/gtk-*/*')
+    + ['files/system/etc/udev/rules.d/88-kushagra-storage.rules']
     + glob.glob('files/system/usr/share/plasma/plasmoids/*/contents/ui/*.qml')
     + glob.glob('files/system/usr/share/kushagra-os/layouts/*.js')
+    + glob.glob('files/system/usr/share/kushagra-os/ui/*')
+    + ['files/system/usr/share/kushagra-os/tokens.json']
     + glob.glob('files/system/usr/share/color-schemes/*.colors')
     + glob.glob('files/system/etc/skel/.config/panel-colorizer/presets/*/settings.json')
     + glob.glob('files/system/usr/share/wallpapers/Kushagra*/metadata.json')
     + glob.glob('files/system/usr/share/wallpapers/Kushagra*/contents/images/*.svg')
-    + glob.glob('files/system/usr/share/aurorae/themes/Kushagra-GoldenGate-27/*.svg')
     + glob.glob('files/system/usr/share/konsole/*')
     + glob.glob('files/system/etc/skel/.local/share/kxmlgui6/konsole/*')
     + [
         'files/system/etc/xdg/plasmarc',
         'files/system/etc/xdg/konsolerc',
         'files/system/etc/xdg/dolphinrc',
+        'files/system/etc/xdg/plasmanotifyrc',
+        'files/system/etc/environment.d/50-kushagra-wayland.conf',
+        'files/system/etc/flatpak/overrides/global',
+        'files/system/usr/lib/plasmalogin/defaults.conf',
+        'files/system/usr/lib/systemd/system/plasmalogin.service.d/plymouth-handoff.conf',
+        'files/system/usr/lib/systemd/user/kushagra-circadian.service',
+        'files/system/usr/lib/systemd/user/kushagra-circadian.timer',
+        'files/system/usr/share/sounds/kushagra/index.theme',
         'files/system/usr/share/icons/KushagraSpatial/index.theme',
+        'files/system/usr/share/icons/KushagraSpatialLight/index.theme',
         'files/system/usr/share/plasma/desktoptheme/kushagra-spatial/metadata.json',
         'files/system/usr/share/plasma/desktoptheme/kushagra-spatial/plasmarc',
-        'files/system/usr/share/plasma/desktoptheme/kushagra-spatial/colors',
-        'files/system/usr/share/aurorae/themes/Kushagra-GoldenGate-27/metadata.desktop',
-        'files/system/usr/share/aurorae/themes/Kushagra-GoldenGate-27/Kushagra-GoldenGate-27rc',
     ]
     + [
         'DESIGN.md',
@@ -202,8 +219,10 @@ lf_targets = (
         'files/system/etc/xdg/kwinrc',
         'files/system/etc/xdg/kwinrulesrc',
         'files/system/etc/xdg/kdeglobals',
-        'files/system/usr/share/color-schemes/KushagraGlassDark.colors',
-        'files/system/usr/share/color-schemes/KushagraGlassLight.colors',
+        'files/system/usr/share/color-schemes/KushagraLight.colors',
+        'files/system/usr/share/color-schemes/KushagraDeep.colors',
+        'files/system/usr/share/color-schemes/KushagraLightHC.colors',
+        'files/system/usr/share/color-schemes/KushagraDeepHC.colors',
         'files/system/etc/xdg/kglobalshortcutsrc',
         'files/system/etc/xdg/kded6rc',
         'files/system/etc/xdg/plasma-welcomerc',
@@ -1057,11 +1076,11 @@ try:
     kdeglobals_txt = open('files/system/etc/xdg/kdeglobals', 'r', encoding='utf-8').read()
     kwinrules_txt = open('files/system/etc/xdg/kwinrulesrc', 'r', encoding='utf-8').read()
     has_palette_and_rules = (
-        os.path.exists('files/system/usr/share/color-schemes/KushagraGlassDark.colors')
-        and os.path.exists('files/system/usr/share/color-schemes/KushagraGlassLight.colors')
-        and os.path.exists('files/system/usr/share/color-schemes/KushagraGoldenGateDark.colors')
-        and os.path.exists('files/system/usr/share/color-schemes/KushagraGoldenGateLight.colors')
-        and 'ColorScheme=KushagraGoldenGateDark' in kdeglobals_txt
+        os.path.exists('files/system/usr/share/color-schemes/KushagraLight.colors')
+        and os.path.exists('files/system/usr/share/color-schemes/KushagraDeep.colors')
+        and os.path.exists('files/system/usr/share/color-schemes/KushagraLightHC.colors')
+        and os.path.exists('files/system/usr/share/color-schemes/KushagraDeepHC.colors')
+        and 'ColorScheme=KushagraLight' in kdeglobals_txt
         and 'union' not in kdeglobals_txt.lower()
         and 'opacityactive=100' in kwinrules_txt
         and 'opacityactiverule=2' in kwinrules_txt
@@ -1949,15 +1968,19 @@ try:
         all(p in pkg_v9 for p in ['rsms-inter-fonts', 'kf6-kirigami', 'kf6-qqc2-desktop-style', 'papirus-icon-theme', 'papirus-icon-theme-dark', 'papirus-icon-theme-light'])
         and '10-build-panel-colorizer.sh' in recipe_v9
         and '11-fix-distrobox-podman6.sh' in recipe_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 (v1.1.1)"' in recipe_v9
+        and '12-build-kushagra-decoration.sh' in recipe_v9
+        and '13-compile-qml-rcc.sh' in recipe_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 (v1.2.0)"' in recipe_v9
         and recipe_v9.index('10-build-panel-colorizer.sh') < recipe_v9.index('type: initramfs')
         and recipe_v9.index('11-fix-distrobox-podman6.sh') < recipe_v9.index('type: initramfs')
-        and 'Kushagra OS DX (v1.1.1)' in dx_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.1.1)"' in dx_v9
-        and 'Kushagra OS NVIDIA (v1.1.1)' in nv_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.1.1)"' in nv_v9
-        and 'Kushagra OS DX NVIDIA (v1.1.1)' in dxnv_v9
-        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.1.1)"' in dxnv_v9
+        and recipe_v9.index('12-build-kushagra-decoration.sh') < recipe_v9.index('type: initramfs')
+        and recipe_v9.index('13-compile-qml-rcc.sh') < recipe_v9.index('type: initramfs')
+        and 'Kushagra OS DX (v1.2.0)' in dx_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX (v1.2.0)"' in dx_v9
+        and 'Kushagra OS NVIDIA (v1.2.0)' in nv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 NVIDIA (v1.2.0)"' in nv_v9
+        and 'Kushagra OS DX NVIDIA (v1.2.0)' in dxnv_v9
+        and 'PRETTY_NAME: "Kushagra OS 45 DX NVIDIA (v1.2.0)"' in dxnv_v9
     )
 
     colorizer_hook = open('files/scripts/10-build-panel-colorizer.sh', 'r', encoding='utf-8').read()
@@ -1975,32 +1998,25 @@ try:
         and os.path.exists(f'files/system/usr/share/wallpapers/{w}/contents/images/3840x2160.svg')
         for w in wp_names
     ) and (
-        os.path.exists('files/system/usr/share/wallpapers/KushagraGoldenGate/metadata.json')
-        and os.path.exists('files/system/usr/share/wallpapers/KushagraGoldenGate/contents/images/3840x2160.png')
-        and os.path.exists('files/system/usr/share/wallpapers/KushagraGoldenGate/contents/images/kushagra-gg27-abstract-dark.png')
-        and os.path.exists('files/system/usr/share/wallpapers/KushagraGoldenGate/contents/images/kushagra-gg27-abstract-light.png')
+        os.path.exists('files/system/usr/share/wallpapers/KushagraSpatial/metadata.json')
+        and os.path.exists('files/system/usr/share/wallpapers/KushagraSpatial/contents/images/kushagra-spatial-light.png')
+        and os.path.exists('files/system/usr/share/wallpapers/KushagraSpatial/contents/images/kushagra-spatial-deep.png')
     )
     if wp_ok:
         for w in wp_names:
             _json_v9.loads(open(f'files/system/usr/share/wallpapers/{w}/metadata.json', 'r', encoding='utf-8').read())
             ET.fromstring(open(f'files/system/usr/share/wallpapers/{w}/contents/images/3840x2160.svg', 'r', encoding='utf-8').read())
-        _json_v9.loads(open('files/system/usr/share/wallpapers/KushagraGoldenGate/metadata.json', 'r', encoding='utf-8').read())
+        _json_v9.loads(open('files/system/usr/share/wallpapers/KushagraSpatial/metadata.json', 'r', encoding='utf-8').read())
 
     ET.fromstring(font_conf)
-    for preset in [
-        'Kushagra-GG27-Top', 'Kushagra-GG27-Top-Frosted', 'Kushagra-GG27-Dock',
-        'Kushagra-TopHud', 'Kushagra-FloatingDock', 'Kushagra-DockedBar', 'Kushagra-Spaces',
-    ]:
+    for preset in ['Kushagra-TopHUD', 'Kushagra-FloatingDock', 'Kushagra-DockedBar']:
         pj = _json_v9.loads(open(f'files/system/etc/skel/.config/panel-colorizer/presets/{preset}/settings.json', 'r', encoding='utf-8').read())
         gs = pj.get('globalSettings', {})
         assert 'nativePanel' in gs and 'stockPanelSettings' in gs, f'{preset} missing nativePanel/stockPanelSettings in globalSettings'
 
     mica_schemes_ok = all(
         os.path.exists(f'files/system/usr/share/color-schemes/{s}.colors')
-        for s in [
-            'KushagraGoldenGateDark', 'KushagraGoldenGateLight',
-            'KushagraMicaDark', 'KushagraMicaLight', 'KushagraMicaDarkHC', 'KushagraMicaLightHC',
-        ]
+        for s in ['KushagraLight', 'KushagraDeep', 'KushagraLightHC', 'KushagraDeepHC']
     )
 
     kwin_xdg = open('files/system/etc/xdg/kwinrc', 'r', encoding='utf-8').read()
@@ -2008,8 +2024,8 @@ try:
     lock_v9 = open('files/system/etc/xdg/kscreenlockerrc', 'r', encoding='utf-8').read()
     greeter_v9 = open('files/system/etc/plasmalogin.conf.d/20-kushagra-branding.conf', 'r', encoding='utf-8').read()
     tophud_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml', 'r', encoding='utf-8').read()
-    statuspill_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.statuspill/contents/ui/main.qml', 'r', encoding='utf-8').read()
-    welcome_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.welcome/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    controlpill_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    launchpad_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.launchpad/contents/ui/main.qml', 'r', encoding='utf-8').read()
     mac_non_comment = "\n".join(
         ln for ln in mac_js.splitlines() if not ln.lstrip().startswith("//")
     )
@@ -2026,15 +2042,16 @@ try:
         and 'Inter' in font_conf and 'Noto Sans Devanagari' in font_conf
         and 'SingleClick=false' in kdeglobals_v9 and 'Theme=KushagraSpatial' in kdeglobals_v9 and 'ShowIconsInMenuItems=false' in kdeglobals_v9 and 'union' not in kdeglobals_v9.lower()
         and 'OutlineEnabled=true' in breezerc_v9 and 'OutlineIntensity' not in breezerc_v9
-        and 'KushagraGoldenGate' in lock_v9 and 'KushagraGoldenGate' in greeter_v9 and 'autologin' not in greeter_v9.lower()
+        and 'KushagraSpatial' in lock_v9 and 'KushagraSpatial' in greeter_v9 and 'autologin' not in greeter_v9.lower()
         and '[kushagra-mica-apps]' in rules_v9 and 'opacityactive=100' in rules_v9
-        and 'ExcludeDocks=false' in kwin_xdg and 'scaleEnabled=true' in kwin_xdg and 'Kushagra-GoldenGate-27' in kwin_xdg and 'DockCornerRadius=20' in kwin_xdg
-        and 'emblem.svg' in tophud_qml and 'Finder' in tophud_qml and '/usr/bin/kushagra-control-center' in tophud_qml
-        and 'systemctl --user is-active' in statuspill_qml and '11435' not in statuspill_qml and 'k-ai-engine status' not in statuspill_qml
-        and '/usr/bin/k-ai-drawer' in welcome_qml and '/usr/bin/kushagra-control-center' in welcome_qml
-        and 'org.kde.plasma.appmenu' in mac_non_comment
+        and 'ExcludeDocks=false' in kwin_xdg and 'scaleEnabled=true' in kwin_xdg and 'library=org.kushagra.decoration' in kwin_xdg and 'DockCornerRadius=20' in kwin_xdg and 'TopCornerRadius=14' in kwin_xdg
+        and 'emblem.svg' in tophud_qml and 'kai-mark.svg' in tophud_qml and 'Finder' not in tophud_qml and '/usr/bin/kushagra-control-center' in tophud_qml
+        and 'systemctl --user is-active' in tophud_qml and '11435' not in tophud_qml and 'k-ai-engine status' not in tophud_qml
+        and '/usr/bin/k-ai-drawer' in launchpad_qml and '/usr/bin/kushagra-control-center' in controlpill_qml
+        and 'org.kushagra.tophud' in mac_non_comment and 'org.kushagra.dock' in mac_non_comment
+        and 'org.kde.plasma.appmenu' not in mac_non_comment
         and 'luisbocanegra.panel.colorizer' in mac_js
-        and 'Kushagra-GG27-Dock' in mac_js and 'org.kushagra.docktrash' in mac_js
+        and 'Kushagra-FloatingDock' in mac_js
         and 'org.kushagra.spaces' not in mac_non_comment
         and 'kushagra-control-center.desktop' in win11_js
         and 'mac-glass' in ui_mode_raw and 'windows-11' in ui_mode_raw
@@ -2101,12 +2118,12 @@ try:
     has_v9_gates = (
         'kushagra-ui-mode' in tuning_v9 and 'kushagra-control-center' in tuning_v9
         and 'kushagra-ai-bench' in tuning_v9 and 'kushagra-podman-compat' in tuning_v9
-        and 'Kushagra-Spaces' in tuning_v9 and 'org.kushagra.spaces' in tuning_v9
+        and 'Kushagra-FloatingDock' in tuning_v9 and 'org.kushagra.dock' in tuning_v9
         and 'NetworkManager-wait-online.service' in tuning_v9
         and 'org.kde.dolphin.desktop' in tuning_v9 and 'Name=Files' in tuning_v9
         and 'kushagra-ui-mode' in hc_v9 and 'kushagra-control-center' in hc_v9
         and 'kushagra-ai-bench' in hc_v9 and 'kushagra-podman-compat' in hc_v9
-        and 'composefs\\.digest=' in hc_v9 and 'Kushagra-Spaces' in hc_v9
+        and 'composefs\\.digest=' in hc_v9 and 'Kushagra-FloatingDock' in hc_v9
         and all(r in just_v9 for r in ['ui-mode *ARGS:', 'control-center *ARGS:', 'ai-bench *ARGS:', 'containers-compat-check *ARGS:'])
         and os.path.exists('tests/e2e_v090_rc.py')
         and os.path.exists('CHANGELOG.md')
@@ -2403,19 +2420,22 @@ try:
         and 'vram_gib < 3.5' in engine_src
         and 'ExecStartPre=' not in engine_svc_src
     )
-    scrim_alphas_ok = all(
-        float(_json_v101.loads(open(f'files/system/etc/skel/.config/panel-colorizer/presets/{p}/settings.json', 'r', encoding='utf-8').read())['globalSettings']['panel']['normal']['backgroundColor']['alpha']) >= 0.80
-        for p in ('Kushagra-FloatingDock', 'Kushagra-TopHud', 'Kushagra-Spaces')
-    ) and (
-        0.0 <= float(_json_v101.loads(open('files/system/etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top/settings.json', 'r', encoding='utf-8').read())['globalSettings']['panel']['normal']['backgroundColor']['alpha']) <= 0.25
-        and 0.45 <= float(_json_v101.loads(open('files/system/etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top-Frosted/settings.json', 'r', encoding='utf-8').read())['globalSettings']['panel']['normal']['backgroundColor']['alpha']) <= 0.90
-        and 0.25 <= float(_json_v101.loads(open('files/system/etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Dock/settings.json', 'r', encoding='utf-8').read())['globalSettings']['panel']['normal']['backgroundColor']['alpha']) <= 0.80
+    scrim_alphas_ok = (
+        float(_json_v101.loads(open('files/system/etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json', 'r', encoding='utf-8').read())['globalSettings']['panel']['normal']['backgroundColor']['alpha']) >= 0.85
+        and all(
+            0.72 <= float(_json_v101.loads(open(f'files/system/etc/skel/.config/panel-colorizer/presets/{p}/settings.json', 'r', encoding='utf-8').read())['globalSettings']['panel']['normal']['backgroundColor']['alpha']) <= 0.94
+            for p in ('Kushagra-TopHUD', 'Kushagra-FloatingDock')
+        )
     )
+    mac_layout_src = open('files/system/usr/share/kushagra-os/layouts/mac-glass.js', 'r', encoding='utf-8').read()
     layouts_clean = all(
         'hiddenItems' in open(f'files/system/usr/share/kushagra-os/layouts/{l}', 'r', encoding='utf-8').read()
         and 'org.kde.plasma.keyboardlayout' in open(f'files/system/usr/share/kushagra-os/layouts/{l}', 'r', encoding='utf-8').read()
         for l in ('mac-glass.js', 'modern-floating.js', 'windows-11.js', 'windows-classic.js')
-    ) and 'org.kushagra.searchpill' not in open('files/system/usr/share/kushagra-os/layouts/mac-glass.js', 'r', encoding='utf-8').read()
+    ) and not any(
+        legacy_p in mac_layout_src
+        for legacy_p in ('org.kushagra.searchpill', 'org.kushagra.docksearch', 'org.kushagra.spaces', 'org.kushagra.aiorb', 'org.kushagra.spotlight')
+    )
 
     wm_missing = [
         p for p in glob.glob('files/system/usr/share/applications/*.desktop')
@@ -2428,7 +2448,7 @@ try:
         'files/system/usr/share/kushagra-os/icons/squircle/systemsettings.svg',
     ]
     has_migration_v101 = (
-        'TARGET_UX_VERSION="1.1.1"' in ux_mig_src
+        'TARGET_UX_VERSION="1.2.0"' in ux_mig_src
         and 'org.kde.desktopcontainment' in ux_mig_src
         and 'Containment=org.kde.desktopcontainment' in tuning_v102
         and 'Containment=org.kde.plasma.desktop' not in tuning_v102
@@ -2442,184 +2462,261 @@ try:
         and not wm_missing
     )
     if has_rag_idle_zero and has_vram_safe_detect and scrim_alphas_ok and layouts_clean and has_migration_v101:
-        record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'PASS', '0MB socket ragd, 2GB VRAM detect cap, APCA >=0.80 scrims + GG27 glass alphas, tray hiddenItems, tasks.svgz, squircles, immutable polkit, v1.1.1 migration verified')
+        record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'PASS', '0MB socket ragd, 2GB VRAM detect cap, APCA-verified glass alphas, tray hiddenItems, tasks.svgz, squircles, immutable polkit, v1.2.0 migration verified')
     else:
         record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'FAIL', f'rag={has_rag_idle_zero}, vram={has_vram_safe_detect}, scrim={scrim_alphas_ok}, layouts={layouts_clean}, mig={has_migration_v101}, wm_missing={wm_missing}')
 except Exception as e:
     record('v1.0.1 Core Invariants & Visual Hygiene Contract', 'FAIL', str(e))
 
-# 34. v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Mode Parity, Unified Control Center & Zero Hardcoded User Paths Contract
+# 34. v1.2.0 Architectural Glass, Dual-Polarity Circadian UI, Native C++ KDecoration3, Fitts's Law Dock & Compiled QML Contract
 try:
-    import configparser as _cp_gg
-    import gzip as _gzip_gg
-    import xml.etree.ElementTree as _ET_gg
+    import configparser as _cp_v12
+    import gzip as _gzip_v12
+    import json as _json_v12
+    import xml.etree.ElementTree as _ET_v12
 
-    # 34a. Strict 19-field Qt6 Inter Regular font format + ShowIconsInMenuItems=false + KushagraSpatial + KushagraGoldenGateDark
-    _kg_gg = _cp_gg.ConfigParser(interpolation=None, strict=False)
-    _kg_gg.optionxform = str
-    _kg_gg.read('files/system/etc/xdg/kdeglobals', encoding='utf-8')
+    # 34a. Strict 19-field Qt6 Inter font format + ShowIconsInMenuItems=false + KushagraSpatialLight + KushagraLight + SoundTheme
+    _kg_v12 = _cp_v12.ConfigParser(interpolation=None, strict=False)
+    _kg_v12.optionxform = str
+    _kg_v12.read('files/system/etc/xdg/kdeglobals', encoding='utf-8')
     font_19_errors = []
     for fk in ('font', 'desktopFont', 'menuFont', 'toolBarFont', 'smallestReadableFont', 'fixed'):
-        fv = _kg_gg.get('General', fk, fallback='')
+        fv = _kg_v12.get('General', fk, fallback='')
         parts = fv.split(',')
         if len(parts) != 19 or parts[4] != '400':
             font_19_errors.append(f'General/{fk}={fv!r} (fields={len(parts)})')
-    wm_fv = _kg_gg.get('WM', 'activeFont', fallback='')
+    wm_fv = _kg_v12.get('WM', 'activeFont', fallback='')
     wm_parts = wm_fv.split(',')
     if len(wm_parts) != 19 or wm_parts[4] != '600':
         font_19_errors.append(f'WM/activeFont={wm_fv!r} (fields={len(wm_parts)})')
 
     kg_settings_ok = (
-        _kg_gg.get('KDE', 'ShowIconsInMenuItems', fallback='') == 'false'
-        and _kg_gg.get('Icons', 'Theme', fallback='') == 'KushagraSpatial'
-        and _kg_gg.get('General', 'ColorScheme', fallback='') == 'KushagraGoldenGateDark'
-        and _kg_gg.get('General', 'AccentColor', fallback='') == '10,132,255'
+        _kg_v12.get('KDE', 'ShowIconsInMenuItems', fallback='') == 'false'
+        and _kg_v12.get('Icons', 'Theme', fallback='') == 'KushagraSpatialLight'
+        and _kg_v12.get('General', 'ColorScheme', fallback='') == 'KushagraLight'
+        and _kg_v12.get('General', 'AccentColor', fallback='') == '59,130,246'
+        and _kg_v12.get('Sounds', 'Theme', fallback='') == 'kushagra'
     )
 
-    # 34b. Zero hardcoded developer/user home paths in any committed files/system file (allow only LiveCD liveuser in ks_builder/livesys)
+    # 34b. Zero hardcoded developer/user home paths across files/system and files/src (allow only LiveCD liveuser in ks_builder/livesys)
     hardcoded_user_paths = []
     liveuser_allowed = {
         'files/system/usr/share/kushagra-os/installer/ks_builder.py',
         'files/system/usr/share/kushagra-os/livesys/livesys-session-extra',
     }
-    for root_dir, _dirs, files in os.walk('files/system'):
-        for fn in files:
-            fp = os.path.join(root_dir, fn)
-            if fp.endswith(('.png', '.jpg', '.jpeg', '.svgz', '.webp', '.woff2', '.ttf')):
-                continue
-            try:
-                raw_txt = open(fp, 'r', encoding='utf-8').read()
-            except Exception:
-                continue
-            cleaned_txt = (
-                re.sub(r'(?:/var)?/home/liveuser\b', '', raw_txt)
-                if fp in liveuser_allowed
-                else raw_txt
-            )
-            if '/var/home/' in cleaned_txt or re.search(r'(?<![A-Za-z0-9_])/home/[a-zA-Z0-9._-]+', cleaned_txt):
-                hardcoded_user_paths.append(fp)
+    for scan_base in ('files/system', 'files/src'):
+        for root_dir, _dirs, files in os.walk(scan_base):
+            for fn in files:
+                fp = os.path.join(root_dir, fn)
+                if fp.endswith(('.png', '.jpg', '.jpeg', '.svgz', '.webp', '.woff2', '.ttf', '.oga', '.rcc', '.qmlc', '.jsc', '.so')):
+                    continue
+                try:
+                    raw_txt = open(fp, 'r', encoding='utf-8').read()
+                except Exception:
+                    continue
+                cleaned_txt = (
+                    re.sub(r'(?:/var)?/home/liveuser\b', '', raw_txt)
+                    if fp in liveuser_allowed
+                    else raw_txt
+                )
+                if '/var/home/' in cleaned_txt or re.search(r'(?<![A-Za-z0-9_])/home/[a-zA-Z0-9._-]+', cleaned_txt):
+                    hardcoded_user_paths.append(fp)
 
-    # 34c. All 6 Golden Gate plasmoids (+ Light polarity & Kirigami masking), Aurorae, desktoptheme, zero-box tasks.svgz
-    gg_plasmoids = [
-        'org.kushagra.tophud', 'org.kushagra.spotlight', 'org.kushagra.aiorb',
-        'org.kushagra.controlpill', 'org.kushagra.dockdivider', 'org.kushagra.docktrash',
+    # 34c. Consolidated 4 shell plasmoids, zero legacy 9 retired plasmoids, zero raw #RRGGBB in shell QML, Fitts's Law dock
+    core_plasmoids = ['org.kushagra.tophud', 'org.kushagra.dock', 'org.kushagra.controlpill', 'org.kushagra.launchpad']
+    retired_plasmoids = [
+        'org.kushagra.aiorb', 'org.kushagra.spotlight', 'org.kushagra.dockdivider',
+        'org.kushagra.docktrash', 'org.kushagra.docksearch', 'org.kushagra.searchpill',
+        'org.kushagra.spaces', 'org.kushagra.statuspill', 'org.kushagra.welcome',
     ]
-    gg_plasmoids_ok = all(
+    core_plasmoids_ok = all(
         os.path.isfile(f'files/system/usr/share/plasma/plasmoids/{p}/metadata.json')
         and os.path.isfile(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/main.qml')
-        for p in gg_plasmoids
+        and os.path.exists(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/ThemeTokens.js')
+        for p in core_plasmoids
+    ) and not any(
+        os.path.exists(f'files/system/usr/share/plasma/plasmoids/{rp}')
+        for rp in retired_plasmoids
     )
-    light_polarity_ok = all(
-        'lightSurface' in open(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/main.qml', 'r', encoding='utf-8').read()
-        for p in ('org.kushagra.tophud', 'org.kushagra.spotlight', 'org.kushagra.aiorb', 'org.kushagra.controlpill', 'org.kushagra.dockdivider')
-    ) and all(
-        'isMask: true' in open(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/main.qml', 'r', encoding='utf-8').read()
-        for p in ('org.kushagra.tophud', 'org.kushagra.spotlight', 'org.kushagra.controlpill')
-    )
-    cpill_qml = open('files/system/usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml', 'r', encoding='utf-8').read()
-    cpill_ok = '/usr/bin/kushagra-liquid-glass' in cpill_qml and '/var/home/' not in cpill_qml
 
+    hex_literal_hits = []
+    for p in core_plasmoids:
+        for qf in glob.glob(f'files/system/usr/share/plasma/plasmoids/{p}/contents/ui/*.qml'):
+            cleaned_q = _strip_qml_comments(open(qf, 'r', encoding='utf-8').read())
+            if re.search(r"""['"]#[0-9a-fA-F]{3,8}['"]""", cleaned_q):
+                hex_literal_hits.append(qf)
+
+    tophud_v12 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    dock_v12 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.dock/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    cpill_v12 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    lpad_v12 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.launchpad/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    shell_semantics_ok = (
+        'ThemeTokens' in tophud_v12 and 'emblem.svg' in tophud_v12 and 'kai-mark.svg' in tophud_v12
+        and 'Finder' not in tophud_v12 and 'tnum' in tophud_v12
+        and 'parent.height' in dock_v12 and 'spreadX' in dock_v12 and '1.08' in dock_v12
+        and '/usr/bin/kushagra-liquid-glass' in cpill_v12 and 'circadian' in cpill_v12.lower() and 'mute' in cpill_v12.lower()
+        and '/usr/bin/k-ai-drawer' in lpad_v12 and '0 MB' in lpad_v12
+        and not hex_literal_hits
+    )
+
+    # 34d. Complete G2 icons (Papirus inheritance + Flatpak reverse-DNS IDs) + zero Aurorae + clean desktoptheme
     g2_icons_req = [
         'files/system/usr/share/icons/KushagraSpatial/index.theme',
+        'files/system/usr/share/icons/KushagraSpatialLight/index.theme',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/kushagra-launchpad.svg',
         'files/system/usr/share/icons/KushagraSpatial/scalable/apps/org.kde.dolphin.svg',
         'files/system/usr/share/icons/KushagraSpatial/scalable/apps/io.github.kolunmi.Bazaar.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/com.github.tchx84.Flatseal.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/com.usebottles.bottles.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/io.github.flattool.Warehouse.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/io.missioncenter.MissionCenter.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/org.kde.kdenlive.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/org.onlyoffice.desktopeditors.svg',
         'files/system/usr/share/icons/KushagraSpatial/scalable/apps/preferences-system.svg',
-        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/firefox.svg',
         'files/system/usr/share/icons/KushagraSpatial/scalable/apps/org.kde.konsole.svg',
-        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/antigravity.svg',
         'files/system/usr/share/icons/KushagraSpatial/scalable/places/user-trash.svg',
         'files/system/usr/share/icons/KushagraSpatial/scalable/places/user-trash-full.svg',
     ]
-    g2_icons_ok = all(os.path.isfile(p) for p in g2_icons_req)
+    g2_disallowed_overrides = [
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/antigravity.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/Antigravity.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/firefox.svg',
+        'files/system/usr/share/icons/KushagraSpatial/scalable/apps/org.mozilla.firefox.svg',
+    ]
+    dark_idx_txt = open('files/system/usr/share/icons/KushagraSpatial/index.theme', 'r', encoding='utf-8').read()
+    light_idx_txt = open('files/system/usr/share/icons/KushagraSpatialLight/index.theme', 'r', encoding='utf-8').read()
+    g2_icons_ok = (
+        all(os.path.exists(p) for p in g2_icons_req)
+        and not any(os.path.exists(p) for p in g2_disallowed_overrides)
+        and 'Inherits=Papirus-Dark,breeze-dark,hicolor' in dark_idx_txt
+        and 'Inherits=Papirus-Light,breeze,hicolor' in light_idx_txt
+        and not os.path.exists('files/system/usr/share/aurorae/themes/Kushagra-GoldenGate-27')
+        and not os.path.exists('files/system/usr/share/aurorae/themes/Kushagra-GoldenGate-27-Light')
+    )
     if g2_icons_ok:
         for p in g2_icons_req:
             if p.endswith('.svg'):
-                _ET_gg.fromstring(open(p, 'r', encoding='utf-8').read())
-
-    aurorae_dir = 'files/system/usr/share/aurorae/themes/Kushagra-GoldenGate-27'
-    aurorae_ok = all(
-        os.path.isfile(os.path.join(aurorae_dir, f))
-        for f in ('metadata.desktop', 'Kushagra-GoldenGate-27rc', 'decoration.svg', 'close.svg', 'minimize.svg', 'maximize.svg', 'restore.svg')
-    )
+                _ET_v12.fromstring(open(p, 'r', encoding='utf-8').read())
     tasks_svgz = 'files/system/usr/share/plasma/desktoptheme/kushagra-spatial/widgets/tasks.svgz'
     tasks_ok = False
     if os.path.isfile(tasks_svgz):
-        tasks_xml = _gzip_gg.decompress(open(tasks_svgz, 'rb').read()).decode('utf-8')
-        tasks_ok = 'fill-opacity="0"' in tasks_xml and '<circle ' in tasks_xml
-
-    liquid_glass_sh = open('files/system/usr/bin/kushagra-liquid-glass', 'r', encoding='utf-8').read()
-    glass_toggle_v111 = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
-    ui_mode_v111 = open('files/system/usr/bin/kushagra-ui-mode', 'r', encoding='utf-8').read()
-    cc_py_v111 = open('files/system/usr/share/kushagra-os/control-center/main.py', 'r', encoding='utf-8').read()
-    cc_qml_v111 = open('files/system/usr/share/kushagra-os/control-center/Main.qml', 'r', encoding='utf-8').read()
-    win11_v111 = open('files/system/usr/share/kushagra-os/layouts/windows-11.js', 'r', encoding='utf-8').read()
-    winc_v111 = open('files/system/usr/share/kushagra-os/layouts/windows-classic.js', 'r', encoding='utf-8').read()
-    kai_py_v111 = open('files/system/usr/share/kushagra-os/kai/main.py', 'r', encoding='utf-8').read()
-    health_gg = open('files/system/usr/bin/kushagra-health-check', 'r', encoding='utf-8').read()
-    plasmarc_txt = open('files/system/etc/xdg/plasmarc', 'r', encoding='utf-8').read()
-    konsolerc_txt = open('files/system/etc/xdg/konsolerc', 'r', encoding='utf-8').read()
-    kded6rc_gg = open('files/system/etc/xdg/kded6rc', 'r', encoding='utf-8').read()
-    tuning_gg = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
-    readme_v111 = open('README.md', 'r', encoding='utf-8').read()
-    changelog_v111 = open('CHANGELOG.md', 'r', encoding='utf-8').read()
-    design_v111 = open('DESIGN.md', 'r', encoding='utf-8').read()
-
-    v111_polish_ok = (
-        light_polarity_ok
-        and '--sync-theme' in liquid_glass_sh
-        and 'is_light_theme' in liquid_glass_sh
-        and 'setLiquidGlassLevel' in cc_py_v111
-        and 'liquid_glass_level' in cc_py_v111
-        and 'setLiquidGlassLevel' in cc_qml_v111
-        and 'OutlineIntensity' not in cc_py_v111
-        and 'OutlineIntensity' not in glass_toggle_v111
-        and '"0.9"' not in cc_py_v111
-        and 'Contrast=1.14, BlurStrength=12' in glass_toggle_v111
-        and 'target_seed_ver="1.1.1"' in ui_mode_v111
-        and 'KushagraGoldenGate' in win11_v111 and '"Inter"' in win11_v111
-        and 'KushagraGoldenGate' in winc_v111 and '"Inter"' in winc_v111
-        and 'KushagraGoldenGateDark' in kai_py_v111 and '"KushagraMicaDark"' not in kai_py_v111
-        and 'v1.1.1' in readme_v111 and 'v1.1.1' in changelog_v111 and 'v1.1.1' in design_v111
+        tasks_xml = _gzip_v12.decompress(open(tasks_svgz, 'rb').read()).decode('utf-8')
+        tasks_ok = 'fill-opacity="0"' in tasks_xml and '<circle ' in tasks_xml and 'ColorScheme-Text' in tasks_xml
+    dock_json = _json_v12.loads(open('files/system/etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json', 'r', encoding='utf-8').read())
+    spatial_clean = (
+        not os.path.exists('files/system/usr/share/plasma/desktoptheme/kushagra-spatial/colors')
+        and 'FallbackTheme=breeze-dark' not in open('files/system/usr/share/plasma/desktoptheme/kushagra-spatial/plasmarc', 'r', encoding='utf-8').read()
+        and 'breeze-dark' not in open('files/system/usr/share/plasma/desktoptheme/kushagra-spatial/metadata.json', 'r', encoding='utf-8').read()
+        and 'breeze-dark' not in light_idx_txt
+        and not dock_json['globalSettings']['panel']['normal']['shadow']['background']['enabled']
     )
-    gg_infra_ok = (
-        os.path.isfile('files/system/usr/bin/kushagra-liquid-glass')
-        and 'LIQUID_GLASS=' in liquid_glass_sh
-        and 'KushagraGoldenGateDark' in health_gg
-        and 'Kushagra-GG27-Dock' in health_gg
-        and 'kushagra-liquid-glass' in health_gg
-        and '10 <= int(d.get("blur_strength",0)) <= 14' in health_gg
-        and 'name=kushagra-spatial' in plasmarc_txt
-        and 'DefaultProfile=KushagraGG27.profile' in konsolerc_txt
-        and os.path.isfile('files/system/usr/share/konsole/KushagraGG27.colorscheme')
-        and os.path.isfile('files/system/usr/share/konsole/KushagraGG27.profile')
-        and os.path.isfile('files/system/etc/skel/.local/share/kxmlgui6/konsole/konsoleui.rc')
-        and os.path.isfile('files/system/etc/skel/.local/share/kxmlgui6/konsole/sessionui.rc')
-        and '[Module-appmenu]' in kded6rc_gg and 'autoload=true' in kded6rc_gg
-        and 'kushagra-liquid-glass' in tuning_gg
-        and 'KushagraSpatial' in tuning_gg
-        and 'Kushagra-GoldenGate-27' in tuning_gg
-        and 'Containment=org.kde.desktopcontainment' in tuning_gg
-        and 'systemctl --global enable k-ai-engine.socket' in tuning_gg
+
+    # 34e. Native C++ KDecoration3 source, BlueBuild staging & build hook + 3-tier VRAM Glass governor
+    kdeco_files = [
+        'files/src/kushagra-decoration/CMakeLists.txt',
+        'files/src/kushagra-decoration/kushagradecoration.h',
+        'files/src/kushagra-decoration/kushagradecoration.cpp',
+        'files/src/kushagra-decoration/kushagrabutton.h',
+        'files/src/kushagra-decoration/kushagrabutton.cpp',
+        'files/src/kushagra-decoration/kushagradecoration.json',
+        'files/system/usr/src/kushagra-decoration/CMakeLists.txt',
+        'files/scripts/12-build-kushagra-decoration.sh',
+    ]
+    kwin_xdg_v12 = open('files/system/etc/xdg/kwinrc', 'r', encoding='utf-8').read()
+    glass_t_v12 = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
+    liquid_g_v12 = open('files/system/usr/bin/kushagra-liquid-glass', 'r', encoding='utf-8').read()
+    kdeco_and_glass_ok = (
+        all(os.path.isfile(p) for p in kdeco_files)
+        and 'library=org.kushagra.decoration' in kwin_xdg_v12
+        and 'ButtonsOnLeft=M' in kwin_xdg_v12 and 'ButtonsOnRight=IAX' in kwin_xdg_v12
+        and 'TopCornerRadius=14' in kwin_xdg_v12
+        and 'OutlineIntensity' not in glass_t_v12
+        and 'tier1' in glass_t_v12 and 'tier2' in glass_t_v12 and 'tier3' in glass_t_v12
+        and '0.72' in liquid_g_v12 and '0.66' in liquid_g_v12 and '--sync-theme' in liquid_g_v12
+    )
+
+    # 34f. Single-source token pipeline + unified @media GTK3/4 + Flatpak/Wayland + Light/Deep Konsole + wallpapers
+    gtk4_css = open('files/system/etc/skel/.config/gtk-4.0/gtk.css', 'r', encoding='utf-8').read()
+    gtk4_xdg_css = open('files/system/etc/xdg/gtk-4.0/gtk.css', 'r', encoding='utf-8').read()
+    gtk3_css = open('files/system/etc/skel/.config/gtk-3.0/gtk.css', 'r', encoding='utf-8').read()
+    gtk3_xdg_css = open('files/system/etc/xdg/gtk-3.0/gtk.css', 'r', encoding='utf-8').read()
+    wl_env = open('files/system/etc/environment.d/50-kushagra-wayland.conf', 'r', encoding='utf-8').read()
+    fp_glob = open('files/system/etc/flatpak/overrides/global', 'r', encoding='utf-8').read()
+    konsole_light = open('files/system/usr/share/konsole/KushagraLight.colorscheme', 'r', encoding='utf-8').read()
+    konsole_deep = open('files/system/usr/share/konsole/KushagraDeep.colorscheme', 'r', encoding='utf-8').read()
+    tokens_json = _json_v12.loads(open('files/system/usr/share/kushagra-os/tokens.json', 'r', encoding='utf-8').read())
+    tokens_and_cross_toolkit_ok = (
+        os.path.isfile('files/scripts/build_ui_tokens.py')
+        and os.path.isfile('files/system/usr/libexec/kushagra-build-ui-tokens')
+        and 'schemes' in tokens_json and 'glass' in tokens_json
+        and 'light' in tokens_json['schemes'] and 'deep' in tokens_json['schemes']
+        and '@media (prefers-color-scheme: light)' in gtk4_css and '@media (prefers-color-scheme: dark)' in gtk4_css
+        and '@media (prefers-color-scheme: light)' in gtk4_xdg_css and '@media (prefers-color-scheme: dark)' in gtk4_xdg_css
+        and '@define-color accent_color' in gtk3_css and '@define-color kushagra_light_accent' in gtk3_css
+        and '@define-color accent_color' in gtk3_xdg_css
+        and not os.path.exists('files/system/etc/skel/.config/gtk-4.0/kushagra-controls.css')
+        and not os.path.exists('files/system/etc/skel/.config/gtk-3.0/kushagra-controls.css')
+        and 'ELECTRON_OZONE_PLATFORM_HINT=auto' in wl_env
+        and 'GTK_IM_MODULE=' not in wl_env and 'QT_IM_MODULE=' not in wl_env
+        and 'xdg-config/gtk-4.0:ro' in fp_glob
+        and 'Opacity=0.9' in konsole_light and 'Opacity=0.9' in konsole_deep
+        and os.path.isfile('files/system/usr/share/konsole/KushagraLight.profile')
+        and os.path.isfile('files/system/usr/share/konsole/KushagraDeep.profile')
+    )
+
+    # 34g. Motion tokens, AOT .qmlc/.rcc compilation hook, 13-cue Kushagra sound theme, PLM boot handoff & Circadian timer
+    cc_py_v12 = open('files/system/usr/share/kushagra-os/control-center/main.py', 'r', encoding='utf-8').read()
+    cc_qml_v12 = open('files/system/usr/share/kushagra-os/control-center/Main.qml', 'r', encoding='utf-8').read()
+    handoff_cfg = open('files/system/usr/lib/systemd/system/plasmalogin.service.d/plymouth-handoff.conf', 'r', encoding='utf-8').read()
+    plm_defaults = open('files/system/usr/lib/plasmalogin/defaults.conf', 'r', encoding='utf-8').read()
+    sound_cues = [
+        'audio-volume-change.oga', 'battery-caution.oga', 'battery-low.oga',
+        'desktop-login.oga', 'desktop-logout.oga', 'device-added.oga',
+        'device-removed.oga', 'dialog-warning-auth.oga', 'outcome-failure.oga',
+        'outcome-success.oga', 'power-plug.oga', 'power-unplug.oga', 'trash-empty.oga',
+    ]
+    motion_rcc_sound_boot_ok = (
+        os.path.isfile('files/system/usr/share/kushagra-os/ui/KushagraMotion.qml')
+        and os.path.isfile('files/system/usr/share/kushagra-os/ui/KushagraTokens.qml')
+        and os.path.isfile('files/system/usr/share/kushagra-os/ui/qmldir')
+        and os.path.isfile('files/scripts/compile_qml_rcc.sh')
+        and os.path.isfile('files/scripts/13-compile-qml-rcc.sh')
+        and os.path.isfile('files/scripts/generate_sounds.py')
+        and os.path.isfile('files/system/usr/share/sounds/kushagra/index.theme')
+        and all(os.path.isfile(f'files/system/usr/share/sounds/kushagra/stereo/{c}') for c in sound_cues)
+        and os.path.isfile('files/system/etc/xdg/plasmanotifyrc')
+        and '--retain-splash' in handoff_cfg and 'Conflicts=plymouth-quit.service' in handoff_cfg
+        and 'kushagra-spatial-light.png' in plm_defaults
+        and os.path.isfile('files/system/usr/lib/systemd/user/kushagra-circadian.service')
+        and os.path.isfile('files/system/usr/lib/systemd/user/kushagra-circadian.timer')
+        and 'OutlineIntensity' not in cc_py_v12 and '"0.9"' not in cc_py_v12
+        and 'setLiquidGlassLevel' in cc_py_v12 and 'setLiquidGlassLevel' in cc_qml_v12
+        and 'v1.2.0' in open('README.md', 'r', encoding='utf-8').read()
+        and 'v1.2.0' in open('CHANGELOG.md', 'r', encoding='utf-8').read()
+        and 'v1.2.0' in open('DESIGN.md', 'r', encoding='utf-8').read()
     )
 
     if (
         not font_19_errors and kg_settings_ok and not hardcoded_user_paths
-        and gg_plasmoids_ok and cpill_ok and g2_icons_ok and aurorae_ok and tasks_ok and gg_infra_ok and v111_polish_ok
+        and core_plasmoids_ok and shell_semantics_ok and g2_icons_ok
+        and tasks_ok and spatial_clean and kdeco_and_glass_ok
+        and tokens_and_cross_toolkit_ok and motion_rcc_sound_boot_ok
     ):
         record(
-            'v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Parity & Control Center Contract',
+            'v1.2.0 Architectural Glass, Dual-Polarity Parity, KDecoration3, Fitts Law Dock & Compiled QML Contract',
             'PASS',
-            '19-field Inter Regular Qt6 fonts, Light/Dark GG27 polarity, Control Center Liquid Glass slider, zero OutlineIntensity, synced docs/recipes & desktopcontainment verified',
+            '19-field Qt6 Inter, Light/Deep token compiler, unified @media GTK3/4, 4 consolidated plasmoids, Fitts Law dock, C++ KDecoration3, 3-tier VRAM glass, .qmlc/.rcc hook, 13-cue sounds & PLM handoff verified',
         )
     else:
         record(
-            'v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Parity & Control Center Contract',
+            'v1.2.0 Architectural Glass, Dual-Polarity Parity, KDecoration3, Fitts Law Dock & Compiled QML Contract',
             'FAIL',
             f'font_err={font_19_errors}, kg={kg_settings_ok}, user_paths={hardcoded_user_paths}, '
-            f'plasmoids={gg_plasmoids_ok}, cpill={cpill_ok}, g2={g2_icons_ok}, aurorae={aurorae_ok}, '
-            f'tasks={tasks_ok}, infra={gg_infra_ok}, v111_polish={v111_polish_ok}, light_pol={light_polarity_ok}',
+            f'plasmoids={core_plasmoids_ok}, shell={shell_semantics_ok}, hex_hits={hex_literal_hits}, '
+            f'g2={g2_icons_ok}, tasks={tasks_ok}, spatial={spatial_clean}, kdeco_glass={kdeco_and_glass_ok}, '
+            f'tokens_gtk={tokens_and_cross_toolkit_ok}, motion_rcc_boot={motion_rcc_sound_boot_ok}',
         )
 except Exception as e:
-    record('v1.1.1 macOS 27 Golden Gate Liquid Glass, Light Parity & Control Center Contract', 'FAIL', str(e))
+    record('v1.2.0 Architectural Glass, Dual-Polarity Parity, KDecoration3, Fitts Law Dock & Compiled QML Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

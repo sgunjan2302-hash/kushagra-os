@@ -4,6 +4,22 @@ All notable releases and engineering milestones of Kushagra OS (Fedora Atomic Ki
 
 ---
 
+## `v1.2.0` — Architectural Glass, Fitts's Law Floating Dock, Native C++ `KDecoration3` & Dual-Polarity Circadian UI
+
+- **Single-Source Token Compiler & Dual-Polarity Palette (`build_ui_tokens.py` + `tokens.json`):**
+  - Replaced legacy Blue/Golden-Gate tropes with original Kushagra Indigo-Sapphire (`#3B82F6` Light / `#5B9CF6` Deep) + Saffron-Bronze (`#D97706` / `#E89B4C`) tokens and APCA-verified Light Daytime Default (`95%` Mica / `84%` chrome, `|Lc| >= 78–93`) and Scheduled Circadian Deep Mode (`94%` Mica / `80%` chrome, compensatory `500` Medium UI/terminal weight, `07:00`/`19:00` `kushagra-circadian.timer`).
+  - Consolidated 8 color schemes & 7 presets into `KushagraLight`, `KushagraDeep`, `KushagraLightHC`, `KushagraDeepHC`, 3 Panel Colorizer presets (`Kushagra-TopHUD`, `Kushagra-FloatingDock`, `Kushagra-DockedBar`), unified live-switching `@media (prefers-color-scheme: ...)` GTK3/GTK4 CSS, `/etc/flatpak/overrides/global`, `/etc/environment.d/50-kushagra-wayland.conf` (`ELECTRON_OZONE_PLATFORM_HINT=auto`), `KushagraLight`/`KushagraDeep` Konsole profiles, and 4K-supersampled dual-polarity `KushagraSpatial` architectural wallpapers.
+- **Shell Consolidation (`13 -> 4` Plasmoids) & Fitts's Law Floating Liquid Glass Dock:**
+  - Consolidated 9 single-purpose legacy applets into 4 token-driven plasmoids (`org.kushagra.tophud`, `org.kushagra.dock`, `org.kushagra.controlpill`, `org.kushagra.launchpad`), removing fake macOS "Finder" menu bar copy while preserving the floating Liquid Glass bottom dock upgraded with a `0 px` bottom hit strip (`MouseArea` flush to `screenBottom`), `<= 1.08x` vertical lift without neighbor shift, `4×4 px` luminous running dots, and `ThemeTokens.js`.
+  - Standardized `KushagraSpatial` & `KushagraSpatialLight` G2 squircle icons (`Papirus-Dark`/`Papirus-Light` inheritance + complete reverse-DNS Flatpak IDs + `.ColorScheme-Text` symbolic glyphs).
+- **Native C++ `KDecoration3` & 3-Tier Glass VRAM Governor:**
+  - Built compiled C++ `org.kushagra.decoration.so` (`files/src/kushagra-decoration/` + `12-build-kushagra-decoration.sh`) replacing legacy Aurorae SVG decorations (`14px` unmaximized / `0px` maximized corners, `1.25x` HiDPI snapping, Kushagra geometric caption controls).
+  - Upgraded `kushagra-liquid-glass`, `kushagra-glass-toggle`, and `kushagra-glass-guard` with deterministic 3-tier VRAM budgeting (`tier1`/`tier2`/`tier3`), clamped `66%`/`72%` APCA clarity floors, and `kushagra-ux-migrate` (`1.2.0`).
+- **AOT `.qmlc`/`.rcc` Cold-Start, Motion Tokens, Sound Theme & Seamless Boot:**
+  - Precompiled QML/JS `.qmlc` + `.rcc` bundles across all 5 PyQt6 apps (`13-compile-qml-rcc.sh`), added shared `KushagraMotion.qml` curves, generated 13 subtle 48kHz Vorbis cues (`kushagra` sound theme + global mute), and aligned Plymouth `क` splash (`--retain-splash`) -> `plasmalogin` -> Light Mode desktop continuity.
+
+---
+
 ## `v1.1.1` — Golden Gate Light Mode Parity, Unified Control Center Glass Slider & Hardware/Audit Polish
 
 - **Full Light Mode (`KushagraGoldenGateLight`) Parity Across GG27 UI:**

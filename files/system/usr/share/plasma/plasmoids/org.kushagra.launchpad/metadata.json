@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS"
+            }
+        ],
+        "Category": "Application Launchers",
+        "Description": "Kushagra OS v1.2.0 Spatial Launcher & Command HUD with G2 app grid, instant KRunner search, and 0 MB idle AI साथी quick prompt bar",
+        "Icon": "kushagra-launchpad",
+        "Id": "org.kushagra.launchpad",
+        "License": "GPL-3.0-or-later",
+        "Name": "Kushagra Launchpad",
+        "Version": "1.2.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-Provides": [
+        "org.kde.plasma.launchermenu"
+    ]
+}

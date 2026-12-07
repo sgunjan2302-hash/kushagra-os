@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_MAIN="${KUSHAGRA_THIS_PC_MAIN:-/usr/share/kushagra-os/this-pc/main.py}"
+if [ ! -f "${APP_MAIN}" ] && [ -f "${SCRIPT_DIR}/../share/kushagra-os/this-pc/main.py" ]; then
+    APP_MAIN="$(cd "${SCRIPT_DIR}/../share/kushagra-os/this-pc" && pwd)/main.py"
+fi
+
+if [ -z "${QT_QUICK_CONTROLS_STYLE:-}" ]; then
+    export QT_QUICK_CONTROLS_STYLE="org.kde.desktop"
+fi
+export QT_ENABLE_HIGHDPI_SCALING="${QT_ENABLE_HIGHDPI_SCALING:-1}"
+
+exec python3 "${APP_MAIN}" "$@"

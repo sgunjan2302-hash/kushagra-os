@@ -4,22 +4,24 @@
             "normal": {
                 "enabled": true,
                 "blurBehind": true,
+                "flattenOnDeFloat": true,
                 "backgroundClipping": true,
                 "backgroundColor": {
+                    "enabled": true,
                     "lightnessValue": 0.5,
                     "saturationValue": 0.5,
-                    "alpha": 0.82,
+                    "alpha": 0.84,
                     "systemColor": "backgroundColor",
                     "systemColorSet": "View",
-                    "custom": "#121a2d",
+                    "custom": "#F6F8FC",
                     "list": [
-                        "#ED8796",
-                        "#A6DA95",
-                        "#EED49F",
-                        "#8AADF4",
-                        "#F5BDE6",
-                        "#8BD5CA",
-                        "#f5a97f"
+                        "#3B82F6",
+                        "#5B9CF6",
+                        "#D97706",
+                        "#E89B4C",
+                        "#22C55E",
+                        "#38BDF8",
+                        "#A78BFA"
                     ],
                     "followColor": 0,
                     "saturationEnabled": false,
@@ -30,23 +32,40 @@
                         "smoothing": 800
                     },
                     "sourceType": 0,
-                    "enabled": true
+                    "gradient": {
+                        "stops": [
+                            {
+                                "color": "#3B82F6",
+                                "position": 0
+                            },
+                            {
+                                "color": "#D97706",
+                                "position": 1
+                            }
+                        ],
+                        "orientation": 0
+                    },
+                    "image": {
+                        "source": "",
+                        "fillMode": 2
+                    }
                 },
                 "foregroundColor": {
+                    "enabled": true,
                     "lightnessValue": 0.5,
                     "saturationValue": 0.5,
-                    "alpha": 1,
+                    "alpha": 1.0,
                     "systemColor": "textColor",
                     "systemColorSet": "View",
-                    "custom": "#f7f9ff",
+                    "custom": "#0B1120",
                     "list": [
-                        "#ED8796",
-                        "#A6DA95",
-                        "#EED49F",
-                        "#8AADF4",
-                        "#F5BDE6",
-                        "#8BD5CA",
-                        "#f5a97f"
+                        "#3B82F6",
+                        "#5B9CF6",
+                        "#D97706",
+                        "#E89B4C",
+                        "#22C55E",
+                        "#38BDF8",
+                        "#A78BFA"
                     ],
                     "followColor": 0,
                     "saturationEnabled": false,
@@ -56,23 +75,22 @@
                         "interval": 3000,
                         "smoothing": 800
                     },
-                    "sourceType": 0,
-                    "enabled": true
+                    "sourceType": 0
                 },
                 "radius": {
                     "enabled": true,
                     "corner": {
-                        "topLeft": 19,
-                        "topRight": 19,
-                        "bottomRight": 19,
-                        "bottomLeft": 19
+                        "topLeft": 20,
+                        "topRight": 20,
+                        "bottomRight": 20,
+                        "bottomLeft": 20
                     }
                 },
                 "margin": {
                     "enabled": false,
                     "side": {
-                        "right": 0,
                         "left": 0,
+                        "right": 0,
                         "top": 0,
                         "bottom": 0
                     }
@@ -80,10 +98,10 @@
                 "padding": {
                     "enabled": true,
                     "side": {
-                        "right": 10,
                         "left": 10,
-                        "top": 6,
-                        "bottom": 6
+                        "right": 10,
+                        "top": 0,
+                        "bottom": 0
                     }
                 },
                 "border": {
@@ -92,9 +110,9 @@
                     "custom": {
                         "widths": {
                             "left": 1,
-                            "bottom": 1,
                             "right": 1,
-                            "top": 1
+                            "top": 1,
+                            "bottom": 1
                         },
                         "margin": {
                             "enabled": false,
@@ -106,31 +124,32 @@
                             }
                         },
                         "radius": {
-                            "enabled": false,
+                            "enabled": true,
                             "corner": {
-                                "topLeft": 19,
-                                "topRight": 19,
-                                "bottomRight": 19,
-                                "bottomLeft": 19
+                                "topLeft": 20,
+                                "topRight": 20,
+                                "bottomRight": 20,
+                                "bottomLeft": 20
                             }
                         }
                     },
                     "width": 1,
                     "color": {
+                        "enabled": true,
                         "lightnessValue": 0.5,
-                        "saturationValue": 0.2,
-                        "alpha": 0.20,
+                        "saturationValue": 0.5,
+                        "alpha": 0.12,
                         "systemColor": "textColor",
                         "systemColorSet": "Window",
-                        "custom": "#FFFFFF",
+                        "custom": "#0B1120",
                         "list": [
-                            "#ED8796",
-                            "#A6DA95",
-                            "#EED49F",
-                            "#8AADF4",
-                            "#F5BDE6",
-                            "#8BD5CA",
-                            "#f5a97f"
+                            "#3B82F6",
+                            "#5B9CF6",
+                            "#D97706",
+                            "#E89B4C",
+                            "#22C55E",
+                            "#38BDF8",
+                            "#A78BFA"
                         ],
                         "followColor": 0,
                         "saturationEnabled": false,
@@ -140,17 +159,238 @@
                             "interval": 3000,
                             "smoothing": 800
                         },
-                        "sourceType": 0,
-                        "enabled": true
+                        "sourceType": 0
                     }
                 },
                 "borderSecondary": {
+                    "enabled": true,
+                    "customSides": true,
+                    "custom": {
+                        "widths": {
+                            "left": 0,
+                            "right": 0,
+                            "top": 1,
+                            "bottom": 0
+                        },
+                        "margin": {
+                            "enabled": false,
+                            "side": {
+                                "right": 0,
+                                "left": 0,
+                                "top": 0,
+                                "bottom": 0
+                            }
+                        },
+                        "radius": {
+                            "enabled": true,
+                            "corner": {
+                                "topLeft": 20,
+                                "topRight": 20,
+                                "bottomRight": 20,
+                                "bottomLeft": 20
+                            }
+                        }
+                    },
+                    "width": 1,
+                    "color": {
+                        "enabled": true,
+                        "lightnessValue": 0.5,
+                        "saturationValue": 0.5,
+                        "alpha": 0.88,
+                        "systemColor": "backgroundColor",
+                        "systemColorSet": "View",
+                        "custom": "#FFFFFF",
+                        "list": [
+                            "#3B82F6",
+                            "#5B9CF6",
+                            "#D97706",
+                            "#E89B4C",
+                            "#22C55E",
+                            "#38BDF8",
+                            "#A78BFA"
+                        ],
+                        "followColor": 0,
+                        "saturationEnabled": false,
+                        "lightnessEnabled": false,
+                        "animation": {
+                            "enabled": false,
+                            "interval": 3000,
+                            "smoothing": 800
+                        },
+                        "sourceType": 0
+                    }
+                },
+                "shadow": {
+                    "background": {
+                        "enabled": false,
+                        "color": {
+                            "enabled": true,
+                            "lightnessValue": 0.5,
+                            "saturationValue": 0.5,
+                            "alpha": 0.16,
+                            "systemColor": "backgroundColor",
+                            "systemColorSet": "View",
+                            "custom": "#0B1120",
+                            "list": [
+                                "#3B82F6",
+                                "#5B9CF6",
+                                "#D97706",
+                                "#E89B4C",
+                                "#22C55E",
+                                "#38BDF8",
+                                "#A78BFA"
+                            ],
+                            "followColor": 0,
+                            "saturationEnabled": false,
+                            "lightnessEnabled": false,
+                            "animation": {
+                                "enabled": false,
+                                "interval": 3000,
+                                "smoothing": 800
+                            },
+                            "sourceType": 0
+                        },
+                        "size": 24,
+                        "xOffset": 0,
+                        "yOffset": 6
+                    },
+                    "foreground": {
+                        "enabled": false,
+                        "color": {
+                            "enabled": true,
+                            "lightnessValue": 0.5,
+                            "saturationValue": 0.5,
+                            "alpha": 0.4,
+                            "systemColor": "backgroundColor",
+                            "systemColorSet": "Window",
+                            "custom": "#0B1120",
+                            "list": [
+                                "#3B82F6",
+                                "#5B9CF6",
+                                "#D97706",
+                                "#E89B4C",
+                                "#22C55E",
+                                "#38BDF8",
+                                "#A78BFA"
+                            ],
+                            "followColor": 0,
+                            "saturationEnabled": false,
+                            "lightnessEnabled": false,
+                            "animation": {
+                                "enabled": false,
+                                "interval": 3000,
+                                "smoothing": 800
+                            },
+                            "sourceType": 0
+                        },
+                        "size": 5,
+                        "xOffset": 0,
+                        "yOffset": 1
+                    }
+                }
+            }
+        },
+        "widgets": {
+            "normal": {
+                "enabled": false,
+                "blurBehind": false,
+                "spacing": 8,
+                "backgroundColor": {
+                    "enabled": false,
+                    "lightnessValue": 0.5,
+                    "saturationValue": 0.5,
+                    "alpha": 0.14,
+                    "systemColor": "backgroundColor",
+                    "systemColorSet": "View",
+                    "custom": "#0B1120",
+                    "list": [
+                        "#3B82F6",
+                        "#5B9CF6",
+                        "#D97706",
+                        "#E89B4C",
+                        "#22C55E",
+                        "#38BDF8",
+                        "#A78BFA"
+                    ],
+                    "followColor": 0,
+                    "saturationEnabled": false,
+                    "lightnessEnabled": false,
+                    "animation": {
+                        "enabled": false,
+                        "interval": 3000,
+                        "smoothing": 800
+                    },
+                    "sourceType": 0,
+                    "gradient": {
+                        "stops": [
+                            {
+                                "color": "#3B82F6",
+                                "position": 0
+                            },
+                            {
+                                "color": "#D97706",
+                                "position": 1
+                            }
+                        ],
+                        "orientation": 0
+                    },
+                    "image": {
+                        "source": "",
+                        "fillMode": 2
+                    }
+                },
+                "foregroundColor": {
+                    "enabled": true,
+                    "lightnessValue": 0.5,
+                    "saturationValue": 0.5,
+                    "alpha": 1.0,
+                    "systemColor": "textColor",
+                    "systemColorSet": "View",
+                    "custom": "#0B1120",
+                    "list": [
+                        "#3B82F6",
+                        "#5B9CF6",
+                        "#D97706",
+                        "#E89B4C",
+                        "#22C55E",
+                        "#38BDF8",
+                        "#A78BFA"
+                    ],
+                    "followColor": 0,
+                    "saturationEnabled": false,
+                    "lightnessEnabled": false,
+                    "animation": {
+                        "enabled": false,
+                        "interval": 3000,
+                        "smoothing": 800
+                    },
+                    "sourceType": 0
+                },
+                "radius": {
+                    "enabled": true,
+                    "corner": {
+                        "topLeft": 12,
+                        "topRight": 12,
+                        "bottomRight": 12,
+                        "bottomLeft": 12
+                    }
+                },
+                "margin": {
+                    "enabled": true,
+                    "side": {
+                        "right": 0,
+                        "left": 0,
+                        "top": 2,
+                        "bottom": 2
+                    }
+                },
+                "border": {
                     "enabled": false,
                     "customSides": false,
                     "custom": {
                         "widths": {
                             "left": 0,
-                            "bottom": 0,
+                            "bottom": 2,
                             "right": 0,
                             "top": 0
                         },
@@ -175,20 +415,21 @@
                     },
                     "width": 0,
                     "color": {
+                        "enabled": true,
                         "lightnessValue": 0.5,
                         "saturationValue": 0.5,
-                        "alpha": 1,
+                        "alpha": 1.0,
                         "systemColor": "highlightColor",
                         "systemColorSet": "View",
-                        "custom": "#91c8ff",
+                        "custom": "#3B82F6",
                         "list": [
-                            "#ED8796",
-                            "#A6DA95",
-                            "#EED49F",
-                            "#8AADF4",
-                            "#F5BDE6",
-                            "#8BD5CA",
-                            "#f5a97f"
+                            "#3B82F6",
+                            "#5B9CF6",
+                            "#D97706",
+                            "#E89B4C",
+                            "#22C55E",
+                            "#38BDF8",
+                            "#A78BFA"
                         ],
                         "followColor": 0,
                         "saturationEnabled": false,
@@ -198,28 +439,28 @@
                             "interval": 3000,
                             "smoothing": 800
                         },
-                        "sourceType": 1,
-                        "enabled": false
+                        "sourceType": 1
                     }
                 },
                 "shadow": {
                     "background": {
-                        "enabled": true,
+                        "enabled": false,
                         "color": {
+                            "enabled": true,
                             "lightnessValue": 0.5,
                             "saturationValue": 0.5,
-                            "alpha": 0.30,
+                            "alpha": 0.35,
                             "systemColor": "backgroundColor",
                             "systemColorSet": "View",
-                            "custom": "#020819",
+                            "custom": "#0B1120",
                             "list": [
-                                "#ED8796",
-                                "#A6DA95",
-                                "#EED49F",
-                                "#8AADF4",
-                                "#F5BDE6",
-                                "#8BD5CA",
-                                "#f5a97f"
+                                "#3B82F6",
+                                "#5B9CF6",
+                                "#D97706",
+                                "#E89B4C",
+                                "#22C55E",
+                                "#38BDF8",
+                                "#A78BFA"
                             ],
                             "followColor": 0,
                             "saturationEnabled": false,
@@ -229,30 +470,30 @@
                                 "interval": 3000,
                                 "smoothing": 800
                             },
-                            "sourceType": 0,
-                            "enabled": true
+                            "sourceType": 0
                         },
-                        "size": 16,
+                        "size": 5,
                         "xOffset": 0,
-                        "yOffset": 5
+                        "yOffset": 0
                     },
                     "foreground": {
                         "enabled": false,
                         "color": {
+                            "enabled": true,
                             "lightnessValue": 0.5,
                             "saturationValue": 0.5,
-                            "alpha": 1,
+                            "alpha": 0.4,
                             "systemColor": "backgroundColor",
                             "systemColorSet": "View",
-                            "custom": "#000000",
+                            "custom": "#0B1120",
                             "list": [
-                                "#ED8796",
-                                "#A6DA95",
-                                "#EED49F",
-                                "#8AADF4",
-                                "#F5BDE6",
-                                "#8BD5CA",
-                                "#f5a97f"
+                                "#3B82F6",
+                                "#5B9CF6",
+                                "#D97706",
+                                "#E89B4C",
+                                "#22C55E",
+                                "#38BDF8",
+                                "#A78BFA"
                             ],
                             "followColor": 0,
                             "saturationEnabled": false,
@@ -262,36 +503,349 @@
                                 "interval": 3000,
                                 "smoothing": 800
                             },
-                            "sourceType": 1,
-                            "enabled": false
+                            "sourceType": 0
                         },
                         "size": 4,
                         "xOffset": 0,
-                        "yOffset": 0
+                        "yOffset": 1
                     }
-                }
+                },
+                "borderSecondary": {
+                    "enabled": false,
+                    "customSides": false,
+                    "custom": {
+                        "widths": {
+                            "left": 0,
+                            "bottom": 2,
+                            "right": 0,
+                            "top": 0
+                        },
+                        "margin": {
+                            "enabled": false,
+                            "side": {
+                                "right": 0,
+                                "left": 0,
+                                "top": 0,
+                                "bottom": 0
+                            }
+                        },
+                        "radius": {
+                            "enabled": false,
+                            "corner": {
+                                "topLeft": 5,
+                                "topRight": 5,
+                                "bottomRight": 5,
+                                "bottomLeft": 5
+                            }
+                        }
+                    },
+                    "width": 0,
+                    "color": {
+                        "enabled": true,
+                        "lightnessValue": 0.5,
+                        "saturationValue": 0.5,
+                        "alpha": 1.0,
+                        "systemColor": "highlightColor",
+                        "systemColorSet": "View",
+                        "custom": "#3B82F6",
+                        "list": [
+                            "#3B82F6",
+                            "#5B9CF6",
+                            "#D97706",
+                            "#E89B4C",
+                            "#22C55E",
+                            "#38BDF8",
+                            "#A78BFA"
+                        ],
+                        "followColor": 0,
+                        "saturationEnabled": false,
+                        "lightnessEnabled": false,
+                        "animation": {
+                            "enabled": false,
+                            "interval": 3000,
+                            "smoothing": 800
+                        },
+                        "sourceType": 1
+                    }
+                },
+                "opacity": 1.0
             }
         },
-        "widgets": {
+        "trayWidgets": {
             "normal": {
                 "enabled": false,
-                "blurBehind": false,
-                "spacing": 7,
-                "backgroundColor": {
-                    "enabled": false,
-                    "alpha": 1,
-                    "systemColor": "backgroundColor",
+                "foregroundColor": {
+                    "enabled": true,
+                    "lightnessValue": 0.5,
+                    "saturationValue": 0.5,
+                    "alpha": 0.96,
+                    "systemColor": "textColor",
                     "systemColorSet": "View",
-                    "custom": "#121a2d",
+                    "custom": "#0B1120",
+                    "list": [
+                        "#3B82F6",
+                        "#5B9CF6",
+                        "#D97706",
+                        "#E89B4C",
+                        "#22C55E",
+                        "#38BDF8",
+                        "#A78BFA"
+                    ],
+                    "followColor": 0,
+                    "saturationEnabled": false,
+                    "lightnessEnabled": false,
+                    "animation": {
+                        "enabled": false,
+                        "interval": 3000,
+                        "smoothing": 800
+                    },
                     "sourceType": 0
                 },
+                "blurBehind": false,
+                "backgroundColor": {
+                    "enabled": false,
+                    "lightnessValue": 0.5,
+                    "saturationValue": 0.5,
+                    "alpha": 0.14,
+                    "systemColor": "backgroundColor",
+                    "systemColorSet": "View",
+                    "custom": "#F6F8FC",
+                    "list": [
+                        "#3B82F6",
+                        "#5B9CF6",
+                        "#D97706",
+                        "#E89B4C",
+                        "#22C55E",
+                        "#38BDF8",
+                        "#A78BFA"
+                    ],
+                    "followColor": 0,
+                    "saturationEnabled": false,
+                    "lightnessEnabled": false,
+                    "animation": {
+                        "enabled": false,
+                        "interval": 3000,
+                        "smoothing": 800
+                    },
+                    "sourceType": 0,
+                    "gradient": {
+                        "stops": [
+                            {
+                                "color": "#3B82F6",
+                                "position": 0
+                            },
+                            {
+                                "color": "#D97706",
+                                "position": 1
+                            }
+                        ],
+                        "orientation": 0
+                    },
+                    "image": {
+                        "source": "",
+                        "fillMode": 2
+                    }
+                },
                 "radius": {
-                    "enabled": true,
+                    "enabled": false,
                     "corner": {
-                        "topLeft": 12,
-                        "topRight": 12,
-                        "bottomRight": 12,
-                        "bottomLeft": 12
+                        "topLeft": 6,
+                        "topRight": 6,
+                        "bottomRight": 6,
+                        "bottomLeft": 6
+                    }
+                },
+                "margin": {
+                    "enabled": false,
+                    "side": {
+                        "right": 0,
+                        "left": 0,
+                        "top": 0,
+                        "bottom": 0
+                    }
+                },
+                "border": {
+                    "enabled": false,
+                    "customSides": false,
+                    "custom": {
+                        "widths": {
+                            "left": 0,
+                            "bottom": 2,
+                            "right": 0,
+                            "top": 0
+                        },
+                        "margin": {
+                            "enabled": false,
+                            "side": {
+                                "right": 0,
+                                "left": 0,
+                                "top": 0,
+                                "bottom": 0
+                            }
+                        },
+                        "radius": {
+                            "enabled": false,
+                            "corner": {
+                                "topLeft": 5,
+                                "topRight": 5,
+                                "bottomRight": 5,
+                                "bottomLeft": 5
+                            }
+                        }
+                    },
+                    "width": 0,
+                    "color": {
+                        "enabled": true,
+                        "lightnessValue": 0.5,
+                        "saturationValue": 0.5,
+                        "alpha": 1.0,
+                        "systemColor": "highlightColor",
+                        "systemColorSet": "View",
+                        "custom": "#3B82F6",
+                        "list": [
+                            "#3B82F6",
+                            "#5B9CF6",
+                            "#D97706",
+                            "#E89B4C",
+                            "#22C55E",
+                            "#38BDF8",
+                            "#A78BFA"
+                        ],
+                        "followColor": 0,
+                        "saturationEnabled": false,
+                        "lightnessEnabled": false,
+                        "animation": {
+                            "enabled": false,
+                            "interval": 3000,
+                            "smoothing": 800
+                        },
+                        "sourceType": 1
+                    }
+                },
+                "shadow": {
+                    "background": {
+                        "enabled": false,
+                        "color": {
+                            "enabled": true,
+                            "lightnessValue": 0.5,
+                            "saturationValue": 0.5,
+                            "alpha": 0.35,
+                            "systemColor": "backgroundColor",
+                            "systemColorSet": "View",
+                            "custom": "#0B1120",
+                            "list": [
+                                "#3B82F6",
+                                "#5B9CF6",
+                                "#D97706",
+                                "#E89B4C",
+                                "#22C55E",
+                                "#38BDF8",
+                                "#A78BFA"
+                            ],
+                            "followColor": 0,
+                            "saturationEnabled": false,
+                            "lightnessEnabled": false,
+                            "animation": {
+                                "enabled": false,
+                                "interval": 3000,
+                                "smoothing": 800
+                            },
+                            "sourceType": 0
+                        },
+                        "size": 5,
+                        "xOffset": 0,
+                        "yOffset": 0
+                    },
+                    "foreground": {
+                        "enabled": false,
+                        "color": {
+                            "enabled": true,
+                            "lightnessValue": 0.5,
+                            "saturationValue": 0.5,
+                            "alpha": 0.35,
+                            "systemColor": "backgroundColor",
+                            "systemColorSet": "View",
+                            "custom": "#0B1120",
+                            "list": [
+                                "#3B82F6",
+                                "#5B9CF6",
+                                "#D97706",
+                                "#E89B4C",
+                                "#22C55E",
+                                "#38BDF8",
+                                "#A78BFA"
+                            ],
+                            "followColor": 0,
+                            "saturationEnabled": false,
+                            "lightnessEnabled": false,
+                            "animation": {
+                                "enabled": false,
+                                "interval": 3000,
+                                "smoothing": 800
+                            },
+                            "sourceType": 0
+                        },
+                        "size": 5,
+                        "xOffset": 0,
+                        "yOffset": 0
+                    }
+                },
+                "borderSecondary": {
+                    "enabled": false,
+                    "customSides": false,
+                    "custom": {
+                        "widths": {
+                            "left": 0,
+                            "bottom": 2,
+                            "right": 0,
+                            "top": 0
+                        },
+                        "margin": {
+                            "enabled": false,
+                            "side": {
+                                "right": 0,
+                                "left": 0,
+                                "top": 0,
+                                "bottom": 0
+                            }
+                        },
+                        "radius": {
+                            "enabled": false,
+                            "corner": {
+                                "topLeft": 5,
+                                "topRight": 5,
+                                "bottomRight": 5,
+                                "bottomLeft": 5
+                            }
+                        }
+                    },
+                    "width": 0,
+                    "color": {
+                        "enabled": true,
+                        "lightnessValue": 0.5,
+                        "saturationValue": 0.5,
+                        "alpha": 1.0,
+                        "systemColor": "highlightColor",
+                        "systemColorSet": "View",
+                        "custom": "#3B82F6",
+                        "list": [
+                            "#3B82F6",
+                            "#5B9CF6",
+                            "#D97706",
+                            "#E89B4C",
+                            "#22C55E",
+                            "#38BDF8",
+                            "#A78BFA"
+                        ],
+                        "followColor": 0,
+                        "saturationEnabled": false,
+                        "lightnessEnabled": false,
+                        "animation": {
+                            "enabled": false,
+                            "interval": 3000,
+                            "smoothing": 800
+                        },
+                        "sourceType": 1
                     }
                 }
             }
@@ -323,16 +877,17 @@
             },
             "floating": {
                 "enabled": true,
-                "value": true
+                "value": false
             },
             "thickness": {
                 "enabled": true,
-                "value": 54
+                "value": 74
             },
             "visible": {
                 "enabled": false,
                 "value": true
-            }
+            },
+            "width": 2
         },
         "configurationOverrides": {
             "overrides": {},
@@ -346,9 +901,9 @@
             },
             "floatingDialogs": true,
             "floatingDialogsAllowOverride": true,
-            "fillAreaOnDeFloat": true,
+            "fillAreaOnDeFloat": false,
             "hideWhenNoWidgetsAreVisible": false,
-            "screenEdgeMargin": 6
+            "screenEdgeMargin": 8
         }
     }
 }

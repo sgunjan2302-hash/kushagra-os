@@ -18,6 +18,7 @@ from pathlib import Path
 from PyQt6.QtCore import (
     QEventLoop,
     QObject,
+    QResource,
     QSize,
     QSocketNotifier,
     QThread,
@@ -29,6 +30,9 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
+
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
 try:
     from PyQt6 import sip as _pyqt_sip
 except ImportError:
@@ -748,6 +752,9 @@ def _install_signal_handlers(app: QGuiApplication):
 
 
 def main() -> int:
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print("Usage: kushagra-setup [--preview]")
+        return 0
     preview_mode = "--preview" in sys.argv
     lock_fd = None
     if not preview_mode:
@@ -758,17 +765,30 @@ def main() -> int:
 
     try:
         os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+        os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
 
         app = QGuiApplication(sys.argv)
         app.setApplicationName("Kushagra OS Setup")
         app.setOrganizationName("Kushagra OS")
         app.setDesktopFileName("kushagra-setup")
-        base_font = QFont("sans-serif")
+        base_font = QFont("Inter", 10)
         app.setFont(base_font)
         cleanup_signals = _install_signal_handlers(app)
 
         try:
             engine = QQmlApplicationEngine()
+            rcc_path = OOBE_DIR / "oobe.rcc"
+            for import_path in (
+                "/usr/lib64/qt6/qml",
+                "/usr/lib/qt6/qml",
+                "qrc:/kushagra-os/ui",
+                "qrc:/kushagra-os",
+                str(OOBE_DIR.parent / "ui"),
+                str(OOBE_DIR.parent),
+            ):
+                if import_path.startswith("qrc:") or os.path.isdir(import_path):
+                    engine.addImportPath(import_path)
+
             backend = OobeBackend(preview_mode=preview_mode, parent=engine)
             resolved = Path(__file__).resolve()
             logo_candidates = [
@@ -786,7 +806,12 @@ def main() -> int:
             engine.rootContext().setContextProperty("isPreviewMode", preview_mode)
 
             qml_path = Path(__file__).resolve().parent / "Main.qml"
-            engine.load(QUrl.fromLocalFile(str(qml_path)))
+            loaded_from_rcc = False
+            if rcc_path.is_file() and QResource.registerResource(str(rcc_path)):
+                engine.load(QUrl("qrc:/kushagra-os/oobe/Main.qml"))
+                loaded_from_rcc = bool(engine.rootObjects())
+            if not loaded_from_rcc:
+                engine.load(QUrl.fromLocalFile(str(qml_path)))
             if not engine.rootObjects():
                 return 1
 
@@ -803,6 +828,8 @@ def main() -> int:
             return app.exec()
         finally:
             backend.shutdownWorkers()
+            if "engine" in locals():
+                del engine
             if _pyqt_sip is None or not _pyqt_sip.isdeleted(backend):
                 backend.setParent(None)
             cleanup_signals()

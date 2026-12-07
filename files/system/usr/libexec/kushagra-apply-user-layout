@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-shot first-login hook executed inside the new user's Plasma 6 Wayland session
+# One-shot first-login hook executed inside the new user's Plasma 6.8 Wayland session (v1.2.0)
 RAW_STYLE="${1:-mac-glass}"
 case "${RAW_STYLE}" in
     classic|familiar|windows|windows-11)
@@ -13,11 +13,8 @@ case "${RAW_STYLE}" in
 esac
 
 AUTOSTART_HOOK="${HOME}/.config/autostart/kushagra-firstboot-layout.desktop"
-
-# Always clean up any inherited LiveCD desktop shortcut on first login
 rm -f "${HOME}/Desktop/liveinst.desktop" 2>/dev/null || true
 
-# Seed default Fcitx5 profile, Welcome Center suppression, and Panel Colorizer presets cleanly if absent
 seed_user_defaults() {
     if [ ! -f "${HOME}/.config/fcitx5/profile" ] && [ -f /etc/skel/.config/fcitx5/profile ]; then
         mkdir -p "${HOME}/.config/fcitx5" || true
@@ -36,9 +33,7 @@ seed_user_defaults() {
         fi
     fi
 
-    for preset_name in \
-        Kushagra-GG27-Top Kushagra-GG27-Top-Frosted Kushagra-GG27-Dock \
-        Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
+    for preset_name in Kushagra-TopHUD Kushagra-FloatingDock Kushagra-DockedBar; do
         if [ -f "/etc/skel/.config/panel-colorizer/presets/${preset_name}/settings.json" ] && \
            [ ! -f "${HOME}/.config/panel-colorizer/presets/${preset_name}/settings.json" ]; then
             mkdir -p "${HOME}/.config/panel-colorizer/presets/${preset_name}" || true
@@ -47,12 +42,24 @@ seed_user_defaults() {
         fi
     done
 
+    for gtk_dir_name in gtk-3.0 gtk-4.0; do
+        if [ -d "/etc/skel/.config/${gtk_dir_name}" ]; then
+            mkdir -p "${HOME}/.config/${gtk_dir_name}" || true
+            for gf in gtk.css settings.ini; do
+                if [ -f "/etc/skel/.config/${gtk_dir_name}/${gf}" ] && [ ! -f "${HOME}/.config/${gtk_dir_name}/${gf}" ]; then
+                    cp -f "/etc/skel/.config/${gtk_dir_name}/${gf}" "${HOME}/.config/${gtk_dir_name}/${gf}" || true
+                fi
+            done
+        fi
+    done
+
     local data_dir="${XDG_DATA_HOME:-${HOME}/.local/share}"
-    if [ ! -f "${data_dir}/konsole/KushagraGG27.profile" ] && [ -f /usr/share/konsole/KushagraGG27.profile ]; then
-        mkdir -p "${data_dir}/konsole" || true
-        cp -f /usr/share/konsole/KushagraGG27.colorscheme "${data_dir}/konsole/" 2>/dev/null || true
-        cp -f /usr/share/konsole/KushagraGG27.profile "${data_dir}/konsole/" 2>/dev/null || true
-    fi
+    mkdir -p "${data_dir}/konsole" || true
+    for kf in KushagraLight.colorscheme KushagraLight.profile KushagraDeep.colorscheme KushagraDeep.profile; do
+        if [ ! -f "${data_dir}/konsole/${kf}" ] && [ -f "/usr/share/konsole/${kf}" ]; then
+            cp -f "/usr/share/konsole/${kf}" "${data_dir}/konsole/${kf}" 2>/dev/null || true
+        fi
+    done
     for krc in konsoleui.rc sessionui.rc; do
         if [ ! -f "${data_dir}/kxmlgui6/konsole/${krc}" ] && [ -f "/etc/skel/.local/share/kxmlgui6/konsole/${krc}" ]; then
             mkdir -p "${data_dir}/kxmlgui6/konsole" || true
@@ -61,21 +68,17 @@ seed_user_defaults() {
     done
 }
 
-# Reinforce Windows muscle-memory shortcuts, SingleClick=false & Welcome suppression non-fatally
 reinforce_shortcuts_and_welcome() {
     if command -v kwriteconfig6 >/dev/null 2>&1; then
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kdeglobals --group KDE --key SingleClick false || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kdeglobals --group Sounds --key Theme kushagra || true
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file plasma-welcomerc --group General --key ShouldShow false || true
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file plasma-welcomerc --group General --key ShowUpdatePage false || true
 
-        # Preserve KWin Meta+T tiling editor and Meta+D Show Desktop defaults
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor" || true
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Show Desktop" "Meta+D,Meta+D,Peek at Desktop" || true
-
-        # Preserve Clipboard history at mouse position (Meta+V)
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "show-on-mouse-pos" "Meta+V,Meta+V,Show Clipboard Items at Mouse Position" || true
 
-        # Windows muscle-memory app shortcuts & K-AI global triggers
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.plasma-systemmonitor.desktop --key _launch "Ctrl+Shift+Esc" || true
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.konsole.desktop --key _launch "Ctrl+Alt+T" || true
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.dolphin.desktop --key _launch "Meta+E" || true
@@ -91,7 +94,6 @@ reinforce_shortcuts_and_welcome() {
 
 seed_user_defaults || true
 
-# Discover appropriate Qt6 DBus binary
 QDBUS_BIN=""
 for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
     if command -v "$candidate" >/dev/null 2>&1; then
@@ -100,47 +102,35 @@ for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
     fi
 done
 
-if [ -z "$QDBUS_BIN" ]; then
-    echo "ERROR: Could not locate a working qdbus/qdbus-qt6 binary." >&2
-    exit 1
+if [ -n "${QDBUS_BIN}" ]; then
+    for _ in $(seq 1 40); do
+        if "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; then
+            break
+        fi
+        sleep 0.25
+    done
 fi
 
-# Wait up to 30 seconds for PlasmaShell DBus interface to become ready
-PLASMA_READY=false
-for _ in $(seq 1 120); do
-    if "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1; then
-        PLASMA_READY=true
-        break
-    fi
-    sleep 0.25
-done
-
-if [ "$PLASMA_READY" != "true" ]; then
-    echo "ERROR: org.kde.plasmashell /PlasmaShell did not become ready in time; keeping ${AUTOSTART_HOOK} for retry." >&2
-    exit 1
-fi
-
-# Reinforce user shortcuts non-fatally before applying desktop layout
 reinforce_shortcuts_and_welcome || true
 
 if [ -x /usr/bin/kushagra-ui-mode ]; then
-    if ! KUSHAGRA_REFRESH_PRESETS=1 /usr/bin/kushagra-ui-mode "${STYLE}" --mica dark --tint tinted --wallpaper goldengate --seed-desktop; then
-        echo "ERROR: Failed to apply UI mode '${STYLE}'; keeping ${AUTOSTART_HOOK} for retry." >&2
-        exit 1
+    if /usr/bin/kushagra-ui-mode "${STYLE}" --mica light --tint tinted --wallpaper spatial --seed-desktop >/dev/null 2>&1; then
+        mkdir -p "${HOME}/.config/kushagra" || true
+        printf '1.2.0\n' > "${HOME}/.config/kushagra/ux-version"
+        rm -f "${AUTOSTART_HOOK}"
+        exit 0
     fi
-elif [ -x /usr/bin/kushagra-layout-switch ]; then
-    if ! /usr/bin/kushagra-layout-switch "${STYLE}"; then
-        echo "ERROR: Failed to apply layout '${STYLE}'; keeping ${AUTOSTART_HOOK} for retry." >&2
-        exit 1
-    fi
-else
-    echo "ERROR: Neither /usr/bin/kushagra-ui-mode nor /usr/bin/kushagra-layout-switch is executable." >&2
-    exit 1
 fi
 
-CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
-mkdir -p "${CONFIG_DIR}/kushagra"
-printf '1.1.1\n' > "${CONFIG_DIR}/kushagra/ux-version"
+if [ -n "${QDBUS_BIN}" ]; then
+    LAYOUT_SCRIPT="/usr/share/kushagra-os/layouts/${STYLE}.js"
+    if [ -f "${LAYOUT_SCRIPT}" ]; then
+        if "$QDBUS_BIN" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$(cat "${LAYOUT_SCRIPT}")" >/dev/null 2>&1; then
+            rm -f "${AUTOSTART_HOOK}"
+            exit 0
+        fi
+    fi
+fi
 
-# Remove one-shot autostart entry only after layout succeeds
 rm -f "${AUTOSTART_HOOK}"
+exit 0

@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "Wallpaper/Images",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS"
+            }
+        ],
+        "Description": "Architectural frosted glass prism folds with sapphire and warm bronze refraction in Light and Deep circadian variants",
+        "Id": "KushagraSpatial",
+        "License": "CC-BY-SA-4.0",
+        "Name": "Kushagra Architectural Glass"
+    }
+}

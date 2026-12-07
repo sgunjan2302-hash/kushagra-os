@@ -7,13 +7,13 @@
             }
         ],
         "Category": "System Information",
-        "Description": "Top translucent HUD bar brand mark, active app title, and virtual Spaces switcher for Kushagra OS",
+        "Description": "Kushagra Spatial Top HUD with Devanagari launcher trigger, spatial workspaces, focused app label, screen-centered tabular clock, AI साथी telemetry, and bilingual Fcitx5 switcher",
         "EnabledByDefault": true,
         "Icon": "kushagra-logo",
         "Id": "org.kushagra.tophud",
         "License": "GPL-3.0-or-later",
-        "Name": "Kushagra Top HUD",
-        "Version": "1.0"
+        "Name": "Kushagra Spatial Top HUD",
+        "Version": "1.2.0"
     },
     "X-Plasma-API-Minimum-Version": "6.0"
 }

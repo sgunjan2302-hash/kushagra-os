@@ -3,12 +3,13 @@ import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
+import "../ui"
 
 Window {
     id: root
     visible: false
     flags: Qt.Window
-    color: "#060913"
+    color: KushagraTokens.deepViewBg
     title: "Kushagra OS Installer"
 
     onClosing: function(close) {
@@ -25,30 +26,44 @@ Window {
     property bool sealedBootEnabled: false
     property bool logsExpanded: false
 
-    palette.windowText: "#FFFFFF"
-    palette.text: "#FFFFFF"
-    palette.buttonText: "#FFFFFF"
-    palette.button: "#1E293B"
+    readonly property color accentIndigo: KushagraTokens.deepAccent
+    readonly property color accentSaffron: KushagraTokens.deepBronze
+
+    palette.windowText: KushagraTokens.deepMicaText
+    palette.text: KushagraTokens.deepMicaText
+    palette.buttonText: KushagraTokens.deepMicaText
+    palette.button: KushagraTokens.deepButtonBg
+
+    component AsyncStepLoader: Loader {
+        property int stepIndex: 1
+        property bool everActivated: false
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        asynchronous: true
+        active: everActivated || root.currentStep === stepIndex
+        onActiveChanged: if (active) everActivated = true
+    }
 
     component GlassButton: Button {
         id: btn
         Accessible.name: btn.text
         implicitWidth: Math.max(64, btnLabel.implicitWidth + leftPadding + rightPadding)
         implicitHeight: 40
-        leftPadding: 16
-        rightPadding: 16
-        topPadding: 8
-        bottomPadding: 8
+        leftPadding: KushagraTokens.space4
+        rightPadding: KushagraTokens.space4
+        topPadding: KushagraTokens.space2
+        bottomPadding: KushagraTokens.space2
+        font.family: "Inter"
         font.pixelSize: 13
         font.weight: btn.highlighted ? Font.Bold : Font.Medium
         opacity: btn.enabled ? 1.0 : 0.45
 
         background: Rectangle {
-            radius: 10
+            radius: KushagraTokens.radiusSm
             color: btn.highlighted
-                   ? (btn.down ? "#55FF9933" : (btn.hovered ? "#44FF9933" : "#30FF9933"))
+                   ? (btn.down ? KushagraTokens.deepAccentPressed : (btn.hovered ? KushagraTokens.deepAccentHover : KushagraTokens.deepAccent))
                    : (btn.down ? "#2B3A55" : (btn.hovered ? "#28FFFFFF" : "#18FFFFFF"))
-            border.color: btn.highlighted ? "#FF9933" : "#38FFFFFF"
+            border.color: btn.highlighted ? KushagraTokens.deepAccentSoft : "#38FFFFFF"
             border.width: btn.highlighted ? 1.5 : 1
         }
 
@@ -56,7 +71,7 @@ Window {
             id: btnLabel
             text: btn.text
             font: btn.font
-            color: btn.enabled ? "#FFFFFF" : "#94A3B8"
+            color: btn.enabled ? "#FFFFFF" : KushagraTokens.deepSecondaryText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -66,7 +81,8 @@ Window {
     component GlassCheckBox: CheckBox {
         id: cb
         Accessible.name: cb.text
-        spacing: 12
+        spacing: KushagraTokens.space3
+        font.family: "Inter"
         font.pixelSize: 13
 
         indicator: Rectangle {
@@ -75,24 +91,25 @@ Window {
             x: cb.leftPadding
             y: parent.height / 2 - height / 2
             radius: 6
-            color: cb.checked ? "#FF9933" : "#1E293B"
-            border.color: cb.checked ? "#FF9933" : (cb.hovered ? "#FF9933" : "#64748B")
+            color: cb.checked ? KushagraTokens.deepAccent : KushagraTokens.deepButtonBg
+            border.color: cb.checked ? KushagraTokens.deepAccent : (cb.hovered ? KushagraTokens.deepAccent : "#64748B")
             border.width: 2
 
-            Text {
+            Kirigami.Icon {
                 anchors.centerIn: parent
                 visible: cb.checked
-                text: "✓"
-                color: "#060913"
-                font.pixelSize: 14
-                font.weight: Font.Bold
+                width: 14
+                height: 14
+                source: "dialog-ok-apply"
+                isMask: true
+                color: "#FFFFFF"
             }
         }
 
         contentItem: Text {
             text: cb.text
             font: cb.font
-            color: "#FFFFFF"
+            color: KushagraTokens.deepMicaText
             wrapMode: Text.WordWrap
             verticalAlignment: Text.AlignVCenter
             leftPadding: cb.indicator.width + cb.spacing
@@ -142,40 +159,49 @@ Window {
         return "#475569"
     }
 
-    // Ambient dark-glass backdrop matching Stage 2 kushagra-setup
-    Rectangle {
+    // Ambient dark-glass backdrop matching Kushagra Deep tokens
+    Item {
         anchors.fill: parent
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: "#060913" }
-            GradientStop { position: 0.55; color: "#0C1528" }
-            GradientStop { position: 1.0; color: "#08121A" }
+        Rectangle {
+            anchors.fill: parent
+            z: -2
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: KushagraTokens.deepViewBg }
+                GradientStop { position: 0.55; color: KushagraTokens.deepMicaWindowBg }
+                GradientStop { position: 1.0; color: KushagraTokens.deepHeaderBg }
+            }
         }
         Rectangle {
             width: 580; height: 580; radius: 290
             x: -160; y: -180
-            color: "#18FF9933"
+            color: Qt.rgba(KushagraTokens.deepAccent.r, KushagraTokens.deepAccent.g, KushagraTokens.deepAccent.b, 0.12)
         }
         Rectangle {
             width: 540; height: 540; radius: 270
             x: parent.width - 360; y: parent.height - 340
-            color: "#14138808"
+            color: Qt.rgba(KushagraTokens.deepBronze.r, KushagraTokens.deepBronze.g, KushagraTokens.deepBronze.b, 0.09)
         }
     }
 
-    Rectangle {
+    Item {
         id: glassCard
         anchors.centerIn: parent
         width: Math.min(parent.width - 80, 980)
         height: Math.min(parent.height - 72, 680)
-        radius: 24
-        color: "#CC0F172A"
-        border.color: "#2EFFFFFF"
-        border.width: 1
+
+        Rectangle {
+            anchors.fill: parent
+            z: -1
+            radius: KushagraTokens.radiusCard
+            color: Qt.rgba(KushagraTokens.deepChromeGlassBg.r, KushagraTokens.deepChromeGlassBg.g, KushagraTokens.deepChromeGlassBg.b, 0.88)
+            border.color: KushagraTokens.hairlineColor(true)
+            border.width: 1
+        }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 34
-            spacing: 18
+            anchors.margins: KushagraTokens.space8
+            spacing: KushagraTokens.space4
 
             // Top Header
             RowLayout {
@@ -226,15 +252,22 @@ Window {
                 }
 
                 Row {
-                    spacing: 8
+                    spacing: KushagraTokens.space2
                     Repeater {
                         model: 4
                         Rectangle {
                             width: index === root.currentStep ? 28 : 10
                             height: 8
                             radius: 4
-                            color: index === root.currentStep ? "#FF9933" : (index < root.currentStep ? "#138808" : "#33FFFFFF")
-                            Behavior on width { NumberAnimation { duration: 180 } }
+                            color: index === root.currentStep ? root.accentIndigo : (index < root.currentStep ? KushagraTokens.deepPositive : "#33FFFFFF")
+                            Behavior on width {
+                                enabled: !KushagraMotion.reducedMotion
+                                SpringAnimation {
+                                    spring: KushagraMotion.snappyMicroSpring
+                                    damping: KushagraMotion.snappyMicroDamping
+                                    epsilon: KushagraMotion.pixelEpsilon
+                                }
+                            }
                         }
                     }
                 }
@@ -295,16 +328,16 @@ Window {
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            radius: 18
-                            color: "#22FF9933"
-                            border.color: "#FF9933"
+                            radius: KushagraTokens.radiusLg
+                            color: Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.14)
+                            border.color: root.accentIndigo
                             border.width: 2
 
                             ColumnLayout {
                                 anchors.fill: parent
-                                anchors.margins: 24
-                                spacing: 12
-                                Text { text: isHindi ? "सुझाया गया · चरण 1" : "RECOMMENDED · STAGE 1"; color: "#FF9933"; font.pixelSize: 12; font.weight: Font.Bold }
+                                anchors.margins: KushagraTokens.space6
+                                spacing: KushagraTokens.space3
+                                Text { text: isHindi ? "सुझाया गया · चरण 1" : "RECOMMENDED · STAGE 1"; color: root.accentSaffron; font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Bold }
                                 Text { text: isHindi ? "Install Kushagra OS (इंस्टॉल करें)" : "Install Kushagra OS"; color: "#FFFFFF"; font.pixelSize: 24; font.weight: Font.Bold }
                                 Text {
                                     text: isHindi
@@ -377,10 +410,13 @@ Window {
                 }
 
                 // =============================================================
-                // SCREEN 1: Visual Drive & Partition Selector
+                // SCREEN 1: Visual Drive & Partition Selector (Async Loader)
                 // =============================================================
-                ColumnLayout {
-                    spacing: 12
+                AsyncStepLoader {
+                    stepIndex: 1
+                    sourceComponent: Component {
+                        ColumnLayout {
+                            spacing: KushagraTokens.space3
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -533,8 +569,8 @@ Window {
                                                 Rectangle {
                                                     anchors.fill: parent
                                                     radius: 10
-                                                    color: isSelected ? "#26FF9933" : (modelData.selectable ? "#14FFFFFF" : "#0AFFFFFF")
-                                                    border.color: isSelected ? "#FF9933" : "transparent"
+                                                    color: isSelected ? Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.18) : (modelData.selectable ? "#14FFFFFF" : "#0AFFFFFF")
+                                                    border.color: isSelected ? root.accentIndigo : "transparent"
                                                     border.width: isSelected ? 2 : 0
                                                 }
 
@@ -582,10 +618,20 @@ Window {
                                                         }
                                                     }
 
-                                                    Text {
+                                                    RowLayout {
                                                         visible: isSelected
-                                                        text: isHindi ? "चयनित ✓" : "Selected ✓"
-                                                        color: "#FF9933"; font.pixelSize: 12; font.weight: Font.Bold
+                                                        spacing: 4
+                                                        Kirigami.Icon {
+                                                            Layout.preferredWidth: 14
+                                                            Layout.preferredHeight: 14
+                                                            source: "dialog-ok-apply"
+                                                            isMask: true
+                                                            color: root.accentIndigo
+                                                        }
+                                                        Text {
+                                                            text: isHindi ? "चयनित" : "Selected"
+                                                            color: root.accentIndigo; font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Bold
+                                                        }
                                                     }
                                                 }
 
@@ -668,12 +714,17 @@ Window {
                         }
                     }
                 }
+                }
+                }
 
                 // =============================================================
-                // SCREEN 2: Review & Explicit Confirmation
+                // SCREEN 2: Review & Explicit Confirmation (Async Loader)
                 // =============================================================
-                ColumnLayout {
-                    spacing: 16
+                AsyncStepLoader {
+                    stepIndex: 2
+                    sourceComponent: Component {
+                        ColumnLayout {
+                            spacing: KushagraTokens.space4
 
                     Text {
                         text: isHindi ? "इंस्टॉलेशन सारांश व पुष्टि" : "Review & Confirm Installation"
@@ -780,101 +831,116 @@ Window {
 
                     Item { Layout.fillHeight: true }
                 }
+                }
+                }
 
                 // =============================================================
-                // SCREEN 3: Live Progress + Expandable Log Drawer
+                // SCREEN 3: Live Progress + Expandable Log Drawer (Async Loader)
                 // =============================================================
-                ColumnLayout {
-                    spacing: 14
+                AsyncStepLoader {
+                    stepIndex: 3
+                    sourceComponent: Component {
+                        ColumnLayout {
+                            spacing: KushagraTokens.space3
 
-                    Text {
-                        text: installerBackend.installSucceeded
-                              ? (isHindi ? "✓ इंस्टॉलेशन सफलतापूर्वक पूरा हुआ!" : "✓ Kushagra OS Installed Successfully!")
-                              : (installerBackend.installError.length > 0
-                                 ? (isHindi ? "इंस्टॉलेशन में त्रुटि आई" : "Installation Encountered an Error")
-                                 : (isHindi ? "Kushagra OS ऑफ़लाइन डिप्लॉय हो रहा है (bootc + Btrfs)..." : "Deploying Kushagra OS Offline (bootc + Btrfs)..."))
-                        color: installerBackend.installSucceeded ? "#4ADE80" : (installerBackend.installError.length > 0 ? "#F87171" : "#FFFFFF")
-                        font.pixelSize: 26; font.weight: Font.Bold
-                    }
-
-                    Text {
-                        text: installerBackend.installStage.length > 0 ? installerBackend.installStage : "..."
-                        color: "#CBD5E1"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                    }
-
-                    // Progress Bar
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: 18
-                        radius: 9
-                        color: "#1E293B"
-                        border.color: "#33FFFFFF"
-
-                        Rectangle {
-                            height: parent.height
-                            radius: 9
-                            width: Math.max(18, Math.round(parent.width * (installerBackend.installPercent / 100.0)))
-                            color: installerBackend.installError.length > 0 ? "#EF4444" : (installerBackend.installSucceeded ? "#22C55E" : "#FF9933")
-                            Behavior on width { NumberAnimation { duration: 250 } }
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            text: installerBackend.installPercent + "%"
-                            color: "#94A3B8"; font.pixelSize: 13; font.weight: Font.Bold
-                        }
-                        Item { Layout.fillWidth: true }
-                        GlassButton {
-                            text: root.logsExpanded
-                                  ? (isHindi ? "लॉग छुपाएं ▲" : "Hide Installation Logs ▲")
-                                  : (isHindi ? "इंस्टॉलेशन लॉग देखें ▼" : "View Installation Logs ▼")
-                            onClicked: root.logsExpanded = !root.logsExpanded
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(46, installErrLbl.implicitHeight + 16)
-                        radius: 10
-                        visible: installerBackend.installError.length > 0
-                        color: "#33EF4444"
-                        border.color: "#EF4444"
-                        Text {
-                            id: installErrLbl
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
-                            color: "#FCA5A5"; font.pixelSize: 12; wrapMode: Text.WordWrap
-                            text: installerBackend.installError
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        visible: root.logsExpanded
-                        radius: 10
-                        color: "#0A0F1E"
-                        border.color: "#33FFFFFF"
-
-                        ScrollView {
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            TextArea {
-                                readOnly: true
-                                Accessible.name: isHindi ? "इंस्टॉलेशन लॉग आउटपुट" : "Installation log output"
-                                text: installerBackend.installLogsText
-                                color: "#CBD5E1"
-                                font.family: "monospace"
-                                font.pixelSize: 11
-                                wrapMode: TextEdit.Wrap
-                                background: Item {}
+                            Text {
+                                text: installerBackend.installSucceeded
+                                      ? (isHindi ? "इंस्टॉलेशन सफलतापूर्वक पूरा हुआ!" : "Kushagra OS Installed Successfully!")
+                                      : (installerBackend.installError.length > 0
+                                         ? (isHindi ? "इंस्टॉलेशन में त्रुटि आई" : "Installation Encountered an Error")
+                                         : (isHindi ? "Kushagra OS ऑफ़लाइन डिप्लॉय हो रहा है (bootc + Btrfs)..." : "Deploying Kushagra OS Offline (bootc + Btrfs)..."))
+                                color: installerBackend.installSucceeded ? "#4ADE80" : (installerBackend.installError.length > 0 ? "#F87171" : "#FFFFFF")
+                                font.family: "Inter"
+                                font.pixelSize: 26; font.weight: Font.Bold
                             }
+
+                            Text {
+                                text: installerBackend.installStage.length > 0 ? installerBackend.installStage : "..."
+                                color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                            }
+
+                            // Progress Bar
+                            Rectangle {
+                                Layout.fillWidth: true
+                                height: 18
+                                radius: 9
+                                color: KushagraTokens.deepButtonBg
+                                border.color: "#33FFFFFF"
+
+                                Rectangle {
+                                    height: parent.height
+                                    radius: 9
+                                    width: Math.max(18, Math.round(parent.width * (installerBackend.installPercent / 100.0)))
+                                    color: installerBackend.installError.length > 0 ? "#EF4444" : (installerBackend.installSucceeded ? "#22C55E" : root.accentIndigo)
+                                    Behavior on width {
+                                        enabled: !KushagraMotion.reducedMotion
+                                        SpringAnimation {
+                                            spring: KushagraMotion.criticallyDampedSpring
+                                            damping: KushagraMotion.criticallyDampedDamping
+                                            epsilon: KushagraMotion.pixelEpsilon
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    text: installerBackend.installPercent + "%"
+                                    color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 13; font.weight: Font.Bold; font.features: ({ "tnum": 1 })
+                                }
+                                Item { Layout.fillWidth: true }
+                                GlassButton {
+                                    text: root.logsExpanded
+                                          ? (isHindi ? "लॉग छुपाएं" : "Hide Installation Logs")
+                                          : (isHindi ? "इंस्टॉलेशन लॉग देखें" : "View Installation Logs")
+                                    onClicked: root.logsExpanded = !root.logsExpanded
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Math.max(46, installErrLbl.implicitHeight + 16)
+                                radius: 10
+                                visible: installerBackend.installError.length > 0
+                                color: "#33EF4444"
+                                border.color: "#EF4444"
+                                Text {
+                                    id: installErrLbl
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
+                                    color: "#FCA5A5"; font.pixelSize: 12; wrapMode: Text.WordWrap
+                                    text: installerBackend.installError
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                visible: root.logsExpanded
+                                radius: 10
+                                color: KushagraTokens.deepViewBg
+                                border.color: "#33FFFFFF"
+
+                                ScrollView {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    TextArea {
+                                        readOnly: true
+                                        Accessible.name: isHindi ? "इंस्टॉलेशन लॉग आउटपुट" : "Installation log output"
+                                        text: installerBackend.installLogsText
+                                        color: "#CBD5E1"
+                                        font.family: "monospace"
+                                        font.pixelSize: 11
+                                        wrapMode: TextEdit.Wrap
+                                        background: Item {}
+                                    }
+                                }
+                            }
+
+                            Item { Layout.fillHeight: true; visible: !root.logsExpanded }
                         }
                     }
-
-                    Item { Layout.fillHeight: true; visible: !root.logsExpanded }
                 }
             }
 
@@ -883,17 +949,17 @@ Window {
             // Bottom Navigation Bar
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 12
+                spacing: KushagraTokens.space3
 
                 GlassButton {
                     visible: (root.currentStep === 1 || root.currentStep === 2) && !installerBackend.installing
-                    text: isHindi ? "← पीछे" : "← Back"
+                    text: isHindi ? "पीछे" : "Back"
                     onClicked: root.currentStep -= 1
                 }
 
                 GlassButton {
                     visible: root.currentStep === 3 && installerBackend.installError.length > 0 && !installerBackend.installing
-                    text: isHindi ? "← वापस ड्राइव चुनें" : "← Return to Target Selection"
+                    text: isHindi ? "वापस ड्राइव चुनें" : "Return to Target Selection"
                     onClicked: {
                         root.confirmChecked = false
                         if (typeof installerBackend !== "undefined" && installerBackend) {
@@ -909,7 +975,7 @@ Window {
                     visible: root.currentStep === 1
                     highlighted: true
                     enabled: root.selectedTarget !== null && !installerBackend.scanning
-                    text: isHindi ? "आगे बढ़ें →" : "Next →"
+                    text: isHindi ? "आगे बढ़ें" : "Next"
                     onClicked: root.currentStep = 2
                 }
 
@@ -917,7 +983,7 @@ Window {
                     visible: root.currentStep === 2
                     highlighted: true
                     enabled: root.selectedTarget !== null && root.confirmChecked
-                    text: isHindi ? "इंस्टॉल शुरू करें ✓" : "Install Kushagra OS ✓"
+                    text: isHindi ? "इंस्टॉल शुरू करें" : "Install Kushagra OS"
                     onClicked: {
                         if (!root.selectedTarget) return
                         root.currentStep = 3
@@ -939,32 +1005,38 @@ Window {
                     visible: root.currentStep === 3 && installerBackend.installSucceeded
                     enabled: !installerBackend.launchingDesktop
                     highlighted: true
-                    text: isHindi ? "अभी रीस्टार्ट करें ↻" : "Restart System Now ↻"
+                    text: isHindi ? "अभी रीस्टार्ट करें" : "Restart System Now"
                     onClicked: installerBackend.rebootNow()
                 }
             }
         }
 
         // Crisp non-blocking loading state while LiveCD Plasma desktop & panel start underneath
-        Rectangle {
+        Item {
             anchors.fill: parent
-            radius: 24
             z: 20
             visible: installerBackend.launchingDesktop
-            color: "#D9060913"
+
+            Rectangle {
+                anchors.fill: parent
+                radius: KushagraTokens.radiusCard
+                color: "#D9060913"
+            }
 
             MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
+                Accessible.role: Accessible.Pane
+                Accessible.name: isHindi ? "लाइव डेस्कटॉप लोड हो रहा है" : "Opening Live Desktop loading overlay"
             }
 
             Rectangle {
                 anchors.centerIn: parent
                 width: Math.min(parent.width - 64, 400)
                 height: launchOverlayCol.implicitHeight + 48
-                radius: 18
-                color: "#F00F172A"
-                border.color: "#44FF9933"
+                radius: KushagraTokens.radiusLg
+                color: KushagraTokens.deepMicaWindowBg
+                border.color: root.accentIndigo
                 border.width: 1
 
                 ColumnLayout {
@@ -975,37 +1047,27 @@ Window {
                     anchors.margins: 24
                     spacing: 14
 
-                    Rectangle {
-                        width: 34
-                        height: 34
-                        radius: 17
-                        color: "transparent"
-                        border.width: 3
-                        border.color: "#33FF9933"
+                    Kirigami.Icon {
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
                         Layout.alignment: Qt.AlignHCenter
-
-                        Rectangle {
-                            width: 10
-                            height: 10
-                            radius: 5
-                            color: "#FF9933"
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.top: parent.top
-                            anchors.topMargin: -3
-                        }
+                        source: "view-refresh"
+                        isMask: true
+                        color: root.accentIndigo
 
                         RotationAnimation on rotation {
                             from: 0
                             to: 360
-                            duration: 1000
+                            duration: KushagraMotion.effectiveDuration(1000)
                             loops: Animation.Infinite
-                            running: installerBackend.launchingDesktop
+                            running: installerBackend.launchingDesktop && !KushagraMotion.reducedMotion
                         }
                     }
 
                     Text {
                         text: isHindi ? "लाइव डेस्कटॉप खुल रहा है..." : "Opening Live Desktop..."
                         color: "#FFFFFF"
+                        font.family: "Inter"
                         font.pixelSize: 17
                         font.weight: Font.Bold
                         horizontalAlignment: Text.AlignHCenter
@@ -1017,6 +1079,7 @@ Window {
                               ? "कृपया प्रतीक्षा करें, KDE Plasma डेस्कटॉप और पैनल तैयार हो रहे हैं..."
                               : "Starting KDE Plasma desktop & taskbar seamlessly..."
                         color: "#94A3B8"
+                        font.family: "Inter"
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
                         horizontalAlignment: Text.AlignHCenter

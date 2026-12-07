@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - Liquid Glass Hardware & Emergency Low-RAM Guard
-# Disables KWin blur automatically on < 3.5 GiB RAM or llvmpipe/softpipe/lavapipe renderers
-# when mode is 'auto' (or 'on'), while respecting explicit 'force-on'.
+# Kushagra OS - Liquid Glass Hardware, Low-RAM & 3-Tier GPU/VRAM Guard
+# Disables KWin glass automatically (Tier 3 Crisp Mica Opaque, 0 MiB) on < 3.5 GiB RAM
+# or llvmpipe/softpipe/lavapipe renderers when mode is 'auto' (or 'on'), drops to
+# Tier 2 Balanced Frost RGBA8 on <= 4 GiB VRAM / >= 1440p / battery saver / active k-ai-engine.service,
+# and unlocks Tier 1 Full Refraction FP16 when >= 4 GiB VRAM idle & AC powered.
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}"
@@ -18,6 +20,50 @@ if [ ! -x "${TOGGLE_BIN}" ]; then
 fi
 
 LOW_RAM_THRESHOLD_KB=3670016 # 3.5 GiB in KiB
+
+TIER_ARG="auto"
+WATCH_AI=0
+JSON_OUTPUT=0
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --tier)
+            [ $# -ge 2 ] || { echo "ERROR: --tier requires auto|tier1|tier2|tier3." >&2; exit 1; }
+            TIER_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --tier=*)
+            TIER_ARG="$(printf '%s' "${1#*=}" | tr '[:upper:]' '[:lower:]')"
+            shift
+            ;;
+        --watch-ai)
+            WATCH_AI=1
+            shift
+            ;;
+        --json)
+            JSON_OUTPUT=1
+            shift
+            ;;
+        -h|--help)
+            cat <<'EOF'
+Usage: kushagra-glass-guard [--tier auto|tier1|tier2|tier3] [--watch-ai] [--json]
+EOF
+            exit 0
+            ;;
+        *)
+            echo "ERROR: Unknown argument '$1'." >&2
+            exit 1
+            ;;
+    esac
+done
+
+case "${TIER_ARG}" in
+    auto|tier1|tier2|tier3) ;;
+    *)
+        echo "ERROR: Invalid --tier '${TIER_ARG}' (expected auto|tier1|tier2|tier3)." >&2
+        exit 1
+        ;;
+esac
 
 read_mode_pref() {
     local mode="auto"
@@ -56,7 +102,13 @@ SW_RENDER="false"
 RENDERER="unknown"
 
 detect_gpu_renderer() {
-    # 1. Explicit software rendering overrides
+    case "$(printf '%s' "${KUSHAGRA_SW_RENDER:-}" | tr '[:upper:]' '[:lower:]')" in
+        1|true|yes)
+            SW_RENDER="true"
+            RENDERER="env:KUSHAGRA_SW_RENDER"
+            return 0
+            ;;
+    esac
     case "$(printf '%s' "${LIBGL_ALWAYS_SOFTWARE:-}" | tr '[:upper:]' '[:lower:]')" in
         1|true|yes)
             SW_RENDER="true"
@@ -75,7 +127,6 @@ detect_gpu_renderer() {
         return 0
     fi
 
-    # 2. Query active KWin Wayland compositor supportInformation if running
     local qdbus_bin="" candidate=""
     for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
         if command -v "${candidate}" >/dev/null 2>&1; then
@@ -87,7 +138,6 @@ detect_gpu_renderer() {
         local kwin_info="" kwin_renderer="" kwin_comp="" kwin_wait=0 attempt=0
         kwin_info="$(run_with_timeout "${qdbus_bin}" org.kde.KWin /KWin supportInformation 2>/dev/null || true)"
         if [ -z "${kwin_info}" ]; then
-            # kushagra-glass-guard runs After=plasma-kwin_wayland.service, where D-Bus name registration can lag briefly.
             if { command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet plasma-kwin_wayland.service 2>/dev/null; } || [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
                 kwin_wait=1
             fi
@@ -116,7 +166,6 @@ detect_gpu_renderer() {
         fi
     fi
 
-    # 3. Probe glxinfo -B if DISPLAY is available
     if [ -n "${DISPLAY:-}" ] && command -v glxinfo >/dev/null 2>&1; then
         local glx_renderer=""
         glx_renderer="$(run_with_timeout glxinfo -B 2>/dev/null | awk -F: '/OpenGL renderer string/ { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' || true)"
@@ -131,7 +180,6 @@ detect_gpu_renderer() {
         fi
     fi
 
-    # 4. Probe eglinfo -B active Wayland/X11/GBM platform renderer (ignore Device platform llvmpipe fallback)
     if command -v eglinfo >/dev/null 2>&1; then
         local egl_out="" egl_renderer=""
         egl_out="$(run_with_timeout eglinfo -B 2>/dev/null || true)"
@@ -154,7 +202,6 @@ detect_gpu_renderer() {
         fi
     fi
 
-    # 5. Probe vulkaninfo --summary (flag software only if CPU device is the sole Vulkan device)
     if command -v vulkaninfo >/dev/null 2>&1; then
         local vk_out="" has_hw_vk=0 has_cpu_vk=0 cpu_name=""
         vk_out="$(run_with_timeout vulkaninfo --summary 2>/dev/null || true)"
@@ -176,7 +223,6 @@ detect_gpu_renderer() {
         fi
     fi
 
-    # 6. Sysfs /sys/class/drm fallback check
     if [ -d "${SYS_DRM_DIR}" ]; then
         local has_hw_drm=0 has_virtio_drm=0 has_sw_drm=0 has_render_node=0
         local drv="" card_dir=""
@@ -228,57 +274,97 @@ detect_gpu_renderer() {
     fi
 }
 
-MODE="$(read_mode_pref)"
-MEM_TOTAL_KB="$(detect_ram_kb)"
-LOW_RAM="false"
-if [ "${MEM_TOTAL_KB}" -gt 0 ] && [ "${MEM_TOTAL_KB}" -lt "${LOW_RAM_THRESHOLD_KB}" ]; then
-    LOW_RAM="true"
-fi
-
-detect_gpu_renderer
-
-ACTION="unchanged"
-REASON="capable_hardware"
-
-if [ "${MODE}" = "force-on" ]; then
-    ACTION="enabled"
-    REASON="user_force_on"
-    KUSHAGRA_GUARD_ACTIVE=1 "${TOGGLE_BIN}" on --force >/dev/null
-elif [ "${MODE}" = "off" ]; then
-    ACTION="disabled"
-    REASON="user_off"
-    KUSHAGRA_GUARD_ACTIVE=1 "${TOGGLE_BIN}" off --guard >/dev/null
-else
-    if [ "${LOW_RAM}" = "true" ] && [ "${SW_RENDER}" = "true" ]; then
-        ACTION="disabled"
-        REASON="low_ram,software_renderer"
-        KUSHAGRA_GUARD_ACTIVE=1 "${TOGGLE_BIN}" off --guard >/dev/null
-    elif [ "${LOW_RAM}" = "true" ]; then
-        ACTION="disabled"
-        REASON="low_ram"
-        KUSHAGRA_GUARD_ACTIVE=1 "${TOGGLE_BIN}" off --guard >/dev/null
-    elif [ "${SW_RENDER}" = "true" ]; then
-        ACTION="disabled"
-        REASON="software_renderer"
-        KUSHAGRA_GUARD_ACTIVE=1 "${TOGGLE_BIN}" off --guard >/dev/null
-    else
-        ACTION="enabled"
-        REASON="capable_hardware"
-        KUSHAGRA_GUARD_ACTIVE=1 "${TOGGLE_BIN}" on --guard >/dev/null
+evaluate_once() {
+    MODE="$(read_mode_pref)"
+    MEM_TOTAL_KB="$(detect_ram_kb)"
+    LOW_RAM="false"
+    if [ "${MEM_TOTAL_KB}" -gt 0 ] && [ "${MEM_TOTAL_KB}" -lt "${LOW_RAM_THRESHOLD_KB}" ]; then
+        LOW_RAM="true"
     fi
-fi
 
-mkdir -p "${STATE_DIR}"
-TIMESTAMP="$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo 'unknown')"
-cat <<EOF > "${STATUS_FILE}"
+    detect_gpu_renderer
+
+    ACTION="unchanged"
+    REASON="capable_hardware"
+
+    if [ "${MODE}" = "force-on" ]; then
+        ACTION="enabled"
+        REASON="user_force_on"
+        KUSHAGRA_GUARD_ACTIVE=1 KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" on --force --tier "${TIER_ARG}" >/dev/null
+    elif [ "${MODE}" = "off" ] || [ "${TIER_ARG}" = "tier3" ]; then
+        ACTION="disabled"
+        REASON="user_off"
+        KUSHAGRA_GUARD_ACTIVE=1 KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" off --guard >/dev/null
+    else
+        if [ "${LOW_RAM}" = "true" ] && [ "${SW_RENDER}" = "true" ]; then
+            ACTION="disabled"
+            REASON="low_ram,software_renderer"
+            KUSHAGRA_GUARD_ACTIVE=1 KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" off --guard >/dev/null
+        elif [ "${LOW_RAM}" = "true" ]; then
+            ACTION="disabled"
+            REASON="low_ram"
+            KUSHAGRA_GUARD_ACTIVE=1 KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" off --guard >/dev/null
+        elif [ "${SW_RENDER}" = "true" ]; then
+            ACTION="disabled"
+            REASON="software_renderer"
+            KUSHAGRA_GUARD_ACTIVE=1 KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" off --guard >/dev/null
+        else
+            ACTION="enabled"
+            REASON="capable_hardware"
+            KUSHAGRA_GUARD_ACTIVE=1 KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" on --guard --tier "${TIER_ARG}" >/dev/null
+        fi
+    fi
+
+    local status_json="" active_tier="tier2" tier_label="Balanced Frost RGBA8" vram_mib="0" max_h="1080" on_bat="false" ai_active="false"
+    status_json="$(KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" status --json 2>/dev/null || true)"
+    if [ -n "${status_json}" ] && command -v python3 >/dev/null 2>&1; then
+        read -r active_tier tier_label vram_mib max_h on_bat ai_active < <(python3 - "${status_json}" <<'PYEOF'
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+    print(
+        d.get("tier", "tier2"),
+        d.get("tier_label", "Balanced Frost RGBA8").replace(" ", "_"),
+        d.get("vram_mib", 0),
+        d.get("display_max_height", 1080),
+        "true" if d.get("on_battery") else "false",
+        "true" if d.get("ai_engine_active") else "false",
+    )
+except Exception:
+    print("tier2 Balanced_Frost_RGBA8 0 1080 false false")
+PYEOF
+        )
+        tier_label="${tier_label//_/ }"
+    fi
+
+    mkdir -p "${STATE_DIR}"
+    TIMESTAMP="$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || echo 'unknown')"
+    cat <<EOF > "${STATUS_FILE}"
 timestamp=${TIMESTAMP}
 mode=${MODE}
 action=${ACTION}
 reason=${REASON}
+tier=${active_tier}
+tier_label=${tier_label}
+vram_mib=${vram_mib}
+display_max_height=${max_h}
+on_battery=${on_bat}
+ai_engine_active=${ai_active}
 mem_total_kb=${MEM_TOTAL_KB}
 low_ram=${LOW_RAM}
 software_renderer=${SW_RENDER}
 renderer=${RENDERER}
 EOF
 
-echo "kushagra-glass-guard: mode=${MODE} action=${ACTION} reason=${REASON} mem_kb=${MEM_TOTAL_KB} low_ram=${LOW_RAM} sw_render=${SW_RENDER} renderer='${RENDERER}'"
+    if [ "${JSON_OUTPUT}" -eq 1 ]; then
+        printf '%s\n' "${status_json}"
+    else
+        echo "kushagra-glass-guard: mode=${MODE} action=${ACTION} tier=${active_tier} (${tier_label}) reason=${REASON} mem_kb=${MEM_TOTAL_KB} low_ram=${LOW_RAM} sw_render=${SW_RENDER} renderer='${RENDERER}'"
+    fi
+}
+
+evaluate_once
+
+if [ "${WATCH_AI}" -eq 1 ]; then
+    KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" --tier "${TIER_ARG}" --watch-ai
+fi

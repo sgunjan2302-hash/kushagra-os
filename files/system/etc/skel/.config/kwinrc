@@ -10,14 +10,16 @@ NoiseStrength=2
 AutoTintAlpha=false
 BlurDecorations=true
 BlurDocks=true
+BlurFinetune=3
 BlurMatching=true
 BlurMenus=true
 BlurStrength=12
-Brightness=0.98
+BottomCornerRadius=14
+Brightness=1.00
 Contrast=1.14
 DecorationBlurStrength=10
 DecorationNoiseStrength=2
-DockBlurFinetune=true
+DockBlurFinetune=3
 DockBlurStrength=12
 DockCornerRadius=20
 DockNoiseStrength=2
@@ -28,7 +30,7 @@ EdgeLightingDock=true
 ExcludeDecorations=false
 ExcludeDocks=false
 ExcludeMenus=false
-BottomCornerRadius=13
+GlowColor=#B8FFFFFF
 MenuCornerRadius=12
 NoiseStrength=2
 PhysicallyBasedRefraction=true
@@ -37,11 +39,12 @@ RefractionEdgeSize=12
 RefractionExcludeDocks=true
 RefractionExcludeWindows=false
 RefractionStrength=14
-RimSpecular=false
-RimSpecularScale=1.0
+RimGlow=false
+RimSpecular=true
+RimSpecularScale=8
 RoundCornersOfMaximizedWindows=false
-Saturation=1.15
-TopCornerRadius=13
+Saturation=1.04
+TopCornerRadius=14
 TransparentBlur=true
 UseDeclaredCornerRadius=true
 
@@ -50,31 +53,33 @@ AnimationDuration=280
 
 [Plugins]
 blurEnabled=false
+fadingpopupsEnabled=true
 glassEnabled=true
 kwin4_effect_translucencyEnabled=false
 magiclampEnabled=true
+maximizeEnabled=true
 scaleEnabled=true
 slideEnabled=true
 slidingpopupsEnabled=true
 squashEnabled=false
 
 [Effect-scale]
-Duration=170
-InScale=0.94
-OutScale=0.94
+Duration=200
+InScale=0.88
+OutScale=0.90
 
 [org.kde.kdecoration2]
 BorderSize=None
 BorderSizeAuto=false
-ButtonsOnLeft=XIA
-ButtonsOnRight=
+ButtonsOnLeft=M
+ButtonsOnRight=IAX
 CloseOnDoubleClickOnMenu=false
 ShowToolTips=true
-library=org.kde.kwin.aurorae.v2
-theme=__aurorae__svg__Kushagra-GoldenGate-27
+library=org.kushagra.decoration
+theme=kushagra
 
 [KDE]
-AnimationDurationFactor=1.0
+AnimationDurationFactor=0.85
 
 [Tiling]
 padding=8

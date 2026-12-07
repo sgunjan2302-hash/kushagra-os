@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kushagra OS"
+            }
+        ],
+        "Category": "Windows and Tasks",
+        "Description": "Kushagra OS v1.2.0 Floating Liquid Glass Dock with Fitts's Law 0px edge hit targets, Downloads and Trash utilities, and adaptive Light/Deep dots",
+        "Icon": "preferences-system-windows",
+        "Id": "org.kushagra.dock",
+        "License": "GPL-3.0-or-later",
+        "Name": "Kushagra Dock",
+        "Version": "1.2.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

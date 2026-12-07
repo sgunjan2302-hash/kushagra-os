@@ -5,15 +5,20 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QEventLoop, QObject, QSize, QThread, QTimer, QUrl, pyqtProperty, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QEventLoop, QObject, QResource, QSize, QSocketNotifier, QThread, QTimer, QUrl, pyqtProperty, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QFont, QGuiApplication, QIcon, QWindow
 from PyQt6.QtQml import QQmlApplicationEngine
+
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
 try:
     from PyQt6 import sip as _pyqt_sip
 except ImportError:
@@ -738,20 +743,109 @@ def _bind_fullscreen_sync(app: QGuiApplication, win: QWindow) -> None:
     QTimer.singleShot(3000, sync_fullscreen)
 
 
+def _install_signal_handlers(app: QGuiApplication):
+    """Handle SIGTERM/SIGHUP/SIGINT safely so Qt quits cleanly without KeyboardInterrupt crashes."""
+    state = {"quit_requested": False}
+
+    def _request_quit(signum=None, _frame=None):
+        state["quit_requested"] = True
+        if signum is not None:
+            try:
+                signal.signal(signum, signal.SIG_DFL)
+            except Exception:
+                pass
+
+    for sig_name in ("SIGTERM", "SIGHUP", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            signal.signal(sig, _request_quit)
+
+    poll_timer = QTimer(app)
+    poll_timer.setInterval(100)
+
+    def _check_quit():
+        if state["quit_requested"]:
+            poll_timer.stop()
+            app.quit()
+
+    poll_timer.timeout.connect(_check_quit)
+    poll_timer.start()
+
+    try:
+        rsock, wsock = socket.socketpair()
+        rsock.setblocking(False)
+        wsock.setblocking(False)
+        old_wakeup_fd = signal.set_wakeup_fd(wsock.fileno(), warn_on_full_buffer=False)
+    except Exception:
+        def _fallback_cleanup():
+            poll_timer.stop()
+            return state["quit_requested"]
+
+        _fallback_cleanup.quit_requested = lambda: state["quit_requested"]
+        return _fallback_cleanup
+
+    notifier = QSocketNotifier(rsock.fileno(), QSocketNotifier.Type.Read, app)
+
+    def _on_wakeup(_fd=None):
+        try:
+            rsock.recv(1024)
+        except BlockingIOError:
+            pass
+        if state["quit_requested"]:
+            poll_timer.stop()
+            app.quit()
+
+    notifier.activated.connect(_on_wakeup)
+
+    def _cleanup():
+        poll_timer.stop()
+        notifier.setEnabled(False)
+        try:
+            signal.set_wakeup_fd(old_wakeup_fd)
+        except Exception:
+            pass
+        for sock in (rsock, wsock):
+            try:
+                sock.close()
+            except Exception:
+                pass
+        return state["quit_requested"]
+
+    _cleanup.quit_requested = lambda: state["quit_requested"]
+    return _cleanup
+
+
 def main() -> int:
+    if "--help" in sys.argv or "-h" in sys.argv:
+        print("Usage: kushagra-installer [--preview]")
+        return 0
     preview_mode = "--preview" in sys.argv
-    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "org.kde.desktop")
+    os.environ.setdefault("QML_DISK_CACHE", "aot,qmlc-read")
     app = QGuiApplication(sys.argv)
     app.setApplicationName("Kushagra OS Installer")
     app.setOrganizationName("Kushagra OS")
     app.setDesktopFileName("kushagra-installer")
-    base_font = QFont("sans-serif")
+    base_font = QFont("Inter", 10)
     app.setFont(base_font)
+    cleanup_signals = _install_signal_handlers(app)
 
     engine = QQmlApplicationEngine()
-    backend = InstallerBackend(preview_mode=preview_mode, parent=engine)
-
     base_dir = Path(__file__).resolve().parent
+    rcc_path = base_dir / "installer.rcc"
+    for import_path in (
+        "/usr/lib64/qt6/qml",
+        "/usr/lib/qt6/qml",
+        "qrc:/kushagra-os/ui",
+        "qrc:/kushagra-os",
+        str(base_dir.parent / "ui"),
+        str(base_dir.parent),
+    ):
+        if import_path.startswith("qrc:") or os.path.isdir(import_path):
+            engine.addImportPath(import_path)
+
+    backend = InstallerBackend(preview_mode=preview_mode, parent=app)
+
     logo_path = Path("/usr/share/kushagra-os/branding/logo-symbol.svg")
     if not logo_path.exists():
         logo_path = base_dir.parent / "branding" / "logo-symbol.svg"
@@ -764,7 +858,12 @@ def main() -> int:
     ctx.setContextProperty("isPreviewMode", preview_mode)
 
     qml_path = base_dir / "Main.qml"
-    engine.load(QUrl.fromLocalFile(str(qml_path)))
+    loaded_from_rcc = False
+    if rcc_path.is_file() and QResource.registerResource(str(rcc_path)):
+        engine.load(QUrl("qrc:/kushagra-os/installer/Main.qml"))
+        loaded_from_rcc = bool(engine.rootObjects())
+    if not loaded_from_rcc:
+        engine.load(QUrl.fromLocalFile(str(qml_path)))
     if not engine.rootObjects():
         return 1
 
@@ -777,11 +876,15 @@ def main() -> int:
 
     app.aboutToQuit.connect(backend.shutdownWorkers)
     try:
-        return app.exec()
+        if cleanup_signals.quit_requested():
+            return 0
+        return int(app.exec())
     finally:
         backend.shutdownWorkers()
+        del engine
         if _pyqt_sip is None or not _pyqt_sip.isdeleted(backend):
             backend.setParent(None)
+        cleanup_signals()
 
 
 if __name__ == "__main__":

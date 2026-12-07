@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
+import "../ui"
 
 ApplicationWindow {
     id: root
@@ -11,7 +12,7 @@ ApplicationWindow {
     minimumWidth: 860
     minimumHeight: 580
     title: "Kushagra Control Center"
-    font.family: "sans-serif"
+    font.family: "Inter"
 
     Kirigami.Theme.inherit: false
     Kirigami.Theme.colorSet: Kirigami.Theme.Window
@@ -19,11 +20,15 @@ ApplicationWindow {
     property int currentPage: 0
     property bool isHindi: controlBackend.isHindi
     property bool showOutputDrawer: false
-    property string uiWallpaper: controlBackend.uiStatus.wallpaper || "goldengate"
+    property string uiWallpaper: controlBackend.uiStatus.wallpaper || "spatial"
     property string uiMode: controlBackend.uiStatus.mode || "unknown"
-    property string uiMicaTheme: controlBackend.uiStatus.mica_theme || "dark"
+    property string uiMicaTheme: controlBackend.uiStatus.mica_theme || "light"
+    property bool uiCircadian: Boolean(controlBackend.uiStatus.circadian_schedule)
     property string uiGlassTint: controlBackend.uiStatus.glass_tint || "tinted"
+    property string uiGlassTierMode: controlBackend.uiStatus.glass_tier_mode || "auto"
+    property string uiGlassTier: controlBackend.uiStatus.glass_tier || "tier2"
     property int uiLiquidGlassLevel: Number(controlBackend.uiStatus.liquid_glass_level ?? 50)
+    property bool uiSoundMuted: Boolean(controlBackend.uiStatus.sound_muted)
 
     function t(en, hi) {
         return root.isHindi ? hi : en
@@ -47,7 +52,23 @@ ApplicationWindow {
         if (accented) {
             return Kirigami.Theme.activeTextColor
         }
-        return Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.16)
+        return Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.09)
+    }
+
+    readonly property bool isDark: Kirigami.Theme.backgroundColor.hslLightness < 0.5
+    readonly property color accentIndigo: isDark ? KushagraTokens.deepAccent : KushagraTokens.lightAccent
+    readonly property color accentSaffron: isDark ? KushagraTokens.deepBronze : KushagraTokens.lightBronze
+    readonly property color chromeBg: isDark ? KushagraTokens.deepHeaderBg : KushagraTokens.lightHeaderBg
+    readonly property color cardSurfaceBg: isDark ? KushagraTokens.deepViewBg : KushagraTokens.lightViewBg
+
+    component AsyncPageLoader: Loader {
+        property int pageIndex: 1
+        property bool everActivated: false
+        Layout.fillWidth: true
+        Layout.fillHeight: true
+        asynchronous: true
+        active: everActivated || root.currentPage === pageIndex
+        onActiveChanged: if (active) everActivated = true
     }
 
     function levelColor(level) {
@@ -60,6 +81,7 @@ ApplicationWindow {
     function modeDisplayLabel(mode) {
         if (mode === "mac-glass") return root.t("Mac Glass (Top Bar + Dock)", "Mac Glass (टॉप बार + डॉक)")
         if (mode === "windows-11") return root.t("Windows 11 (Bottom Taskbar)", "Windows 11 (निचला टास्कबार)")
+        if (mode === "probing" || mode === "unknown" || !mode) return root.t("Detecting layout...", "लेआउट जांचा जा रहा है...")
         return root.t("Auto / Custom Plasma Layout", "कस्टम प्लाज़्मा लेआउट")
     }
 
@@ -234,7 +256,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: Kirigami.Units.gridUnit * 14
             Layout.minimumWidth: Kirigami.Units.gridUnit * 12
-            color: Kirigami.Theme.alternateBackgroundColor
+            color: root.chromeBg
 
             Rectangle {
                 anchors.top: parent.top
@@ -416,11 +438,11 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // Top Header & Live Status Banner
+            // Top Header & Live Status Banner (seamlessly blends with Kushagra decoration header)
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: topBarRow.implicitHeight + Kirigami.Units.mediumSpacing * 2
-                color: Kirigami.Theme.alternateBackgroundColor
+                color: root.chromeBg
 
                 Rectangle {
                     anchors.left: parent.left
@@ -478,12 +500,12 @@ ApplicationWindow {
                     }
 
                     StatusPill {
-                        text: root.uiMode === "mac-glass" ? "Mac Glass" : (root.uiMode === "windows-11" ? "Windows 11" : "Plasma 6")
+                        text: root.uiMode === "mac-glass" ? "Mac Glass" : (root.uiMode === "windows-11" ? "Windows 11" : (root.uiMode === "probing" || root.uiMode === "unknown" ? "..." : "Plasma 6"))
                         badgeColor: Kirigami.Theme.activeTextColor
                     }
 
                     StatusPill {
-                        text: "Tier " + (controlBackend.kaiStatus.tier || 1)
+                        text: controlBackend.kaiStatus.tier_name === "probing" ? "Probing..." : ("Tier " + (controlBackend.kaiStatus.tier || 1))
                         badgeColor: Kirigami.Theme.positiveTextColor
                     }
                 }
@@ -630,7 +652,7 @@ ApplicationWindow {
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "preferences-desktop-display"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
                                         Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("1. UI Style", "1. डेस्कटॉप स्टाइल"); font.family: "sans-serif" }
-                                        StatusPill { text: root.uiMode === "mac-glass" ? "Mac Glass" : (root.uiMode === "windows-11" ? "Windows 11" : "Custom"); badgeColor: Kirigami.Theme.activeTextColor }
+                                        StatusPill { text: root.uiMode === "mac-glass" ? "Mac Glass" : (root.uiMode === "windows-11" ? "Windows 11" : (root.uiMode === "probing" || root.uiMode === "unknown" ? "Detecting..." : "Custom")); badgeColor: Kirigami.Theme.activeTextColor }
                                     }
 
                                     Label {
@@ -687,18 +709,18 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         spacing: Kirigami.Units.smallSpacing
                                         Kirigami.Icon { source: "preferences-desktop-theme"; Layout.preferredWidth: Kirigami.Units.iconSizes.medium; Layout.preferredHeight: Kirigami.Units.iconSizes.medium }
-                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("2. Glass, Wallpapers & A11y", "2. ग्लास, वॉलपेपर व सुगम्यता"); font.family: "sans-serif" }
-                                        StatusPill { text: root.uiMicaTheme === "light" ? "Light Mica" : "Dark Mica"; badgeColor: Kirigami.Theme.highlightColor }
+                                        Kirigami.Heading { Layout.fillWidth: true; level: 4; text: root.t("2. Glass, Wallpapers & A11y", "2. ग्लास, वॉलपेपर व सुगम्यता"); font.family: "Inter" }
+                                        StatusPill { text: root.uiMicaTheme === "light" ? "Kushagra Light" : "Kushagra Deep"; badgeColor: root.accentIndigo }
                                     }
 
                                     Label {
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
-                                        font.family: "sans-serif"
+                                        font.family: "Inter"
                                         font.pixelSize: 12
                                         color: Kirigami.Theme.textColor
-                                opacity: 0.78
-                                        text: "Wallpaper: " + root.uiWallpaper + " · Tint: " + root.uiGlassTint + " · Low-RAM: " + (controlBackend.uiStatus.low_ram_mode ? "ON" : "OFF")
+                                        opacity: 0.78
+                                        text: "Wallpaper: " + root.uiWallpaper + " · Tier: " + root.uiGlassTier.toUpperCase() + " · Sound: " + (root.uiSoundMuted ? "Muted" : "On")
                                     }
 
                                     Item { Layout.fillHeight: true }
@@ -1075,18 +1097,21 @@ ApplicationWindow {
                 }
 
                 // =============================================================
-                // PAGE 1: Desktop Style, Glass, Wallpapers & Accessibility
+                // PAGE 1: Desktop Style, Glass, Wallpapers & Accessibility (Async)
                 // =============================================================
-                ScrollView {
-                    id: sv1
-                    contentWidth: availableWidth
-                    clip: true
+                AsyncPageLoader {
+                    pageIndex: 1
+                    sourceComponent: Component {
+                        ScrollView {
+                            id: sv1
+                            contentWidth: availableWidth
+                            clip: true
 
-                    ColumnLayout {
-                        width: sv1.availableWidth
-                        spacing: Kirigami.Units.largeSpacing
+                            ColumnLayout {
+                                width: sv1.availableWidth
+                                spacing: Kirigami.Units.largeSpacing
 
-                        Item { implicitHeight: Kirigami.Units.smallSpacing }
+                                Item { implicitHeight: Kirigami.Units.smallSpacing }
 
                         // UI Mode Section
                         Rectangle {
@@ -1175,9 +1200,9 @@ ApplicationWindow {
 
                                     Repeater {
                                         model: [
-                                            { "id": "goldengate", "name": "Golden Gate", "c1": "#0D111A", "c2": "#0A84FF" },
-                                            { "id": "aurora", "name": "Aurora", "c1": "#101B34", "c2": "#2B4B8C" },
-                                            { "id": "sunrise", "name": "Sunrise", "c1": "#1E1938", "c2": "#C85C8E" },
+                                            { "id": "spatial", "name": "Kushagra Spatial", "c1": "#0E1117", "c2": "#3B82F6" },
+                                            { "id": "aurora", "name": "Aurora", "c1": "#101B34", "c2": "#5B9CF6" },
+                                            { "id": "sunrise", "name": "Sunrise", "c1": "#1E1938", "c2": "#D97706" },
                                             { "id": "forest", "name": "Forest", "c1": "#0F2420", "c2": "#2C7A68" },
                                             { "id": "silver", "name": "Silver", "c1": "#1A2234", "c2": "#7E92B5" }
                                         ]
@@ -1187,41 +1212,36 @@ ApplicationWindow {
                                             implicitHeight: Kirigami.Units.gridUnit * 3.8
                                             padding: 4
                                             enabled: !controlBackend.busy
-                                            highlighted: root.uiWallpaper === modelData.id
+                                            highlighted: root.uiWallpaper === modelData.id || (modelData.id === "spatial" && root.uiWallpaper === "goldengate")
                                             text: modelData.name
                                             Accessible.name: "Select wallpaper " + modelData.name
                                             onClicked: controlBackend.setWallpaper(modelData.id)
 
-                                            contentItem: Rectangle {
-                                                radius: Kirigami.Units.smallSpacing * 1.5
-                                                border.width: root.uiWallpaper === modelData.id ? 2 : 1
-                                                border.color: root.uiWallpaper === modelData.id
-                                                              ? Kirigami.Theme.highlightColor
-                                                              : Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.18)
-                                                gradient: Gradient {
-                                                    orientation: Gradient.Horizontal
-                                                    GradientStop { position: 0.0; color: modelData.c1 }
-                                                    GradientStop { position: 1.0; color: modelData.c2 }
+                                            contentItem: Item {
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    radius: Kirigami.Units.smallSpacing * 1.5
+                                                    border.width: (root.uiWallpaper === modelData.id || (modelData.id === "spatial" && root.uiWallpaper === "goldengate")) ? 2 : 1
+                                                    border.color: (root.uiWallpaper === modelData.id || (modelData.id === "spatial" && root.uiWallpaper === "goldengate"))
+                                                                  ? root.accentIndigo
+                                                                  : Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.18)
+                                                    gradient: Gradient {
+                                                        orientation: Gradient.Horizontal
+                                                        GradientStop { position: 0.0; color: modelData.c1 }
+                                                        GradientStop { position: 1.0; color: modelData.c2 }
+                                                    }
                                                 }
 
-                                                Rectangle {
-                                                    visible: root.uiWallpaper === modelData.id
+                                                Kirigami.Icon {
+                                                    visible: root.uiWallpaper === modelData.id || (modelData.id === "spatial" && root.uiWallpaper === "goldengate")
                                                     anchors.top: parent.top
                                                     anchors.right: parent.right
-                                                    anchors.margins: 6
-                                                    width: 18
-                                                    height: 18
-                                                    radius: 9
-                                                    color: "#CC0B1220"
-
-                                                    Kirigami.Icon {
-                                                        anchors.centerIn: parent
-                                                        width: 12
-                                                        height: 12
-                                                        source: "dialog-ok-apply"
-                                                        isMask: true
-                                                        color: "#F7F9FF"
-                                                    }
+                                                    anchors.margins: 8
+                                                    width: 16
+                                                    height: 16
+                                                    source: "dialog-ok-apply"
+                                                    isMask: true
+                                                    color: "#F7F9FF"
                                                 }
 
                                                 Label {
@@ -1231,9 +1251,9 @@ ApplicationWindow {
                                                     anchors.margins: 8
                                                     text: modelData.name
                                                     elide: Text.ElideRight
-                                                    font.family: "sans-serif"
+                                                    font.family: "Inter"
                                                     font.pixelSize: 12
-                                                    font.weight: root.uiWallpaper === modelData.id ? Font.Bold : Font.Medium
+                                                    font.weight: (root.uiWallpaper === modelData.id || (modelData.id === "spatial" && root.uiWallpaper === "goldengate")) ? Font.Bold : Font.Medium
                                                     color: "#F7F9FF"
                                                 }
                                             }
@@ -1273,17 +1293,17 @@ ApplicationWindow {
 
                                     RowLayout {
                                         spacing: Kirigami.Units.smallSpacing
-                                        Label { text: "Mica Theme:"; font.family: "sans-serif"; font.weight: Font.Medium }
+                                        Label { text: "Theme Polarity:"; font.family: "Inter"; font.weight: Font.Medium }
                                         Button {
-                                            text: "Light Mica"
-                                            Accessible.name: "Select Light Mica theme"
+                                            text: "Kushagra Light"
+                                            Accessible.name: "Select Kushagra Light theme"
                                             highlighted: root.uiMicaTheme === "light"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setMicaTheme("light")
                                         }
                                         Button {
-                                            text: "Dark Mica"
-                                            Accessible.name: "Select Dark Mica theme"
+                                            text: "Kushagra Deep"
+                                            Accessible.name: "Select Kushagra Deep theme"
                                             highlighted: root.uiMicaTheme === "dark"
                                             enabled: !controlBackend.busy
                                             onClicked: controlBackend.setMicaTheme("dark")
@@ -1292,7 +1312,7 @@ ApplicationWindow {
 
                                     RowLayout {
                                         spacing: Kirigami.Units.smallSpacing
-                                        Label { text: "Glass Tint:"; font.family: "sans-serif"; font.weight: Font.Medium }
+                                        Label { text: "Glass Tint:"; font.family: "Inter"; font.weight: Font.Medium }
                                         Button {
                                             text: "Tinted"
                                             Accessible.name: "Select Tinted Glass effect"
@@ -1308,6 +1328,62 @@ ApplicationWindow {
                                             onClicked: controlBackend.setGlassTint("clear")
                                         }
                                     }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Label {
+                                        text: "Glass GPU Tier:"
+                                        font.family: "Inter"
+                                        font.weight: Font.Medium
+                                    }
+                                    Button {
+                                        text: "Auto"
+                                        Accessible.name: "Set Glass Tier to Auto"
+                                        highlighted: root.uiGlassTierMode === "auto"
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.setGlassTier("auto")
+                                    }
+                                    Button {
+                                        text: "Tier 1 (Refractive)"
+                                        Accessible.name: "Set Glass Tier 1 Full Refractive"
+                                        highlighted: root.uiGlassTierMode === "tier1" || (root.uiGlassTierMode === "auto" && root.uiGlassTier === "tier1")
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.setGlassTier("tier1")
+                                    }
+                                    Button {
+                                        text: "Tier 2 (Balanced)"
+                                        Accessible.name: "Set Glass Tier 2 Balanced Blur"
+                                        highlighted: root.uiGlassTierMode === "tier2" || (root.uiGlassTierMode === "auto" && root.uiGlassTier === "tier2")
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.setGlassTier("tier2")
+                                    }
+                                    Button {
+                                        text: "Tier 3 (Opaque)"
+                                        Accessible.name: "Set Glass Tier 3 Opaque Battery"
+                                        highlighted: root.uiGlassTierMode === "tier3" || (root.uiGlassTierMode === "auto" && root.uiGlassTier === "tier3")
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.setGlassTier("tier3")
+                                    }
+                                }
+
+                                Switch {
+                                    Layout.fillWidth: true
+                                    text: root.t("Circadian Light/Deep Schedule (07:00 Kushagra Light · 19:00 Kushagra Deep)", "सर्कैडियन लाइट/डीप शेड्यूल (07:00 लाइट · 19:00 डीप)")
+                                    Accessible.name: text
+                                    checked: root.uiCircadian
+                                    enabled: !controlBackend.busy
+                                    onToggled: controlBackend.setCircadianSchedule(checked)
+                                }
+
+                                Switch {
+                                    Layout.fillWidth: true
+                                    text: root.t("Mute System & Notification Sounds (kushagra sound theme)", "सिस्टम व नोटिफिकेशन ध्वनि म्यूट करें")
+                                    Accessible.name: text
+                                    checked: root.uiSoundMuted
+                                    enabled: !controlBackend.busy
+                                    onToggled: controlBackend.setSoundMuted(checked)
                                 }
 
                                 RowLayout {
@@ -1416,18 +1492,23 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
+                }
 
                 // =============================================================
-                // PAGE 2: K-AI Engine, Tuning & Benchmark
+                // PAGE 2: K-AI Engine, Tuning & Benchmark (Async)
                 // =============================================================
-                ScrollView {
-                    id: sv2
-                    contentWidth: availableWidth
-                    clip: true
+                AsyncPageLoader {
+                    pageIndex: 2
+                    sourceComponent: Component {
+                        ScrollView {
+                            id: sv2
+                            contentWidth: availableWidth
+                            clip: true
 
-                    ColumnLayout {
-                        width: sv2.availableWidth
-                        spacing: Kirigami.Units.largeSpacing
+                            ColumnLayout {
+                                width: sv2.availableWidth
+                                spacing: Kirigami.Units.largeSpacing
 
                         Item { implicitHeight: Kirigami.Units.smallSpacing }
 
@@ -1569,18 +1650,23 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
+                }
 
                 // =============================================================
-                // PAGE 3: Install Apps & Flathub (Bazaar)
+                // PAGE 3: Install Apps & Flathub (Bazaar) (Async)
                 // =============================================================
-                ScrollView {
-                    id: sv3
-                    contentWidth: availableWidth
-                    clip: true
+                AsyncPageLoader {
+                    pageIndex: 3
+                    sourceComponent: Component {
+                        ScrollView {
+                            id: sv3
+                            contentWidth: availableWidth
+                            clip: true
 
-                    ColumnLayout {
-                        width: sv3.availableWidth
-                        spacing: Kirigami.Units.largeSpacing
+                            ColumnLayout {
+                                width: sv3.availableWidth
+                                spacing: Kirigami.Units.largeSpacing
 
                         Item { implicitHeight: Kirigami.Units.smallSpacing }
 
@@ -1667,18 +1753,23 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
+                }
 
                 // =============================================================
-                // PAGE 4: Phone Mirror & In-Memory OTP
+                // PAGE 4: Phone Mirror & In-Memory OTP (Async)
                 // =============================================================
-                ScrollView {
-                    id: sv4
-                    contentWidth: availableWidth
-                    clip: true
+                AsyncPageLoader {
+                    pageIndex: 4
+                    sourceComponent: Component {
+                        ScrollView {
+                            id: sv4
+                            contentWidth: availableWidth
+                            clip: true
 
-                    ColumnLayout {
-                        width: sv4.availableWidth
-                        spacing: Kirigami.Units.largeSpacing
+                            ColumnLayout {
+                                width: sv4.availableWidth
+                                spacing: Kirigami.Units.largeSpacing
 
                         Item { implicitHeight: Kirigami.Units.smallSpacing }
 
@@ -1770,18 +1861,23 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
+                }
 
                 // =============================================================
-                // PAGE 5: India DPI & TallyPrime
+                // PAGE 5: India DPI & TallyPrime (Async)
                 // =============================================================
-                ScrollView {
-                    id: sv5
-                    contentWidth: availableWidth
-                    clip: true
+                AsyncPageLoader {
+                    pageIndex: 5
+                    sourceComponent: Component {
+                        ScrollView {
+                            id: sv5
+                            contentWidth: availableWidth
+                            clip: true
 
-                    ColumnLayout {
-                        width: sv5.availableWidth
-                        spacing: Kirigami.Units.largeSpacing
+                            ColumnLayout {
+                                width: sv5.availableWidth
+                                spacing: Kirigami.Units.largeSpacing
 
                         Item { implicitHeight: Kirigami.Units.smallSpacing }
 
@@ -1880,18 +1976,23 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
+                }
 
                 // =============================================================
-                // PAGE 6: Podman, Distrobox & Toolbox Compat
+                // PAGE 6: Podman, Distrobox & Toolbox Compat (Async)
                 // =============================================================
-                ScrollView {
-                    id: sv6
-                    contentWidth: availableWidth
-                    clip: true
+                AsyncPageLoader {
+                    pageIndex: 6
+                    sourceComponent: Component {
+                        ScrollView {
+                            id: sv6
+                            contentWidth: availableWidth
+                            clip: true
 
-                    ColumnLayout {
-                        width: sv6.availableWidth
-                        spacing: Kirigami.Units.largeSpacing
+                            ColumnLayout {
+                                width: sv6.availableWidth
+                                spacing: Kirigami.Units.largeSpacing
 
                         Item { implicitHeight: Kirigami.Units.smallSpacing }
 
@@ -1976,18 +2077,23 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
+                }
 
                 // =============================================================
-                // PAGE 7: System Update (bootc), Health Check & Reboot Windows
+                // PAGE 7: System Update (bootc), Health Check & Reboot Windows (Async)
                 // =============================================================
-                ScrollView {
-                    id: sv7
-                    contentWidth: availableWidth
-                    clip: true
+                AsyncPageLoader {
+                    pageIndex: 7
+                    sourceComponent: Component {
+                        ScrollView {
+                            id: sv7
+                            contentWidth: availableWidth
+                            clip: true
 
-                    ColumnLayout {
-                        width: sv7.availableWidth
-                        spacing: Kirigami.Units.largeSpacing
+                            ColumnLayout {
+                                width: sv7.availableWidth
+                                spacing: Kirigami.Units.largeSpacing
 
                         Item { implicitHeight: Kirigami.Units.smallSpacing }
 
@@ -2136,13 +2242,24 @@ ApplicationWindow {
                         }
                     }
                 }
+                }
+                }
             }
 
             // Optional Collapsible Live Command Output Drawer
             Rectangle {
                 Layout.fillWidth: true
-                visible: root.showOutputDrawer
-                implicitHeight: visible ? Kirigami.Units.gridUnit * 10 : 0
+                visible: height > 1
+                clip: true
+                implicitHeight: root.showOutputDrawer ? Kirigami.Units.gridUnit * 10 : 0
+                Behavior on implicitHeight {
+                    enabled: !KushagraMotion.reducedMotion
+                    SpringAnimation {
+                        spring: KushagraMotion.tactileMorphSpring
+                        damping: KushagraMotion.tactileMorphDamping
+                        epsilon: KushagraMotion.pixelEpsilon
+                    }
+                }
                 color: Kirigami.Theme.alternateBackgroundColor
 
                 Rectangle {

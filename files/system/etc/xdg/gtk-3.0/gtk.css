@@ -1,0 +1,119 @@
+/* Kushagra OS v1.2.0 — Unified GTK3 Polarity & G2 Squircle Controls (KushagraLight) */
+@define-color kushagra_light_accent #3B82F6;
+@define-color kushagra_deep_accent #5B9CF6;
+@define-color kushagra_light_bronze #D97706;
+@define-color kushagra_deep_bronze #E89B4C;
+
+@define-color accent_color #3B82F6;
+@define-color accent_bg_color #3B82F6;
+@define-color accent_fg_color #FFFFFF;
+@define-color theme_selected_bg_color #2563EB;
+@define-color theme_selected_fg_color #FFFFFF;
+@define-color theme_bg_color #F7F9FC;
+@define-color theme_fg_color #0F172A;
+@define-color theme_base_color #FFFFFF;
+@define-color theme_text_color #0F172A;
+@define-color theme_unfocused_bg_color #F5F7FB;
+@define-color theme_unfocused_fg_color #475569;
+@define-color headerbar_bg_color #F1F4FA;
+@define-color headerbar_fg_color #0F172A;
+@define-color borders rgba(11, 17, 32, 0.12);
+@define-color warning_color #B45309;
+@define-color error_color #B91C1C;
+@define-color success_color #15803D;
+
+popover.background,
+menu,
+.csd decoration {
+    border-color: rgba(11, 17, 32, 0.12);
+    border-radius: 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+}
+
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+    min-width: 14px;
+    min-height: 14px;
+    padding: 0;
+    margin: 0 4px;
+    border-radius: 4.5px;
+    border: 1px solid alpha(currentColor, 0.14);
+    background-image: none;
+    box-shadow: none;
+    transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+    background-color: #FF5F57;
+    color: rgba(69, 5, 5, 0.78);
+}
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+    background-color: #FF5F57;
+    color: rgba(69, 5, 5, 0.96);
+}
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active {
+    background-color: #E0443E;
+    color: #3B0000;
+}
+
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize {
+    background-color: #FF9F0A;
+    color: rgba(74, 40, 0, 0.78);
+}
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover {
+    background-color: #FF9F0A;
+    color: rgba(74, 40, 0, 0.96);
+}
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active {
+    background-color: #D98200;
+    color: #3A1F00;
+}
+
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize {
+    background-color: #28C840;
+    color: rgba(5, 59, 14, 0.78);
+}
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover {
+    background-color: #28C840;
+    color: rgba(5, 59, 14, 0.96);
+}
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active {
+    background-color: #1FA834;
+    color: #032B09;
+}
+
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    background-color: alpha(currentColor, 0.14);
+    color: transparent;
+}
+headerbar button.titlebutton:backdrop:hover,
+.titlebar button.titlebutton:backdrop:hover {
+    color: #0F172A;
+}
+
+headerbar button.titlebutton image,
+.titlebar button.titlebutton image {
+    opacity: 0.74;
+}
+headerbar button.titlebutton:hover image,
+.titlebar button.titlebutton:hover image {
+    opacity: 1.0;
+}
+headerbar button.titlebutton:backdrop image,
+.titlebar button.titlebutton:backdrop image {
+    opacity: 0.0;
+}
+headerbar button.titlebutton:backdrop:hover image,
+.titlebar button.titlebutton:backdrop:hover image {
+    opacity: 0.92;
+}

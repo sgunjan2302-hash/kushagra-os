@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - Unified UI Mode, Wallpaper, Mica Theme & Glass Controller (Plasma 6 Wayland)
-# Usage: kushagra-ui-mode [mac-glass|windows-11|wallpaper <name>|theme <light|dark>|status]
-#        [--wallpaper goldengate|aurora|sunrise|forest|silver] [--mica light|dark]
-#        [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off] [--json]
+# Kushagra OS v1.2.0 ("Architectural Glass") - Unified UI Mode, Circadian Polarity,
+# Wallpaper, KDecoration3 & Token Controller (KDE Plasma 6.8 Wayland)
+# Usage: kushagra-ui-mode [mac-glass|windows-11|wallpaper <name>|theme <light|deep|dark>|circadian <on|off|sync|status>|status]
+#        [--wallpaper spatial|aurora|sunrise|forest|silver] [--mica light|deep|dark]
+#        [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off]
+#        [--tier auto|tier1|tier2|tier3] [--seed-desktop] [--json]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_USR_DIR=""
@@ -18,17 +20,19 @@ if [ ! -d "${LAYOUT_DIR}" ] && [ -n "${REPO_USR_DIR}" ]; then
 fi
 
 WALLPAPER_SYSTEM_DIR="${KUSHAGRA_WALLPAPER_DIR:-/usr/share/wallpapers}"
-if [ ! -d "${WALLPAPER_SYSTEM_DIR}/KushagraGoldenGate" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/wallpapers/KushagraGoldenGate" ]; then
+if [ ! -d "${WALLPAPER_SYSTEM_DIR}/KushagraSpatial" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/wallpapers/KushagraSpatial" ]; then
     WALLPAPER_SYSTEM_DIR="${REPO_USR_DIR}/share/wallpapers"
 fi
 
-SKEL_PRESETS_DIR="${KUSHAGRA_SKEL_PRESETS_DIR:-/etc/skel/.config/panel-colorizer/presets}"
-if [ ! -d "${SKEL_PRESETS_DIR}" ] && [ -n "${REPO_USR_DIR}" ]; then
-    CANDIDATE_SKEL="$(cd "${REPO_USR_DIR}/.." 2>/dev/null && pwd)/etc/skel/.config/panel-colorizer/presets"
+SKEL_CONFIG_DIR="${KUSHAGRA_SKEL_CONFIG_DIR:-/etc/skel/.config}"
+if [ ! -d "${SKEL_CONFIG_DIR}/panel-colorizer/presets" ] && [ -n "${REPO_USR_DIR}" ]; then
+    CANDIDATE_SKEL="$(cd "${REPO_USR_DIR}/.." 2>/dev/null && pwd)/etc/skel/.config"
     if [ -d "${CANDIDATE_SKEL}" ]; then
-        SKEL_PRESETS_DIR="${CANDIDATE_SKEL}"
+        SKEL_CONFIG_DIR="${CANDIDATE_SKEL}"
     fi
 fi
+
+SKEL_PRESETS_DIR="${KUSHAGRA_SKEL_PRESETS_DIR:-${SKEL_CONFIG_DIR}/panel-colorizer/presets}"
 
 GLASS_TOGGLE_BIN="${KUSHAGRA_GLASS_TOGGLE_BIN:-/usr/bin/kushagra-glass-toggle}"
 if [ ! -x "${GLASS_TOGGLE_BIN}" ] && [ -x "${SCRIPT_DIR}/kushagra-glass-toggle" ]; then
@@ -38,12 +42,25 @@ LIQUID_GLASS_BIN="${KUSHAGRA_LIQUID_GLASS_BIN:-/usr/bin/kushagra-liquid-glass}"
 if [ ! -x "${LIQUID_GLASS_BIN}" ] && [ -x "${SCRIPT_DIR}/kushagra-liquid-glass" ]; then
     LIQUID_GLASS_BIN="${SCRIPT_DIR}/kushagra-liquid-glass"
 fi
+BUILD_TOKENS_BIN="${KUSHAGRA_BUILD_TOKENS_BIN:-/usr/libexec/kushagra-build-ui-tokens}"
+if [ ! -x "${BUILD_TOKENS_BIN}" ] && [ -n "${REPO_USR_DIR}" ]; then
+    CAND_REPO_SCRIPTS="$(cd "${REPO_USR_DIR}/../../scripts" 2>/dev/null && pwd || true)"
+    if [ -n "${CAND_REPO_SCRIPTS}" ] && [ -f "${CAND_REPO_SCRIPTS}/build_ui_tokens.py" ]; then
+        BUILD_TOKENS_BIN="${CAND_REPO_SCRIPTS}/build_ui_tokens.py"
+    fi
+fi
+TOKENS_JSON="${KUSHAGRA_SYSTEM_TOKENS_FILE:-/usr/share/kushagra-os/tokens.json}"
+if [ ! -f "${TOKENS_JSON}" ] && [ -n "${REPO_USR_DIR}" ] && [ -f "${REPO_USR_DIR}/share/kushagra-os/tokens.json" ]; then
+    TOKENS_JSON="${REPO_USR_DIR}/share/kushagra-os/tokens.json"
+fi
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}"
+DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}"
 KDEGLOBALS="${CONFIG_DIR}/kdeglobals"
 KGLOBALSHORTCUTSRC="${CONFIG_DIR}/kglobalshortcutsrc"
 APPEARANCE_CONF="${CONFIG_DIR}/kushagra/ui-appearance.conf"
 MODE_FLAG_FILE="${CONFIG_DIR}/kushagra/ui-mode"
+CIRCADIAN_FLAG_FILE="${CONFIG_DIR}/kushagra/circadian"
 STATE_JSON="${CONFIG_DIR}/kushagra-ui-mode.json"
 USER_PRESETS_DIR="${CONFIG_DIR}/panel-colorizer/presets"
 COLORIZER_BACKEND_FILE="${KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE:-/etc/kushagra-panel-colorizer-backend}"
@@ -51,22 +68,26 @@ COLORIZER_BACKEND_FILE="${KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE:-/etc/kushagra-p
 usage() {
     cat <<'EOF'
 Usage: kushagra-ui-mode [mac-glass|windows-11|status] [OPTIONS]
-       kushagra-ui-mode wallpaper <goldengate|aurora|sunrise|forest|silver> [--json]
-       kushagra-ui-mode theme <light|dark> [--json]
+       kushagra-ui-mode wallpaper <spatial|aurora|sunrise|forest|silver> [--json]
+       kushagra-ui-mode theme <light|deep|dark> [--json]
+       kushagra-ui-mode circadian <on|off|sync|status> [--json]
 
 Commands:
-  mac-glass                    Apply macOS 27 Golden Gate layout (28px top menu bar + 68px Liquid Glass dock)
-  windows-11                   Apply Windows 11 centered bottom taskbar layout
-  wallpaper <name>             Set Kushagra wallpaper (goldengate, aurora, sunrise, forest, silver)
-  theme <light|dark>           Switch Golden Gate Light / Dark theme palette
-  status                       Print active UI mode, wallpaper, Mica & Glass settings
+  mac-glass                    Apply Kushagra Spatial layout (32px top HUD + 68px edge-pinned Liquid Glass dock)
+  windows-11                   Apply docked bottom taskbar layout
+  wallpaper <name>             Set Kushagra wallpaper (spatial, aurora, sunrise, forest, silver)
+  theme <light|deep|dark>      Switch Kushagra Light / Deep circadian theme parity
+  circadian <on|off|sync>      Enable/disable automatic 07:00 Light / 19:00 Deep schedule
+  status                       Print active UI mode, wallpaper, Mica, Tier & Glass settings
 
 Options:
-  --wallpaper goldengate|aurora|sunrise|forest|silver
-  --mica light|dark
+  --wallpaper spatial|aurora|sunrise|forest|silver
+  --mica light|deep|dark
   --tint tinted|clear
   --reduce-transparency on|off
   --high-contrast on|off
+  --tier auto|tier1|tier2|tier3
+  --seed-desktop               Seed clean Desktop shortcuts on first run
   --json                       Output machine-readable JSON status
 EOF
 }
@@ -119,7 +140,6 @@ plasmashell_dbus_ready() {
     local qdbus_bin="$1"
     [ -n "${qdbus_bin}" ] || return 1
     [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || return 1
-    # Guard against Plasma 6.8.3 evaluateScript crash when the active TTY differs from the session VT
     if [ "${KUSHAGRA_UI_FORCE_SCRIPT:-0}" != "1" ] && ! is_graphical_vt_active; then
         return 1
     fi
@@ -193,10 +213,15 @@ PYEOF
 
 seed_panel_colorizer_presets() {
     mkdir -p "${USER_PRESETS_DIR}"
-    local preset_name src_file dst_dir dst_file
-    for preset_name in \
+    local legacy_preset
+    for legacy_preset in \
+        Kushagra-GoldenGate Kushagra-GoldenGate-Frosted Kushagra-GoldenGate-Dock \
         Kushagra-GG27-Top Kushagra-GG27-Top-Frosted Kushagra-GG27-Dock \
-        Kushagra-TopHud Kushagra-FloatingDock Kushagra-DockedBar Kushagra-Spaces; do
+        Kushagra-TopHud Kushagra-Spaces Kushagra-Spatial-Top Kushagra-Spatial-Dock; do
+        rm -rf "${USER_PRESETS_DIR}/${legacy_preset}" 2>/dev/null || true
+    done
+    local preset_name src_file dst_dir dst_file
+    for preset_name in Kushagra-TopHUD Kushagra-FloatingDock Kushagra-DockedBar; do
         src_file="${SKEL_PRESETS_DIR}/${preset_name}/settings.json"
         dst_dir="${USER_PRESETS_DIR}/${preset_name}"
         dst_file="${dst_dir}/settings.json"
@@ -209,31 +234,49 @@ seed_panel_colorizer_presets() {
 }
 
 enforce_desktop_defaults() {
-    # SingleClick=false, 19-field Qt6 Inter Regular (400) fonts + Cascadia Code, ShowIconsInMenuItems=false, Breeze widget style (zero Union), KWin Meta+T & 3 Spaces
+    local cur_polarity="$1"
+    local body_weight="400"
+    local accent_csv="59,130,246"
+    local icon_default="KushagraSpatialLight"
+    if [ "${cur_polarity}" = "dark" ] || [ "${cur_polarity}" = "deep" ]; then
+        body_weight="500"
+        accent_csv="91,156,246"
+        icon_default="KushagraSpatial"
+    fi
+
+    # SingleClick=false, 19-field Qt6 Inter typography (Regular 400 Light / Medium 500 Deep), ShowIconsInMenuItems=false, Breeze widget style (zero Union), sound theme kushagra
     ini_set "${KDEGLOBALS}" "KDE" "SingleClick" "false"
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
     ini_set "${KDEGLOBALS}" "KDE" "ShowIconsInMenuItems" "false"
-    ini_set "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
-    ini_set "${KDEGLOBALS}" "General" "desktopFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
-    ini_set "${KDEGLOBALS}" "General" "menuFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
-    ini_set "${KDEGLOBALS}" "General" "toolBarFont" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,${body_weight},0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "desktopFont" "Inter,10,-1,5,${body_weight},0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "menuFont" "Inter,10,-1,5,${body_weight},0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "toolBarFont" "Inter,10,-1,5,${body_weight},0,0,0,0,0,0,0,0,0,0,1,,0,0"
     ini_set "${KDEGLOBALS}" "General" "smallestReadableFont" "Inter,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
-    ini_set "${KDEGLOBALS}" "General" "fixed" "Cascadia Code,10.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0"
-    ini_set "${KDEGLOBALS}" "General" "AccentColor" "10,132,255"
+    ini_set "${KDEGLOBALS}" "General" "fixed" "Cascadia Code,10.5,-1,5,${body_weight},0,0,0,0,0,0,0,0,0,0,1,,0,0"
+    ini_set "${KDEGLOBALS}" "General" "AccentColor" "${accent_csv}"
     ini_set "${KDEGLOBALS}" "General" "accentColorFromWallpaper" "false"
+    ini_set "${KDEGLOBALS}" "Sounds" "Theme" "kushagra"
     ini_set "${KDEGLOBALS}" "WM" "activeFont" "Inter,10,-1,5,600,0,0,0,0,0,0,0,0,0,0,1,,0,0"
+
     local cur_icon_theme
     cur_icon_theme="$(ini_get "${KDEGLOBALS}" "Icons" "Theme" "")"
-    if [ -d /usr/share/icons/KushagraSpatial ] && { [ -z "${cur_icon_theme}" ] || [ "${cur_icon_theme}" = "Papirus-Dark" ] || [ "${cur_icon_theme}" = "Papirus-Light" ] || [ "${cur_icon_theme}" = "breeze" ] || [ "${cur_icon_theme}" = "breeze-dark" ]; }; then
-        ini_set "${KDEGLOBALS}" "Icons" "Theme" "KushagraSpatial"
+    if [ -z "${cur_icon_theme}" ] || [ "${cur_icon_theme}" = "Papirus-Dark" ] || [ "${cur_icon_theme}" = "Papirus-Light" ] || [ "${cur_icon_theme}" = "breeze" ] || [ "${cur_icon_theme}" = "breeze-dark" ]; then
+        ini_set "${KDEGLOBALS}" "Icons" "Theme" "${icon_default}"
     fi
 
+    # Native C++ KDecoration3 defaults
+    ini_set "${CONFIG_DIR}/kwinrc" "org.kde.kdecoration2" "library" "org.kushagra.decoration"
+    ini_set "${CONFIG_DIR}/kwinrc" "org.kde.kdecoration2" "theme" "kushagra"
+    ini_set "${CONFIG_DIR}/kwinrc" "org.kde.kdecoration2" "BorderSize" "None"
+    ini_set "${CONFIG_DIR}/kwinrc" "org.kde.kdecoration2" "BorderSizeAuto" "false"
+    ini_set "${CONFIG_DIR}/kwinrc" "org.kde.kdecoration2" "ButtonsOnLeft" "M"
+    ini_set "${CONFIG_DIR}/kwinrc" "org.kde.kdecoration2" "ButtonsOnRight" "IAX"
     ini_set "${CONFIG_DIR}/kwinrc" "Desktops" "Number" "3"
     ini_set "${CONFIG_DIR}/kwinrc" "Desktops" "Rows" "1"
     ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor"
     ini_set "${KGLOBALSHORTCUTSRC}" "kwin" "Show Desktop" "Meta+D,Meta+D,Peek at Desktop"
 
-    # KWin 6 Wayland ignores [Desktops] Number=3 on live reconfigure unless desktops are created via DBus
     local qdbus_bin=""
     qdbus_bin="$(find_qdbus || true)"
     if [ -n "${qdbus_bin}" ] && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
@@ -249,11 +292,29 @@ enforce_desktop_defaults() {
 }
 
 seed_desktop_shortcuts() {
-    local target_seed_ver="1.1.1"
+    local target_seed_ver="1.2.0"
     local stamp_dir="${CONFIG_DIR}/kushagra"
     local stamp_file="${stamp_dir}/desktop-seeded"
     if [ -e "${HOME}/Desktop/Files.desktop" ] && grep -q '^Icon=system-file-manager$' "${HOME}/Desktop/Files.desktop" 2>/dev/null; then
         sed -i 's|^Icon=system-file-manager$|Icon=org.kde.dolphin|' "${HOME}/Desktop/Files.desktop" 2>/dev/null || true
+    fi
+    if [ ! -f /etc/kushagra-live ] && ! grep -qw 'rd.live.image' /proc/cmdline 2>/dev/null; then
+        mkdir -p "${HOME}/Desktop"
+        if [ ! -e "${HOME}/Desktop/This-PC.desktop" ]; then
+            cat <<'EOF' > "${HOME}/Desktop/This-PC.desktop"
+[Desktop Entry]
+Type=Application
+Name=This PC
+GenericName=Computer & Drives
+Comment=Browse folders and C:/D: drives like Windows Explorer
+Exec=/usr/bin/kushagra-this-pc
+Icon=kushagra-this-pc
+StartupWMClass=kushagra-this-pc
+Terminal=false
+Categories=System;FileManager;
+EOF
+            chmod 0755 "${HOME}/Desktop/This-PC.desktop"
+        fi
     fi
     if [ "${KUSHAGRA_RESEED_DESKTOP:-0}" != "1" ] && [ -f "${stamp_file}" ]; then
         if [ "$(tr -d '[:space:]' < "${stamp_file}" 2>/dev/null || true)" = "${target_seed_ver}" ]; then
@@ -373,38 +434,40 @@ apply_layout_mode() {
 resolve_wallpaper_pkg() {
     local key="$1"
     case "${key}" in
-        goldengate) printf '%s' "KushagraGoldenGate" ;;
+        spatial|goldengate) printf '%s' "KushagraSpatial" ;;
         aurora) printf '%s' "KushagraAurora" ;;
         sunrise) printf '%s' "KushagraSunrise" ;;
         forest) printf '%s' "KushagraForest" ;;
         silver) printf '%s' "KushagraSilver" ;;
         *)
-            echo "ERROR: Unknown wallpaper '${key}' (expected goldengate, aurora, sunrise, forest, or silver)." >&2
+            echo "ERROR: Unknown wallpaper '${key}' (expected spatial, aurora, sunrise, forest, or silver)." >&2
             return 1
             ;;
     esac
 }
 
 apply_wallpaper() {
-    local wp_key="$1"
+    local raw_key="$1"
+    local wp_key="${raw_key}"
+    [ "${wp_key}" = "goldengate" ] && wp_key="spatial"
     local pkg_name
     pkg_name="$(resolve_wallpaper_pkg "${wp_key}")"
     local pkg_dir="${WALLPAPER_SYSTEM_DIR}/${pkg_name}"
-    local png_dark="${pkg_dir}/contents/images/kushagra-gg27-abstract-dark.png"
-    local png_light="${pkg_dir}/contents/images/kushagra-gg27-abstract-light.png"
+    local png_deep="${pkg_dir}/contents/images/kushagra-spatial-deep.png"
+    local png_light="${pkg_dir}/contents/images/kushagra-spatial-light.png"
     local png_std="${pkg_dir}/contents/images/3840x2160.png"
     local svg_path="${pkg_dir}/contents/images/3840x2160.svg"
 
     local img_path=""
-    if [ "${wp_key}" = "goldengate" ]; then
+    if [ "${wp_key}" = "spatial" ]; then
         local cur_scheme
-        cur_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraGoldenGateDark")"
+        cur_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraLight")"
         if [[ "${cur_scheme}" == *Light* ]] && [ -f "${png_light}" ]; then
             img_path="${png_light}"
-        elif [ -f "${png_dark}" ]; then
-            img_path="${png_dark}"
-        elif [ -f "${png_std}" ]; then
-            img_path="${png_std}"
+        elif [ -f "${png_deep}" ]; then
+            img_path="${png_deep}"
+        elif [ -f "${png_light}" ]; then
+            img_path="${png_light}"
         fi
     elif [ -f "${png_std}" ]; then
         img_path="${png_std}"
@@ -452,15 +515,34 @@ PYEOF
         fi
     fi
 
+    if [ -n "${img_path}" ] && [ -f "${img_path}" ]; then
+        ini_set "${CONFIG_DIR}/kscreenlockerrc" "Greeter" "WallpaperPlugin" "org.kde.image"
+        if command -v kwriteconfig6 >/dev/null 2>&1; then
+            XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file "${CONFIG_DIR}/kscreenlockerrc" --group Greeter --group Wallpaper --group org.kde.image --group General --key Image "${img_path}" >/dev/null 2>&1 || true
+        fi
+        if [ "$(id -u)" -eq 0 ] && [ -w /etc/plasmalogin.conf.d/20-kushagra-branding.conf ]; then
+            sed -i "s|^Image=.*|Image=${img_path}|" /etc/plasmalogin.conf.d/20-kushagra-branding.conf >/dev/null 2>&1 || true
+        fi
+    fi
+
     ini_set "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "${wp_key}"
 }
 
 apply_mica_theme() {
-    local theme="$1"
-    case "${theme}" in
-        light|dark) ;;
+    local raw_theme="$1"
+    local theme=""
+    local token_mode=""
+    case "${raw_theme}" in
+        light)
+            theme="light"
+            token_mode="light"
+            ;;
+        deep|dark)
+            theme="dark"
+            token_mode="deep"
+            ;;
         *)
-            echo "ERROR: Invalid --mica theme '${theme}' (expected light or dark)." >&2
+            echo "ERROR: Invalid --mica / theme '${raw_theme}' (expected light, deep, or dark)." >&2
             return 1
             ;;
     esac
@@ -472,54 +554,158 @@ apply_mica_theme() {
         fi
     fi
 
-    local scheme icon_theme lnf gtk_scheme
-    if [ "${theme}" = "light" ]; then
-        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaLightHC" || echo "KushagraGoldenGateLight")
-        if [ -d /usr/share/icons/KushagraSpatial ]; then
-            icon_theme="KushagraSpatial"
-        else
-            icon_theme=$([ -d /usr/share/icons/Papirus-Light ] && echo "Papirus-Light" || echo "breeze")
-        fi
+    local glass_level="50"
+    if [ -x "${LIQUID_GLASS_BIN}" ]; then
+        glass_level="$("${LIQUID_GLASS_BIN}" --get 2>/dev/null || echo 50)"
+    fi
+
+    local scheme icon_theme lnf gtk_scheme gtk_dark_val konsole_prof
+    if [ "${token_mode}" = "light" ]; then
+        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraLightHC" || echo "KushagraLight")
+        icon_theme=$([ -d /usr/share/icons/KushagraSpatialLight ] || [ -d "${DATA_DIR}/icons/KushagraSpatialLight" ] && echo "KushagraSpatialLight" || echo "breeze")
         lnf="org.kde.breeze.desktop"
         gtk_scheme="prefer-light"
+        gtk_dark_val="false"
+        konsole_prof="KushagraLight.profile"
     else
-        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraMicaDarkHC" || echo "KushagraGoldenGateDark")
-        if [ -d /usr/share/icons/KushagraSpatial ]; then
-            icon_theme="KushagraSpatial"
-        else
-            icon_theme=$([ -d /usr/share/icons/Papirus-Dark ] && echo "Papirus-Dark" || echo "breeze-dark")
-        fi
+        scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraDeepHC" || echo "KushagraDeep")
+        icon_theme=$([ -d /usr/share/icons/KushagraSpatial ] || [ -d "${DATA_DIR}/icons/KushagraSpatial" ] && echo "KushagraSpatial" || echo "breeze-dark")
         lnf="org.kde.breezedark.desktop"
         gtk_scheme="prefer-dark"
+        gtk_dark_val="true"
+        konsole_prof="KushagraDeep.profile"
+    fi
+
+    # Compile & apply user tokens via single-source compiler when available
+    if [ -e "${BUILD_TOKENS_BIN}" ] && [ -f "${TOKENS_JSON}" ] && command -v python3 >/dev/null 2>&1; then
+        local hc_flag=()
+        [ "${hc_enabled}" = "true" ] && hc_flag=(--high-contrast)
+        python3 "${BUILD_TOKENS_BIN}" \
+            --tokens "${TOKENS_JSON}" \
+            --apply "${token_mode}" \
+            --glass-level "${glass_level}" \
+            "${hc_flag[@]}" \
+            --config-dir "${CONFIG_DIR}" \
+            --data-dir "${DATA_DIR}" >/dev/null 2>&1 || true
     fi
 
     if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; } && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
         timeout 3 plasma-apply-colorscheme "${scheme}" >/dev/null 2>&1 || true
     fi
 
-    # Never reference Union in kdeglobals; strictly Breeze LookAndFeelPackage + widgetStyle
     ini_set "${KDEGLOBALS}" "General" "ColorScheme" "${scheme}"
     ini_set "${KDEGLOBALS}" "Icons" "Theme" "${icon_theme}"
     ini_set "${KDEGLOBALS}" "KDE" "LookAndFeelPackage" "${lnf}"
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
+    enforce_desktop_defaults "${token_mode}"
+
+    if [ ! -f /usr/share/plasma/desktoptheme/kushagra-spatial/colors ] && { [ -d /usr/share/plasma/desktoptheme/kushagra-spatial ] || [ -d "${DATA_DIR}/plasma/desktoptheme/kushagra-spatial" ]; }; then
+        ini_set "${CONFIG_DIR}/plasmarc" "Theme" "name" "kushagra-spatial"
+    else
+        ini_set "${CONFIG_DIR}/plasmarc" "Theme" "name" "default"
+    fi
+
+    local qdbus_bin=""
+    qdbus_bin="$(find_qdbus || true)"
+    if [ -n "${qdbus_bin}" ] && { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+        if command -v dbus-send >/dev/null 2>&1; then
+            # Broadcast KGlobalSettings PaletteChanged(0) and IconChanged(4) so SystemPalette & KIconLoader update live
+            timeout 2 dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 >/dev/null 2>&1 || true
+            timeout 2 dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:4 int32:0 >/dev/null 2>&1 || true
+        fi
+        timeout 2 "${qdbus_bin}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    fi
 
     if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
         timeout 2 gsettings set org.gnome.desktop.interface color-scheme "${gtk_scheme}" >/dev/null 2>&1 || true
+        timeout 2 gsettings set org.gnome.desktop.wm.preferences button-layout "menu:minimize,maximize,close" >/dev/null 2>&1 || true
     fi
+
+    local gtk_ver gtk_dir
+    for gtk_ver in gtk-3.0 gtk-4.0; do
+        gtk_dir="${CONFIG_DIR}/${gtk_ver}"
+        mkdir -p "${gtk_dir}"
+        rm -f "${gtk_dir}/kushagra-controls.css" 2>/dev/null || true
+        if [ -f "${SKEL_CONFIG_DIR}/${gtk_ver}/gtk.css" ] && [ ! -f "${gtk_dir}/gtk.css" ]; then
+            cp -f "${SKEL_CONFIG_DIR}/${gtk_ver}/gtk.css" "${gtk_dir}/gtk.css"
+        fi
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-application-prefer-dark-theme" "${gtk_dark_val}"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-decoration-layout" "menu:minimize,maximize,close"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-icon-theme-name" "${icon_theme}"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-sound-theme-name" "kushagra"
+    done
+
+    local data_konsole="${DATA_DIR}/konsole"
+    local sys_konsole="${KUSHAGRA_SYSTEM_KONSOLE_DIR:-/usr/share/konsole}"
+    for kf in KushagraLight.colorscheme KushagraLight.profile KushagraDeep.colorscheme KushagraDeep.profile; do
+        if [ -f "${sys_konsole}/${kf}" ] && [ ! -f "${data_konsole}/${kf}" ]; then
+            mkdir -p "${data_konsole}"
+            cp -f "${sys_konsole}/${kf}" "${data_konsole}/${kf}" 2>/dev/null || true
+        fi
+    done
+    ini_set "${CONFIG_DIR}/konsolerc" "Desktop Entry" "DefaultProfile" "${konsole_prof}"
 
     ini_set "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "${theme}"
 
-    # Synchronize GG27 Panel Colorizer presets (Dark/Light glass chrome) and Golden Gate wallpaper
     if [ -x "${LIQUID_GLASS_BIN}" ]; then
         KUSHAGRA_SKEL_PRESETS_DIR="${SKEL_PRESETS_DIR}" "${LIQUID_GLASS_BIN}" --sync-theme >/dev/null 2>&1 || true
     fi
     if [ -z "${WALLPAPER_ARG:-}" ]; then
         local cur_wp
         cur_wp="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
-        if [ "${cur_wp}" = "goldengate" ] || [ -z "${cur_wp}" ]; then
-            apply_wallpaper "goldengate" >/dev/null 2>&1 || true
+        if [ "${cur_wp}" = "spatial" ] || [ "${cur_wp}" = "goldengate" ] || [ -z "${cur_wp}" ]; then
+            apply_wallpaper "spatial" >/dev/null 2>&1 || true
         fi
     fi
+}
+
+apply_circadian_mode() {
+    local subcmd="$1"
+    mkdir -p "$(dirname "${CIRCADIAN_FLAG_FILE}")"
+    case "${subcmd}" in
+        on|enable|enabled|true|1)
+            printf 'on\n' > "${CIRCADIAN_FLAG_FILE}"
+            ini_set "${APPEARANCE_CONF}" "Appearance" "CircadianSchedule" "true"
+            ini_set "${APPEARANCE_CONF}" "Appearance" "CircadianLightStart" "07:00"
+            ini_set "${APPEARANCE_CONF}" "Appearance" "CircadianDeepStart" "19:00"
+            if command -v systemctl >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+                systemctl --user enable --now kushagra-circadian.timer >/dev/null 2>&1 || true
+            fi
+            local hr
+            hr="$(date +%H | sed 's/^0//')"
+            if [ "${hr:-12}" -ge 7 ] && [ "${hr:-12}" -lt 19 ]; then
+                apply_mica_theme "light"
+            else
+                apply_mica_theme "deep"
+            fi
+            ;;
+        off|disable|disabled|false|0)
+            printf 'off\n' > "${CIRCADIAN_FLAG_FILE}"
+            ini_set "${APPEARANCE_CONF}" "Appearance" "CircadianSchedule" "false"
+            if command -v systemctl >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+                systemctl --user disable --now kushagra-circadian.timer >/dev/null 2>&1 || true
+            fi
+            ;;
+        sync)
+            local enabled="false"
+            enabled="$(ini_get "${APPEARANCE_CONF}" "Appearance" "CircadianSchedule" "false")"
+            if [ "${enabled}" = "true" ] || { [ -f "${CIRCADIAN_FLAG_FILE}" ] && grep -qi 'on' "${CIRCADIAN_FLAG_FILE}" 2>/dev/null; }; then
+                local hr
+                hr="$(date +%H | sed 's/^0//')"
+                if [ "${hr:-12}" -ge 7 ] && [ "${hr:-12}" -lt 19 ]; then
+                    apply_mica_theme "light"
+                else
+                    apply_mica_theme "deep"
+                fi
+            fi
+            ;;
+        status)
+            ;;
+        *)
+            echo "ERROR: Invalid circadian action '${subcmd}' (expected on|off|sync|status)." >&2
+            return 1
+            ;;
+    esac
 }
 
 read_state_json_field() {
@@ -558,25 +744,28 @@ persist_state_json() {
     local high_contrast="$6"
     local color_scheme="$7"
     local colorizer_backend="$8"
+    local circadian="$9"
 
     mkdir -p "$(dirname "${STATE_JSON}")"
     if command -v python3 >/dev/null 2>&1; then
-        python3 - "${STATE_JSON}" "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}" <<'PYEOF'
+        python3 - "${STATE_JSON}" "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}" "${circadian}" <<'PYEOF'
 import datetime
 import json
 import sys
 
-path, mode, wallpaper, mica, tint, reduce_trans, high_contrast, color_scheme, colorizer_backend = sys.argv[1:10]
+path, mode, wallpaper, mica, tint, reduce_trans, high_contrast, color_scheme, colorizer_backend, circadian = sys.argv[1:11]
 payload = {
     "mode": mode,
     "wallpaper": wallpaper,
     "mica": mica,
     "tint": tint,
+    "circadian": circadian == "true",
     "reduce_transparency": reduce_trans == "true",
     "high_contrast": high_contrast == "true",
     "color_scheme": color_scheme,
+    "decoration": "org.kushagra.decoration",
     "single_click": False,
-    "font": "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0",
+    "font": "Inter,10,-1,5,500,0,0,0,0,0,0,0,0,0,0,1,,0,0" if mica in ("dark", "deep") else "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0",
     "panel_colorizer_backend": colorizer_backend,
     "updated_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
 }
@@ -589,7 +778,7 @@ PYEOF
 
 collect_and_emit_status() {
     local json_mode="$1"
-    local mode wallpaper mica tint reduce_trans high_contrast color_scheme colorizer_backend presets_seeded single_click font_val
+    local mode wallpaper mica tint reduce_trans high_contrast color_scheme colorizer_backend presets_seeded single_click font_val circadian active_tier decoration_lib
 
     mode="$(ini_get "${APPEARANCE_CONF}" "Appearance" "UiMode" "")"
     if [ -z "${mode}" ] && [ -f "${MODE_FLAG_FILE}" ]; then
@@ -600,12 +789,14 @@ collect_and_emit_status() {
     fi
 
     wallpaper="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
-    [ -z "${wallpaper}" ] && wallpaper="$(read_state_json_field "wallpaper" "goldengate")"
+    [ -z "${wallpaper}" ] && wallpaper="$(read_state_json_field "wallpaper" "spatial")"
+    [ "${wallpaper}" = "goldengate" ] && wallpaper="spatial"
 
     color_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
-    if [ -z "${color_scheme}" ] && [ -f /etc/xdg/kdeglobals ]; then
-        color_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGoldenGateDark")"
+    if [ -z "${color_scheme}" ] && [ -f "${KUSHAGRA_SYSTEM_KDEGLOBALS:-/etc/xdg/kdeglobals}" ]; then
+        color_scheme="$(ini_get "${KUSHAGRA_SYSTEM_KDEGLOBALS:-/etc/xdg/kdeglobals}" "General" "ColorScheme" "KushagraLight")"
     fi
+    [ -z "${color_scheme}" ] && color_scheme="KushagraLight"
 
     mica="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
     if [ -z "${mica}" ]; then
@@ -616,20 +807,26 @@ collect_and_emit_status() {
         fi
     fi
 
+    circadian="$(ini_get "${APPEARANCE_CONF}" "Appearance" "CircadianSchedule" "false")"
+    if [ "${circadian}" != "true" ] && [ -f "${CIRCADIAN_FLAG_FILE}" ] && grep -qi '^on$' "${CIRCADIAN_FLAG_FILE}" 2>/dev/null; then
+        circadian="true"
+    fi
+
     tint="tinted"
     reduce_trans="false"
     high_contrast="false"
+    active_tier="tier2"
     if [ -x "${GLASS_TOGGLE_BIN}" ] && command -v python3 >/dev/null 2>&1; then
         local glass_json=""
         glass_json="$("${GLASS_TOGGLE_BIN}" status --json 2>/dev/null || true)"
         if [ -n "${glass_json}" ]; then
-            read -r tint reduce_trans high_contrast < <(python3 - "${glass_json}" <<'PYEOF'
+            read -r tint reduce_trans high_contrast active_tier < <(python3 - "${glass_json}" <<'PYEOF'
 import json, sys
 try:
     d = json.loads(sys.argv[1])
-    print(d.get("tint", "tinted"), "true" if d.get("reduce_transparency") else "false", "true" if d.get("high_contrast") else "false")
+    print(d.get("tint", "tinted"), "true" if d.get("reduce_transparency") else "false", "true" if d.get("high_contrast") else "false", d.get("tier", d.get("active_tier", "tier2")))
 except Exception:
-    print("tinted false false")
+    print("tinted false false tier2")
 PYEOF
             )
         fi
@@ -643,36 +840,27 @@ PYEOF
     fi
 
     presets_seeded="false"
-    if [ -f "${USER_PRESETS_DIR}/Kushagra-GG27-Top/settings.json" ] && \
-       [ -f "${USER_PRESETS_DIR}/Kushagra-GG27-Top-Frosted/settings.json" ] && \
-       [ -f "${USER_PRESETS_DIR}/Kushagra-GG27-Dock/settings.json" ] && \
+    if [ -f "${USER_PRESETS_DIR}/Kushagra-TopHUD/settings.json" ] && \
+       [ -f "${USER_PRESETS_DIR}/Kushagra-FloatingDock/settings.json" ] && \
        [ -f "${USER_PRESETS_DIR}/Kushagra-DockedBar/settings.json" ]; then
         presets_seeded="true"
     fi
 
     single_click="$(ini_get "${KDEGLOBALS}" "KDE" "SingleClick" "false")"
     font_val="$(ini_get "${KDEGLOBALS}" "General" "font" "Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0")"
+    decoration_lib="$(ini_get "${CONFIG_DIR}/kwinrc" "org.kde.kdecoration2" "library" "org.kushagra.decoration")"
 
     if [ "${json_mode}" -eq 1 ]; then
         if command -v python3 >/dev/null 2>&1; then
-            python3 - "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}" "${presets_seeded}" "${single_click}" "${font_val}" "${STATE_JSON}" <<'PYEOF'
+            python3 - "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}" "${presets_seeded}" "${single_click}" "${font_val}" "${STATE_JSON}" "${circadian}" "${active_tier}" "${decoration_lib}" <<'PYEOF'
 import json
 import sys
 
 (
-    mode,
-    wallpaper,
-    mica,
-    tint,
-    reduce_trans,
-    high_contrast,
-    color_scheme,
-    colorizer_backend,
-    presets_seeded,
-    single_click,
-    font_val,
-    state_file,
-) = sys.argv[1:13]
+    mode, wallpaper, mica, tint, reduce_trans, high_contrast, color_scheme,
+    colorizer_backend, presets_seeded, single_click, font_val, state_file,
+    circadian, active_tier, decoration_lib,
+) = sys.argv[1:16]
 
 payload = {
     "mode": mode,
@@ -680,11 +868,15 @@ payload = {
     "wallpaper": wallpaper,
     "mica": mica,
     "mica_theme": mica,
+    "polarity": "light" if mica == "light" else "deep",
     "tint": tint,
     "glass_tint": tint,
+    "glass_tier": active_tier,
+    "circadian": circadian == "true",
     "reduce_transparency": reduce_trans == "true",
     "high_contrast": high_contrast == "true",
     "color_scheme": color_scheme,
+    "decoration": decoration_lib,
     "single_click": single_click.lower() == "true",
     "font": font_val,
     "panel_colorizer_backend": colorizer_backend,
@@ -698,11 +890,13 @@ PYEOF
                 "${mode}" "${wallpaper}" "${mica}" "${tint}" "${reduce_trans}" "${high_contrast}" "${color_scheme}" "${colorizer_backend}"
         fi
     else
-        echo "=== Kushagra OS UI Mode Status ==="
+        echo "=== Kushagra OS v1.2.0 UI Mode Status ==="
         echo "UI Mode:            ${mode}"
         echo "Wallpaper:          ${wallpaper}"
-        echo "Mica Theme:         ${mica} (${color_scheme})"
-        echo "Glass Tint:         ${tint}"
+        echo "Polarity / Scheme:  ${mica} (${color_scheme})"
+        echo "Circadian Schedule: ${circadian}"
+        echo "Decoration:         ${decoration_lib}"
+        echo "Glass Tint / Tier:  ${tint} / ${active_tier}"
         echo "ReduceTransparency: ${reduce_trans}"
         echo "High Contrast:      ${high_contrast}"
         echo "SingleClick:        ${single_click}"
@@ -729,6 +923,8 @@ MODE_ARG=""
 WALLPAPER_ARG=""
 MICA_ARG=""
 TINT_ARG=""
+TIER_ARG=""
+CIRCADIAN_ARG=""
 REDUCE_TRANS_ARG=""
 HIGH_CONTRAST_ARG=""
 JSON_OUTPUT=0
@@ -751,17 +947,22 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         wallpaper)
-            [ $# -ge 2 ] || { echo "ERROR: wallpaper subcommand requires aurora|sunrise|forest|silver." >&2; exit 1; }
+            [ $# -ge 2 ] || { echo "ERROR: wallpaper subcommand requires spatial|aurora|sunrise|forest|silver." >&2; exit 1; }
             WALLPAPER_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
             shift 2
             ;;
         theme)
-            [ $# -ge 2 ] || { echo "ERROR: theme subcommand requires light|dark." >&2; exit 1; }
+            [ $# -ge 2 ] || { echo "ERROR: theme subcommand requires light|deep|dark." >&2; exit 1; }
             MICA_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
             shift 2
             ;;
+        circadian)
+            [ $# -ge 2 ] || { echo "ERROR: circadian subcommand requires on|off|sync|status." >&2; exit 1; }
+            CIRCADIAN_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
         --wallpaper)
-            [ $# -ge 2 ] || { echo "ERROR: --wallpaper requires aurora|sunrise|forest|silver." >&2; exit 1; }
+            [ $# -ge 2 ] || { echo "ERROR: --wallpaper requires spatial|aurora|sunrise|forest|silver." >&2; exit 1; }
             WALLPAPER_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
             shift 2
             ;;
@@ -770,7 +971,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --mica)
-            [ $# -ge 2 ] || { echo "ERROR: --mica requires light|dark." >&2; exit 1; }
+            [ $# -ge 2 ] || { echo "ERROR: --mica requires light|deep|dark." >&2; exit 1; }
             MICA_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
             shift 2
             ;;
@@ -785,6 +986,15 @@ while [ $# -gt 0 ]; do
             ;;
         --tint=*)
             TINT_ARG="$(printf '%s' "${arg#*=}" | tr '[:upper:]' '[:lower:]')"
+            shift
+            ;;
+        --tier)
+            [ $# -ge 2 ] || { echo "ERROR: --tier requires auto|tier1|tier2|tier3." >&2; exit 1; }
+            TIER_ARG="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+            shift 2
+            ;;
+        --tier=*)
+            TIER_ARG="$(printf '%s' "${arg#*=}" | tr '[:upper:]' '[:lower:]')"
             shift
             ;;
         --reduce-transparency)
@@ -825,18 +1035,19 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ "${STATUS_ONLY}" -eq 1 ] && [ "${SEED_DESKTOP}" -eq 0 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
+if [ "${STATUS_ONLY}" -eq 1 ] && [ "${SEED_DESKTOP}" -eq 0 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${TIER_ARG}" ] && [ -z "${CIRCADIAN_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
     collect_and_emit_status "${JSON_OUTPUT}"
     exit 0
 fi
 
-if [ "${SEED_DESKTOP}" -eq 0 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
+if [ "${SEED_DESKTOP}" -eq 0 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}" ] && [ -z "${MICA_ARG}" ] && [ -z "${TINT_ARG}" ] && [ -z "${TIER_ARG}" ] && [ -z "${CIRCADIAN_ARG}" ] && [ -z "${REDUCE_TRANS_ARG}" ] && [ -z "${HIGH_CONTRAST_ARG}" ]; then
     collect_and_emit_status "${JSON_OUTPUT}"
     exit 0
 fi
 
 seed_panel_colorizer_presets
-enforce_desktop_defaults
+cur_pol_hint="${MICA_ARG:-$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "light")}"
+enforce_desktop_defaults "${cur_pol_hint}"
 if [ "${SEED_DESKTOP}" -eq 1 ]; then
     seed_desktop_shortcuts
 fi
@@ -844,6 +1055,7 @@ fi
 if [ -x "${GLASS_TOGGLE_BIN}" ]; then
     glass_args=()
     [ -n "${TINT_ARG}" ] && glass_args+=(--tint "${TINT_ARG}")
+    [ -n "${TIER_ARG}" ] && glass_args+=(--tier "${TIER_ARG}")
     [ -n "${REDUCE_TRANS_ARG}" ] && glass_args+=(--reduce-transparency "${REDUCE_TRANS_ARG}")
     [ -n "${HIGH_CONTRAST_ARG}" ] && glass_args+=(--high-contrast "${HIGH_CONTRAST_ARG}")
     if [ "${#glass_args[@]}" -gt 0 ]; then
@@ -859,18 +1071,23 @@ if [ -n "${MICA_ARG}" ]; then
     apply_mica_theme "${MICA_ARG}"
 fi
 
+if [ -n "${CIRCADIAN_ARG}" ]; then
+    apply_circadian_mode "${CIRCADIAN_ARG}"
+fi
+
 if [ -n "${WALLPAPER_ARG}" ]; then
     apply_wallpaper "${WALLPAPER_ARG}"
 fi
 
-# Persist synchronized state snapshot
 CUR_MODE="$(ini_get "${APPEARANCE_CONF}" "Appearance" "UiMode" "")"
 [ -z "${CUR_MODE}" ] && CUR_MODE="$(read_state_json_field "mode" "mac-glass")"
 CUR_WP="$(ini_get "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "")"
-[ -z "${CUR_WP}" ] && CUR_WP="$(read_state_json_field "wallpaper" "goldengate")"
-CUR_SCHEME="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraGoldenGateDark")"
+[ -z "${CUR_WP}" ] && CUR_WP="$(read_state_json_field "wallpaper" "spatial")"
+[ "${CUR_WP}" = "goldengate" ] && CUR_WP="spatial"
+CUR_SCHEME="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "KushagraLight")"
 CUR_MICA="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
 [ -z "${CUR_MICA}" ] && CUR_MICA=$([[ "${CUR_SCHEME}" == *Light* ]] && echo "light" || echo "dark")
+CUR_CIRCADIAN="$(ini_get "${APPEARANCE_CONF}" "Appearance" "CircadianSchedule" "false")"
 CUR_TINT="tinted"
 CUR_REDUCE="false"
 CUR_HC="false"
@@ -893,6 +1110,6 @@ if [ -f "${COLORIZER_BACKEND_FILE}" ]; then
     CUR_BACKEND="$(awk -F= '/^backend=/{print $2; exit}' "${COLORIZER_BACKEND_FILE}" 2>/dev/null | tr -d '\r' || echo "stock-panel-fallback")"
 fi
 
-persist_state_json "${CUR_MODE}" "${CUR_WP}" "${CUR_MICA}" "${CUR_TINT}" "${CUR_REDUCE}" "${CUR_HC}" "${CUR_SCHEME}" "${CUR_BACKEND}"
+persist_state_json "${CUR_MODE}" "${CUR_WP}" "${CUR_MICA}" "${CUR_TINT}" "${CUR_REDUCE}" "${CUR_HC}" "${CUR_SCHEME}" "${CUR_BACKEND}" "${CUR_CIRCADIAN}"
 
 collect_and_emit_status "${JSON_OUTPUT}"

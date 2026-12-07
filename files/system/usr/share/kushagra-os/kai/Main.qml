@@ -3,6 +3,7 @@ import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
+import "../ui"
 
 Window {
     id: root
@@ -23,16 +24,19 @@ Window {
     property var suggestItems: []
     property int suggestIndex: 0
 
-    readonly property color textPrimary: isLight ? "#0F172A" : "#FFFFFF"
-    readonly property color textSecondary: isLight ? "#334155" : "#CBD5E1"
-    readonly property color textMuted: isLight ? "#475569" : "#94A3B8"
-    readonly property color frameBg: isLight ? "#F2F4F7FC" : "#E80B1120"
-    readonly property color frameBorder: isLight ? "#330F172A" : "#38FFFFFF"
-    readonly property color panelBg: isLight ? "#E6FFFFFF" : "#D90F172A"
+    readonly property color textPrimary: isLight ? KushagraTokens.lightMicaText : KushagraTokens.deepMicaText
+    readonly property color textSecondary: isLight ? KushagraTokens.lightSecondaryText : KushagraTokens.deepSecondaryText
+    readonly property color textMuted: isLight ? "#475569" : KushagraTokens.deepSecondaryText
+    readonly property color frameBg: isLight
+        ? Qt.rgba(KushagraTokens.lightChromeGlassBg.r, KushagraTokens.lightChromeGlassBg.g, KushagraTokens.lightChromeGlassBg.b, 0.94)
+        : Qt.rgba(KushagraTokens.deepChromeGlassBg.r, KushagraTokens.deepChromeGlassBg.g, KushagraTokens.deepChromeGlassBg.b, 0.92)
+    readonly property color frameBorder: KushagraTokens.hairlineColor(!isLight)
+    readonly property color panelBg: isLight ? KushagraTokens.lightViewBg : KushagraTokens.deepHeaderBg
     readonly property color cardSurface: isLight ? "#0C0F172A" : "#14FFFFFF"
     readonly property color cardBorder: isLight ? "#220F172A" : "#2DFFFFFF"
-    readonly property color modalBg: isLight ? "#FAFFFFFF" : "#F50B1120"
-    readonly property color accentColor: isLight ? "#C2410C" : "#FF9933"
+    readonly property color modalBg: isLight ? KushagraTokens.lightViewBg : KushagraTokens.deepMicaWindowBg
+    readonly property color accentColor: isLight ? KushagraTokens.lightAccent : KushagraTokens.deepAccent
+    readonly property color bronzeColor: isLight ? KushagraTokens.lightBronze : KushagraTokens.deepBronze
 
     onVisibleChanged: {
         if (visible) {
@@ -131,23 +135,23 @@ Window {
     component GlassButton: Button {
         id: btnControl
         property string iconName: ""
-        property color iconColor: btnControl.highlighted ? "#060913" : root.textPrimary
-        implicitHeight: 34
-        leftPadding: 12
-        rightPadding: 12
-        topPadding: 6
-        bottomPadding: 6
+        property color iconColor: btnControl.highlighted ? "#FFFFFF" : root.textPrimary
+        implicitHeight: 36
+        leftPadding: KushagraTokens.space3
+        rightPadding: KushagraTokens.space3
+        topPadding: KushagraTokens.space1
+        bottomPadding: KushagraTokens.space1
         hoverEnabled: true
         Accessible.name: btnControl.text.length > 0 ? btnControl.text : btnControl.iconName
 
         background: Rectangle {
-            radius: 9
+            radius: KushagraTokens.radiusSm
             color: {
                 if (!btnControl.enabled) {
-                    return btnControl.highlighted ? "#33FF9933" : (root.isLight ? "#0C0F172A" : "#10FFFFFF")
+                    return btnControl.highlighted ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.35) : (root.isLight ? "#0C0F172A" : "#10FFFFFF")
                 }
                 if (btnControl.highlighted) {
-                    return btnControl.down ? "#D97706" : (btnControl.hovered ? "#FFA94D" : "#FF9933")
+                    return btnControl.down ? KushagraTokens.lightAccentPressed : (btnControl.hovered ? (root.isLight ? KushagraTokens.lightAccentHover : KushagraTokens.deepAccentHover) : root.accentColor)
                 }
                 if (root.isLight) {
                     return btnControl.down ? "#240F172A" : (btnControl.hovered ? "#180F172A" : "#0D0F172A")
@@ -156,33 +160,34 @@ Window {
             }
             border.color: {
                 if (!btnControl.enabled) return root.isLight ? "#180F172A" : "#20FFFFFF"
-                if (btnControl.highlighted) return btnControl.activeFocus ? root.textPrimary : "#FF9933"
+                if (btnControl.highlighted) return btnControl.activeFocus ? root.textPrimary : root.accentColor
                 return btnControl.activeFocus ? root.accentColor : (root.isLight ? "#280F172A" : "#30FFFFFF")
             }
             border.width: 1
         }
 
         contentItem: RowLayout {
-            spacing: btnControl.text.length > 0 && btnControl.iconName.length > 0 ? 5 : 0
+            spacing: btnControl.text.length > 0 && btnControl.iconName.length > 0 ? KushagraTokens.space1 : 0
             Item { Layout.fillWidth: btnControl.text.length === 0 }
             Kirigami.Icon {
                 visible: btnControl.iconName.length > 0
                 source: btnControl.iconName
                 isMask: true
                 color: !btnControl.enabled ? root.textMuted : btnControl.iconColor
-                Layout.preferredWidth: 13
-                Layout.preferredHeight: 13
+                Layout.preferredWidth: 14
+                Layout.preferredHeight: 14
                 Layout.alignment: Qt.AlignVCenter
             }
             Text {
                 visible: btnControl.text.length > 0
                 Layout.fillWidth: btnControl.text.length > 0
                 text: btnControl.text
+                font.family: "Inter"
                 font.pixelSize: 12
                 font.weight: btnControl.highlighted ? Font.Bold : Font.Medium
                 color: {
                     if (!btnControl.enabled) return root.textMuted
-                    return btnControl.highlighted ? "#060913" : root.textPrimary
+                    return btnControl.highlighted ? "#FFFFFF" : root.textPrimary
                 }
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
@@ -293,14 +298,10 @@ Window {
         }
     }
 
-    // Main frosted-glass side drawer surface
-    Rectangle {
+    // Main frosted-glass side drawer surface (Item wrapper avoids 3-level nested card Rectangles)
+    Item {
         id: glassFrame
         anchors.fill: parent
-        radius: 18
-        color: root.frameBg
-        border.color: root.frameBorder
-        border.width: 1
         clip: true
         transform: Translate {
             id: drawerSlide
@@ -309,39 +310,52 @@ Window {
 
         ParallelAnimation {
             id: enterAnim
-            NumberAnimation { target: drawerSlide; property: "x"; from: 26; to: 0; duration: 200; easing.type: Easing.OutCubic }
-            NumberAnimation { target: glassFrame; property: "opacity"; from: 0.25; to: 1.0; duration: 180; easing.type: Easing.OutCubic }
-        }
-
-        // Subtle Kushagra glass ambient glow
-        Rectangle {
-            anchors.fill: parent
-            radius: 18
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: root.isLight ? "#2493C5FD" : "#220F172A" }
-                GradientStop { position: 0.5; color: root.isLight ? "#08FFFFFF" : "#00060913" }
-                GradientStop { position: 1.0; color: root.isLight ? "#18CBD5E1" : "#33060913" }
+            SpringAnimation {
+                target: drawerSlide
+                property: "x"
+                from: KushagraMotion.reducedMotion ? 0 : 24
+                to: 0
+                spring: KushagraMotion.spatialOverviewSpring
+                damping: KushagraMotion.spatialOverviewDamping
+                epsilon: KushagraMotion.pixelEpsilon
+            }
+            NumberAnimation {
+                target: glassFrame
+                property: "opacity"
+                from: KushagraMotion.reducedMotion ? 1.0 : 0.25
+                to: 1.0
+                duration: KushagraMotion.effectiveDuration(180)
+                easing.type: Easing.OutCubic
             }
         }
 
-        // Top tri-color accent hairline (Saffron / White / Emerald)
+        Rectangle {
+            anchors.fill: parent
+            z: -1
+            radius: KushagraTokens.radiusLg
+            color: root.frameBg
+            border.color: root.frameBorder
+            border.width: 1
+        }
+
+        // Top Indigo-Sapphire to Saffron architectural hairline
         Rectangle {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 2.5
+            height: 2
             gradient: Gradient {
                 orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: "#FF9933" }
-                GradientStop { position: 0.5; color: "#AAFFFFFF" }
-                GradientStop { position: 1.0; color: "#138808" }
+                GradientStop { position: 0.0; color: root.accentColor }
+                GradientStop { position: 0.65; color: KushagraTokens.lightAccentSoft }
+                GradientStop { position: 1.0; color: root.bronzeColor }
             }
         }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: 14
-            spacing: 10
+            anchors.margins: KushagraTokens.space3
+            spacing: KushagraTokens.space2
 
             // Header bar with Wayland drag handle, language toggle, KWallet key & close
             RowLayout {
@@ -406,54 +420,76 @@ Window {
                     onClicked: root.showKeyModal = true
                 }
 
-                GlassButton {
-                    iconName: "window-close"
-                    text: ""
+                MouseArea {
+                    id: closeDrawerBtn
+                    implicitWidth: 26
+                    implicitHeight: 26
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    Accessible.role: Accessible.Button
                     Accessible.name: root.isHindi ? "Ai साथी बंद करें" : "Close Ai साथी"
-                    implicitWidth: 28
-                    implicitHeight: 28
-                    leftPadding: 0
-                    rightPadding: 0
                     onClicked: Qt.quit()
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 8
+                        color: closeDrawerBtn.containsMouse ? "#FF5F57" : root.cardSurface
+                        border.width: 1
+                        border.color: closeDrawerBtn.containsMouse ? Qt.rgba(0, 0, 0, 0.14) : root.cardBorder
+                    }
+
+                    Kirigami.Icon {
+                        anchors.centerIn: parent
+                        width: 13
+                        height: 13
+                        source: "window-close"
+                        isMask: true
+                        color: closeDrawerBtn.containsMouse ? "#3B0000" : root.textSecondary
+                    }
                 }
             }
 
             // Live Model Tier Badge + Engine / Voice / RAG status strip
-            Rectangle {
+            Item {
                 Layout.fillWidth: true
-                implicitHeight: statusCol.implicitHeight + 16
-                radius: 12
-                color: root.panelBg
-                border.color: root.cardBorder
-                border.width: 1
+                implicitHeight: statusCol.implicitHeight + KushagraTokens.space4
+
+                Rectangle {
+                    anchors.fill: parent
+                    z: -1
+                    radius: KushagraTokens.radiusMd
+                    color: root.panelBg
+                    border.color: root.cardBorder
+                    border.width: 1
+                }
 
                 ColumnLayout {
                     id: statusCol
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 8
-                    spacing: 6
+                    anchors.margins: KushagraTokens.space2
+                    spacing: KushagraTokens.space1
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 6
+                        spacing: KushagraTokens.space1
 
                         // Tier Badge
                         Rectangle {
-                            radius: 8
+                            radius: KushagraTokens.radiusSm
                             implicitHeight: 24
-                            implicitWidth: tierLbl.implicitWidth + 16
+                            implicitWidth: tierLbl.implicitWidth + KushagraTokens.space4
                             color: {
-                                if (kaiBackend.tierNum === 1) return "#2238BDF8"
-                                if (kaiBackend.tierNum === 2) return "#22138808"
-                                if (kaiBackend.tierNum === 3) return "#22FF9933"
+                                if (kaiBackend.tierNum === 1) return Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.16)
+                                if (kaiBackend.tierNum === 2) return "#2215803D"
+                                if (kaiBackend.tierNum === 3) return Qt.rgba(root.bronzeColor.r, root.bronzeColor.g, root.bronzeColor.b, 0.18)
                                 return root.cardSurface
                             }
                             border.color: {
-                                if (kaiBackend.tierNum === 1) return "#38BDF8"
+                                if (kaiBackend.tierNum === 1) return root.accentColor
                                 if (kaiBackend.tierNum === 2) return "#22C55E"
-                                if (kaiBackend.tierNum === 3) return "#FF9933"
+                                if (kaiBackend.tierNum === 3) return root.bronzeColor
                                 return "#64748B"
                             }
                             border.width: 1
@@ -471,7 +507,7 @@ Window {
                         // Engine & Idle RAM Badge
                         Rectangle {
                             Layout.fillWidth: true
-                            radius: 8
+                            radius: KushagraTokens.radiusSm
                             implicitHeight: 24
                             color: root.cardSurface
                             border.color: kaiBackend.engineOnline ? "#4422C55E" : "#44F59E0B"
@@ -479,14 +515,15 @@ Window {
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 8
-                                anchors.rightMargin: 8
-                                spacing: 6
+                                anchors.leftMargin: KushagraTokens.space2
+                                anchors.rightMargin: KushagraTokens.space2
+                                spacing: KushagraTokens.space1
 
-                                Rectangle {
-                                    width: 7
-                                    height: 7
-                                    radius: 4
+                                Kirigami.Icon {
+                                    Layout.preferredWidth: 10
+                                    Layout.preferredHeight: 10
+                                    source: kaiBackend.engineOnline ? "state-ok" : "state-warning"
+                                    isMask: true
                                     color: kaiBackend.engineOnline ? "#22C55E" : "#F59E0B"
                                 }
 
@@ -589,14 +626,19 @@ Window {
             }
 
             // Chat & Action Confirmation Card Stream
-            Rectangle {
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: 14
-                color: root.isLight ? "#B8FFFFFF" : "#0CFFFFFF"
-                border.color: root.cardBorder
-                border.width: 1
                 clip: true
+
+                Rectangle {
+                    anchors.fill: parent
+                    z: -1
+                    radius: KushagraTokens.radiusMd
+                    color: root.isLight ? "#B8FFFFFF" : "#0CFFFFFF"
+                    border.color: root.cardBorder
+                    border.width: 1
+                }
 
                 // Empty welcome state
                 ColumnLayout {
@@ -1204,78 +1246,50 @@ Window {
                 }
             }
 
-            // Quick Slash Command Chips (including rag_reindex and voice_model_pull)
-            Flickable {
-                id: chipsFlick
+            // Quick Slash Command Chips (clean wrapping flow — zero clipped edge overflow)
+            Flow {
+                id: chipsRow
                 Layout.fillWidth: true
-                implicitHeight: 28
-                contentWidth: chipsRow.implicitWidth
-                clip: true
+                spacing: 6
 
-                WheelHandler {
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    onWheel: function(event) {
-                        var delta = Math.abs(event.angleDelta.x) > 0 ? event.angleDelta.x : event.angleDelta.y;
-                        var maxX = Math.max(0, chipsFlick.contentWidth - chipsFlick.width);
-                        chipsFlick.contentX = Math.max(0, Math.min(maxX, chipsFlick.contentX - delta));
-                        event.accepted = true;
-                    }
-                }
+                Repeater {
+                    model: [
+                        "/study",
+                        "/health",
+                        "/glass status",
+                        "/macglass",
+                        "/win11",
+                        "/docs",
+                        "/dns status",
+                        "/scan"
+                    ]
 
-                Row {
-                    id: chipsRow
-                    spacing: 6
-
-                    Repeater {
-                        model: [
-                            "/study",
-                            "/health",
-                            "/glass status",
-                            "/win11",
-                            "/macglass",
-                            "/docs",
-                            "/rag_reindex incremental",
-                            "/rag_reindex status",
-                            "/voice_model_pull recommended",
-                            "/voice_model_pull status",
-                            "/dns status",
-                            "/dns on",
-                            "/layout mac-glass",
-                            "/layout windows-11",
-                            "/layout classic",
-                            "/layout floating",
-                            "/scan",
-                            "/convert",
-                            "/windows --dry-run"
-                        ]
-
-                        delegate: Button {
-                            required property string modelData
-                            implicitHeight: 26
-                            leftPadding: 10
-                            rightPadding: 10
-                            hoverEnabled: true
-                            text: modelData
-                            Accessible.name: "Quick command " + modelData
-                            onClicked: {
-                                if (modelData !== "/scan" && modelData !== "/convert") {
-                                    kaiBackend.submitMessage(modelData)
-                                } else {
-                                    promptInput.text = modelData + " ~/"
-                                    promptInput.forceActiveFocus()
-                                }
+                    delegate: Button {
+                        required property string modelData
+                        implicitHeight: 25
+                        leftPadding: 10
+                        rightPadding: 10
+                        hoverEnabled: true
+                        text: modelData
+                        Accessible.name: "Quick command " + modelData
+                        onClicked: {
+                            if (modelData !== "/scan" && modelData !== "/convert") {
+                                kaiBackend.submitMessage(modelData)
+                            } else {
+                                promptInput.text = modelData + " ~/"
+                                promptInput.forceActiveFocus()
                             }
-                            background: Rectangle {
-                                radius: 13
-                                color: parent.hovered ? "#28FF9933" : root.cardSurface
-                                border.color: parent.hovered ? root.accentColor : root.cardBorder
-                            }
-                            contentItem: Text {
-                                text: parent.text
-                                color: root.textSecondary
-                                font.pixelSize: 11
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                        }
+                        background: Rectangle {
+                            radius: 12.5
+                            color: parent.hovered ? "#28FF9933" : root.cardSurface
+                            border.color: parent.hovered ? root.accentColor : root.cardBorder
+                        }
+                        contentItem: Text {
+                            text: parent.text
+                            color: root.textSecondary
+                            font.pixelSize: 11
+                            verticalAlignment: Text.AlignVCenter
                         }
                     }
                 }
@@ -1311,7 +1325,14 @@ Window {
                                 radius: 1.5
                                 color: "#EF4444"
                                 height: 6 + Math.round(14 * Math.max(0.10, kaiBackend.voiceLevel * modelData))
-                                Behavior on height { NumberAnimation { duration: 90 } }
+                                Behavior on height {
+                                    enabled: !KushagraMotion.reducedMotion
+                                    SpringAnimation {
+                                        spring: KushagraMotion.snappyMicroSpring
+                                        damping: KushagraMotion.snappyMicroDamping
+                                        epsilon: KushagraMotion.pixelEpsilon
+                                    }
+                                }
                             }
                         }
                     }
@@ -1649,231 +1670,244 @@ Window {
         }
     }
 
-    // Modal Dialog: KWallet Cloud API Key Settings (`k-ai-engine set-key`)
-    Popup {
-        id: keyModalOverlay
-        visible: root.showKeyModal
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(root.width - 28, 370)
-        padding: 14
-        onOpened: apiKeyInput.forceActiveFocus()
-        onClosed: {
-            root.showKeyModal = false
-            apiKeyInput.text = ""
+    // Modal Dialog: KWallet Cloud API Key Settings (`k-ai-engine set-key`) — Async Loader
+    Loader {
+        id: keyModalLoader
+        asynchronous: true
+        active: root.showKeyModal
+        onLoaded: {
+            if (item && root.showKeyModal) {
+                item.open()
+            }
         }
-
-        Overlay.modal: Rectangle {
-            color: root.isLight ? "#660F172A" : "#B8040711"
-        }
-
-        background: Rectangle {
-            radius: 16
-            color: root.modalBg
-            border.color: root.accentColor
-            border.width: 1.5
-        }
-
-        contentItem: ColumnLayout {
-            id: modalCol
-            spacing: 10
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.isHindi ? "क्लाउड API की (KWallet)" : "Cloud API Key (KWallet)"
-                        color: root.textPrimary
-                        font.pixelSize: 15
-                        font.weight: Font.Bold
-                    }
-                    GlassButton {
-                        iconName: "window-close"
-                        text: ""
-                        Accessible.name: "Close API key modal"
-                        implicitWidth: 26
-                        implicitHeight: 26
-                        leftPadding: 0
-                        rightPadding: 0
-                        onClicked: root.showKeyModal = false
-                    }
+        sourceComponent: Component {
+            Popup {
+                id: keyModalOverlay
+                parent: Overlay.overlay
+                visible: root.showKeyModal
+                modal: true
+                focus: true
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                anchors.centerIn: Overlay.overlay
+                width: Math.min(root.width - 28, 370)
+                padding: KushagraTokens.space3
+                onOpened: apiKeyInput.forceActiveFocus()
+                onClosed: {
+                    root.showKeyModal = false
+                    apiKeyInput.text = ""
                 }
 
-                Text {
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: root.isHindi
-                          ? "आपकी API की `k-ai-engine set-key` के माध्यम से सीधे KDE Wallet (KWallet) में सुरक्षित रखी जाती है — कभी प्लेन-टेक्स्ट फ़ाइल या Git में नहीं।"
-                          : "Your key is stored strictly in KDE Wallet (KWallet) via `k-ai-engine set-key` — never saved to config files or Git."
-                    color: root.textMuted
-                    font.pixelSize: 11
+                Overlay.modal: Rectangle {
+                    color: root.isLight ? "#660F172A" : "#B8040711"
                 }
 
-                ComboBox {
-                    id: providerBox
-                    Layout.fillWidth: true
-                    Accessible.name: "Cloud AI Provider"
-                    model: ["openai", "groq", "gemini", "custom"]
-                    background: Rectangle {
-                        radius: 8
-                        color: root.cardSurface
-                        border.color: root.cardBorder
-                    }
-                    contentItem: Text {
-                        leftPadding: 10
-                        text: providerBox.displayText
-                        color: root.textPrimary
-                        font.pixelSize: 12
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    delegate: ItemDelegate {
-                        required property string modelData
-                        required property int index
-                        width: providerBox.width
-                        height: 32
-                        highlighted: providerBox.highlightedIndex === index
-                        Accessible.name: modelData
-                        contentItem: Text {
-                            text: modelData
-                            color: highlighted ? root.accentColor : root.textPrimary
-                            font.pixelSize: 12
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle {
-                            color: highlighted ? "#26FF9933" : "transparent"
-                        }
-                    }
-                    popup: Popup {
-                        y: providerBox.height + 4
-                        width: providerBox.width
-                        implicitHeight: contentItem.implicitHeight + 8
-                        padding: 4
-                        contentItem: ListView {
-                            clip: true
-                            implicitHeight: contentHeight
-                            model: providerBox.popup.visible ? providerBox.delegateModel : null
-                            currentIndex: providerBox.highlightedIndex
-                        }
-                        background: Rectangle {
-                            radius: 10
-                            color: root.modalBg
-                            border.color: root.cardBorder
-                        }
-                    }
+                background: Rectangle {
+                    radius: KushagraTokens.radiusLg
+                    color: root.modalBg
+                    border.color: root.accentColor
+                    border.width: 1.5
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    visible: providerBox.currentText === "custom"
+                contentItem: ColumnLayout {
+                    id: modalCol
+                    spacing: KushagraTokens.space2
 
-                    TextField {
-                        id: baseUrlInput
-                        Layout.fillWidth: true
-                        Accessible.name: "Custom API Base URL"
-                        implicitHeight: 34
-                        leftPadding: 10
-                        rightPadding: 10
-                        placeholderText: "https://api.example.com/v1"
-                        placeholderTextColor: root.textMuted
-                        color: root.textPrimary
-                        font.pixelSize: 12
-                        background: Rectangle {
-                            radius: 8
-                            color: root.cardSurface
-                            border.color: baseUrlInput.activeFocus ? root.accentColor : root.cardBorder
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.isHindi ? "क्लाउड API की (KWallet)" : "Cloud API Key (KWallet)"
+                                color: root.textPrimary
+                                font.pixelSize: 15
+                                font.weight: Font.Bold
+                            }
+                            GlassButton {
+                                iconName: "window-close"
+                                text: ""
+                                Accessible.name: "Close API key modal"
+                                implicitWidth: 26
+                                implicitHeight: 26
+                                leftPadding: 0
+                                rightPadding: 0
+                                onClicked: root.showKeyModal = false
+                            }
                         }
-                    }
 
-                    TextField {
-                        id: cloudModelInput
-                        Layout.preferredWidth: 120
-                        Accessible.name: "Custom Cloud Model ID"
-                        implicitHeight: 34
-                        leftPadding: 10
-                        rightPadding: 10
-                        placeholderText: "Model ID"
-                        placeholderTextColor: root.textMuted
-                        color: root.textPrimary
-                        font.pixelSize: 12
-                        background: Rectangle {
-                            radius: 8
-                            color: root.cardSurface
-                            border.color: cloudModelInput.activeFocus ? root.accentColor : root.cardBorder
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: root.isHindi
+                                  ? "आपकी API की `k-ai-engine set-key` के माध्यम से सीधे KDE Wallet (KWallet) में सुरक्षित रखी जाती है — कभी प्लेन-टेक्स्ट फ़ाइल या Git में नहीं।"
+                                  : "Your key is stored strictly in KDE Wallet (KWallet) via `k-ai-engine set-key` — never saved to config files or Git."
+                            color: root.textMuted
+                            font.pixelSize: 11
                         }
-                    }
-                }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-
-                    TextField {
-                        id: apiKeyInput
-                        Layout.fillWidth: true
-                        Accessible.name: "Cloud API Key"
-                        implicitHeight: 34
-                        leftPadding: 10
-                        rightPadding: 10
-                        echoMode: root.showApiKeyText ? TextInput.Normal : TextInput.Password
-                        placeholderText: root.isHindi ? "API की पेस्ट करें..." : "Paste API key..."
-                        placeholderTextColor: root.textMuted
-                        color: root.textPrimary
-                        font.pixelSize: 12
-                        background: Rectangle {
-                            radius: 8
-                            color: root.cardSurface
-                            border.color: apiKeyInput.activeFocus ? root.accentColor : root.cardBorder
+                        ComboBox {
+                            id: providerBox
+                            Layout.fillWidth: true
+                            Accessible.name: "Cloud AI Provider"
+                            model: ["openai", "groq", "gemini", "custom"]
+                            background: Rectangle {
+                                radius: KushagraTokens.radiusSm
+                                color: root.cardSurface
+                                border.color: root.cardBorder
+                            }
+                            contentItem: Text {
+                                leftPadding: 10
+                                text: providerBox.displayText
+                                color: root.textPrimary
+                                font.pixelSize: 12
+                                verticalAlignment: Text.AlignVCenter
+                            }
+                            delegate: ItemDelegate {
+                                required property string modelData
+                                required property int index
+                                width: providerBox.width
+                                height: 32
+                                highlighted: providerBox.highlightedIndex === index
+                                Accessible.name: modelData
+                                contentItem: Text {
+                                    text: modelData
+                                    color: highlighted ? root.accentColor : root.textPrimary
+                                    font.pixelSize: 12
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Rectangle {
+                                    color: highlighted ? Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.16) : "transparent"
+                                }
+                            }
+                            popup: Popup {
+                                y: providerBox.height + 4
+                                width: providerBox.width
+                                implicitHeight: contentItem.implicitHeight + 8
+                                padding: 4
+                                contentItem: ListView {
+                                    clip: true
+                                    implicitHeight: contentHeight
+                                    model: providerBox.popup.visible ? providerBox.delegateModel : null
+                                    currentIndex: providerBox.highlightedIndex
+                                }
+                                background: Rectangle {
+                                    radius: KushagraTokens.radiusMd
+                                    color: root.modalBg
+                                    border.color: root.cardBorder
+                                }
+                            }
                         }
-                    }
 
-                    GlassButton {
-                        text: root.showApiKeyText ? (root.isHindi ? "छुपाएं" : "Hide") : (root.isHindi ? "दिखाएं" : "Show")
-                        implicitHeight: 34
-                        onClicked: root.showApiKeyText = !root.showApiKeyText
-                    }
-                }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KushagraTokens.space1
+                            visible: providerBox.currentText === "custom"
 
-                Text {
-                    visible: kaiBackend.keyFeedback.length > 0
-                    Layout.fillWidth: true
-                    wrapMode: Text.WordWrap
-                    text: kaiBackend.keyFeedback
-                    color: kaiBackend.keyFeedbackOk ? (root.isLight ? "#15803D" : "#4ADE80") : (root.isLight ? "#B91C1C" : "#F87171")
-                    font.pixelSize: 11
-                }
+                            TextField {
+                                id: baseUrlInput
+                                Layout.fillWidth: true
+                                Accessible.name: "Custom API Base URL"
+                                implicitHeight: 34
+                                leftPadding: 10
+                                rightPadding: 10
+                                placeholderText: "https://api.example.com/v1"
+                                placeholderTextColor: root.textMuted
+                                color: root.textPrimary
+                                font.pixelSize: 12
+                                background: Rectangle {
+                                    radius: KushagraTokens.radiusSm
+                                    color: root.cardSurface
+                                    border.color: baseUrlInput.activeFocus ? root.accentColor : root.cardBorder
+                                }
+                            }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    GlassButton {
-                        Layout.fillWidth: true
-                        text: root.isHindi ? "बंद करें" : "Close"
-                        onClicked: root.showKeyModal = false
-                    }
-
-                    GlassButton {
-                        Layout.fillWidth: true
-                        highlighted: true
-                        enabled: !kaiBackend.keyBusy && apiKeyInput.text.trim().length > 0
-                        text: kaiBackend.keyBusy
-                              ? (root.isHindi ? "सहेजा जा रहा..." : "Saving...")
-                              : (root.isHindi ? "KWallet में सहेजें" : "Save to KWallet")
-                        onClicked: {
-                            var secret = apiKeyInput.text
-                            apiKeyInput.text = ""
-                            kaiBackend.saveApiKey(
-                                providerBox.currentText,
-                                secret,
-                                providerBox.currentText === "custom" ? baseUrlInput.text : "",
-                                providerBox.currentText === "custom" ? cloudModelInput.text : ""
-                            )
+                            TextField {
+                                id: cloudModelInput
+                                Layout.preferredWidth: 120
+                                Accessible.name: "Custom Cloud Model ID"
+                                implicitHeight: 34
+                                leftPadding: 10
+                                rightPadding: 10
+                                placeholderText: "Model ID"
+                                placeholderTextColor: root.textMuted
+                                color: root.textPrimary
+                                font.pixelSize: 12
+                                background: Rectangle {
+                                    radius: KushagraTokens.radiusSm
+                                    color: root.cardSurface
+                                    border.color: cloudModelInput.activeFocus ? root.accentColor : root.cardBorder
+                                }
+                            }
                         }
-                    }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KushagraTokens.space1
+
+                            TextField {
+                                id: apiKeyInput
+                                Layout.fillWidth: true
+                                Accessible.name: "Cloud API Key"
+                                implicitHeight: 34
+                                leftPadding: 10
+                                rightPadding: 10
+                                echoMode: root.showApiKeyText ? TextInput.Normal : TextInput.Password
+                                placeholderText: root.isHindi ? "API की पेस्ट करें..." : "Paste API key..."
+                                placeholderTextColor: root.textMuted
+                                color: root.textPrimary
+                                font.pixelSize: 12
+                                background: Rectangle {
+                                    radius: KushagraTokens.radiusSm
+                                    color: root.cardSurface
+                                    border.color: apiKeyInput.activeFocus ? root.accentColor : root.cardBorder
+                                }
+                            }
+
+                            GlassButton {
+                                text: root.showApiKeyText ? (root.isHindi ? "छुपाएं" : "Hide") : (root.isHindi ? "दिखाएं" : "Show")
+                                implicitHeight: 34
+                                onClicked: root.showApiKeyText = !root.showApiKeyText
+                            }
+                        }
+
+                        Text {
+                            visible: kaiBackend.keyFeedback.length > 0
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: kaiBackend.keyFeedback
+                            color: kaiBackend.keyFeedbackOk ? (root.isLight ? "#15803D" : "#4ADE80") : (root.isLight ? "#B91C1C" : "#F87171")
+                            font.pixelSize: 11
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: KushagraTokens.space2
+
+                            GlassButton {
+                                Layout.fillWidth: true
+                                text: root.isHindi ? "बंद करें" : "Close"
+                                onClicked: root.showKeyModal = false
+                            }
+
+                            GlassButton {
+                                Layout.fillWidth: true
+                                highlighted: true
+                                enabled: !kaiBackend.keyBusy && apiKeyInput.text.trim().length > 0
+                                text: kaiBackend.keyBusy
+                                      ? (root.isHindi ? "सहेजा जा रहा..." : "Saving...")
+                                      : (root.isHindi ? "KWallet में सहेजें" : "Save to KWallet")
+                                onClicked: {
+                                    var secret = apiKeyInput.text
+                                    apiKeyInput.text = ""
+                                    kaiBackend.saveApiKey(
+                                        providerBox.currentText,
+                                        secret,
+                                        providerBox.currentText === "custom" ? baseUrlInput.text : "",
+                                        providerBox.currentText === "custom" ? cloudModelInput.text : ""
+                                    )
+                                }
+                            }
+                        }
                 }
+            }
         }
     }
 }

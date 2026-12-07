@@ -17,7 +17,7 @@ wmclasscomplete=false
 wmclassmatch=3
 
 [kushagra-chromium-electron]
-Description=Kushagra Glass: Chromium and Electron apps (opaque content, composited framing)
+Description=Kushagra Glass: Chromium, Electron, Antigravity, and Firefox apps (opaque content, composited framing)
 blockcompositing=false
 blockcompositingrule=2
 opacityactive=100
@@ -25,7 +25,7 @@ opacityactiverule=2
 opacityinactive=100
 opacityinactiverule=2
 types=1
-wmclass=^(chromium|chromium-browser|org\\.chromium\\.Chromium|google-chrome|brave-browser|code|code-url-handler|com\\.visualstudio\\.code|discord|com\\.discordapp\\.Discord)$
+wmclass=^(chromium|chromium-browser|org\\.chromium\\.Chromium|google-chrome|brave-browser|firefox|firefox-esr|org\\.mozilla\\.firefox|antigravity|antigravity-url-handler|Antigravity|code|code-url-handler|com\\.visualstudio\\.code|discord|com\\.discordapp\\.Discord)$
 wmclasscomplete=false
 wmclassmatch=3
 
@@ -51,6 +51,6 @@ opacityactiverule=2
 opacityinactive=96
 opacityinactiverule=2
 types=1
-wmclass=^(dolphin|org\\.kde\\.dolphin|org\\.kde\\.konsole|systemsettings|kushagra-control-center)$
+wmclass=^(dolphin|org\\.kde\\.dolphin|konsole|org\\.kde\\.konsole|systemsettings|org\\.kde\\.systemsettings|kushagra-control-center|kushagra-this-pc)$
 wmclasscomplete=false
 wmclassmatch=3

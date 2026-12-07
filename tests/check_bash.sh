@@ -51,6 +51,8 @@ trap 'rm -rf "$TMP_PYCACHE"' EXIT
 export PYTHONPYCACHEPREFIX="$TMP_PYCACHE"
 
 for py in \
+    files/scripts/*.py \
+    files/system/usr/libexec/kushagra-build-ui-tokens \
     files/system/usr/bin/k-ai-detect \
     files/system/usr/bin/k-ai-engine \
     files/system/usr/bin/k-ai-followalong \
@@ -75,6 +77,7 @@ for py in \
     files/system/usr/bin/kushagra-sealed-upgrade \
     files/system/usr/libexec/k-ai-gpu-profile \
     files/system/usr/share/kushagra-os/control-center/*.py \
+    files/system/usr/share/kushagra-os/this-pc/*.py \
     files/system/usr/share/kconf_update/*.py \
     tests/audit_repo.py \
     tests/e2e_v060_f45.py \

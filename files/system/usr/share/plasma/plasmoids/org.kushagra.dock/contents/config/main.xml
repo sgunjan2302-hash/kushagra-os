@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+      http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="launchers" type="StringList">
+      <default>applications:org.kde.dolphin.desktop,applications:systemsettings.desktop,applications:io.github.kolunmi.Bazaar.desktop,applications:org.kde.konsole.desktop,applications:org.mozilla.firefox.desktop,applications:antigravity.desktop</default>
+    </entry>
+    <entry name="iconSize" type="Int">
+      <default>46</default>
+    </entry>
+  </group>
+</kcfg>

@@ -45,6 +45,17 @@ for cfg in \
     /etc/xdg/kwinrulesrc \
     /etc/xdg/breezerc \
     /etc/xdg/kscreenlockerrc \
+    /etc/xdg/plasmanotifyrc \
+    /etc/environment.d/50-kushagra-wayland.conf \
+    /etc/flatpak/overrides/global \
+    /etc/xdg/gtk-3.0/settings.ini \
+    /etc/xdg/gtk-3.0/gtk.css \
+    /etc/xdg/gtk-4.0/settings.ini \
+    /etc/xdg/gtk-4.0/gtk.css \
+    /usr/lib/plasmalogin/defaults.conf \
+    /usr/lib/systemd/system/plasmalogin.service.d/plymouth-handoff.conf \
+    /usr/lib/systemd/user/kushagra-circadian.service \
+    /usr/lib/systemd/user/kushagra-circadian.timer \
     /etc/plasmalogin.conf.d/20-kushagra-branding.conf \
     /etc/xdg/kdeglobals \
     /etc/xdg/kglobalshortcutsrc \
@@ -80,8 +91,12 @@ for cfg in \
     /usr/share/plymouth/themes/kushagra/kushagra.plymouth \
     /usr/share/plymouth/themes/kushagra/watermark.png \
     /usr/share/pixmaps/kushagra-logo.png \
-    /usr/share/color-schemes/KushagraGlassDark.colors \
-    /usr/share/color-schemes/KushagraGlassLight.colors \
+    /usr/share/kushagra-os/tokens.json \
+    /usr/share/kushagra-os/ui/KushagraMotion.qml \
+    /usr/share/kushagra-os/ui/KushagraTokens.qml \
+    /usr/share/kushagra-os/ui/tokens.js \
+    /usr/share/kushagra-os/ui/qmldir \
+    /usr/share/sounds/kushagra/index.theme \
     /usr/share/kushagra-os/kai/actions.json \
     /usr/share/kushagra-os/kai/main.py \
     /usr/share/kushagra-os/kai/Main.qml \
@@ -92,6 +107,7 @@ for cfg in \
     /etc/pam.d/plasmalogin \
     /etc/kmscon/kmscon.conf \
     /etc/udev/rules.d/85-kushagra-usb-lock.rules \
+    /etc/udev/rules.d/88-kushagra-storage.rules \
     /etc/xdg/baloofilerc \
     /etc/xdg/kdeconnect/kushagra-continuity-defaults.conf \
     /etc/kushagra-battery-limit.conf \
@@ -127,26 +143,26 @@ for cfg in \
     /usr/lib/systemd/user/kushagra-fwupd-notify.service \
     /usr/lib/systemd/user/kushagra-fwupd-notify.timer \
     /usr/lib/systemd/user-preset/85-kushagra-dx.preset \
-    /usr/share/color-schemes/KushagraMicaDark.colors \
-    /usr/share/color-schemes/KushagraMicaLight.colors \
-    /usr/share/color-schemes/KushagraMicaDarkHC.colors \
-    /usr/share/color-schemes/KushagraMicaLightHC.colors \
-    /usr/share/color-schemes/KushagraGoldenGateDark.colors \
-    /usr/share/color-schemes/KushagraGoldenGateLight.colors \
-    /usr/share/konsole/KushagraGG27.colorscheme \
-    /usr/share/konsole/KushagraGG27.profile \
+    /usr/share/color-schemes/KushagraLight.colors \
+    /usr/share/color-schemes/KushagraDeep.colors \
+    /usr/share/color-schemes/KushagraLightHC.colors \
+    /usr/share/color-schemes/KushagraDeepHC.colors \
+    /usr/share/konsole/KushagraLight.colorscheme \
+    /usr/share/konsole/KushagraLight.profile \
+    /usr/share/konsole/KushagraDeep.colorscheme \
+    /usr/share/konsole/KushagraDeep.profile \
+    /etc/skel/.config/gtk-3.0/settings.ini \
+    /etc/skel/.config/gtk-3.0/gtk.css \
+    /etc/skel/.config/gtk-4.0/settings.ini \
+    /etc/skel/.config/gtk-4.0/gtk.css \
     /etc/skel/.local/share/kxmlgui6/konsole/konsoleui.rc \
     /etc/skel/.local/share/kxmlgui6/konsole/sessionui.rc \
     /etc/fonts/conf.d/55-kushagra-font-priority.conf \
     /etc/fonts/conf.d/65-kushagra-typography.conf \
     /etc/xdg/kwinrulesrc \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top/settings.json \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top-Frosted/settings.json \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Dock/settings.json \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHUD/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces/settings.json \
     /usr/lib/systemd/user/grub-boot-success.service.d/10-sealed-boot-guard.conf \
     /usr/lib/systemd/user/kushagra-ux-pre-shell.service \
     /usr/lib/systemd/user/wireplumber.service.d/10-kushagra-restart.conf \
@@ -169,7 +185,9 @@ for cfg in \
     /usr/share/polkit-1/rules.d/49-kushagra-kai-gpu.rules \
     /etc/distrobox/distrobox.conf \
     /usr/share/applications/kushagra-control-center.desktop \
+    /usr/share/applications/kushagra-this-pc.desktop \
     /usr/share/kushagra-os/control-center/Main.qml \
+    /usr/share/kushagra-os/this-pc/Main.qml \
     /usr/share/kushagra-os/layouts/mac-glass.js \
     /usr/share/kushagra-os/layouts/modern-floating.js \
     /usr/share/kushagra-os/layouts/windows-11.js \
@@ -187,24 +205,30 @@ for shared_dir in \
     /usr/share/kushagra-os/business \
     /usr/share/kushagra-os/power \
     /usr/share/kushagra-os/control-center \
+    /usr/share/kushagra-os/this-pc \
+    /usr/share/kushagra-os/installer \
+    /usr/share/kushagra-os/oobe \
+    /usr/share/kushagra-os/ui \
     /usr/share/kushagra-os/layouts \
     /usr/libexec/kushagra-podman-compat-bin \
     /etc/distrobox \
+    /etc/environment.d \
+    /etc/flatpak/overrides \
+    /etc/xdg/gtk-3.0 \
+    /etc/xdg/gtk-4.0 \
     /etc/skel/.config/panel-colorizer \
     /etc/skel/.config/panel-colorizer/presets \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top-Frosted \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Dock \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud \
+    /etc/skel/.config/panel-colorizer/presets/Kushagra-TopHUD \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock \
     /etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar \
-    /etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces \
     /etc/skel/.local/share/kxmlgui6 \
     /etc/skel/.local/share/kxmlgui6/konsole \
     /usr/share/konsole \
+    /usr/lib/plasmalogin \
+    /usr/lib/systemd/system/plasmalogin.service.d \
     /etc/plasmalogin.conf.d \
     /usr/lib/systemd/user/grub-boot-success.service.d \
-    /usr/share/wallpapers/KushagraGoldenGate \
+    /usr/share/wallpapers/KushagraSpatial \
     /usr/share/wallpapers/KushagraAurora \
     /usr/share/wallpapers/KushagraSunrise \
     /usr/share/wallpapers/KushagraForest \
@@ -214,7 +238,7 @@ for shared_dir in \
     fi
 done
 
-for wp_name in KushagraGoldenGate KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
+for wp_name in KushagraSpatial KushagraAurora KushagraSunrise KushagraForest KushagraSilver; do
     wp_dir="/usr/share/wallpapers/${wp_name}"
     if [ -d "${wp_dir}" ]; then
         find "${wp_dir}" -type d -exec chmod 0755 {} +
@@ -223,9 +247,10 @@ for wp_name in KushagraGoldenGate KushagraAurora KushagraSunrise KushagraForest 
 done
 
 for pl_id in \
-    org.kushagra.tophud org.kushagra.spotlight org.kushagra.aiorb \
-    org.kushagra.controlpill org.kushagra.dockdivider org.kushagra.docktrash \
-    org.kushagra.statuspill org.kushagra.searchpill org.kushagra.welcome org.kushagra.spaces; do
+    org.kushagra.tophud \
+    org.kushagra.controlpill \
+    org.kushagra.dock \
+    org.kushagra.launchpad; do
     pl_dir="/usr/share/plasma/plasmoids/${pl_id}"
     if [ -d "${pl_dir}" ]; then
         find "${pl_dir}" -type d -exec chmod 0755 {} +
@@ -235,7 +260,8 @@ done
 
 for gg_dir in \
     /usr/share/icons/KushagraSpatial \
-    /usr/share/aurorae/themes/Kushagra-GoldenGate-27 \
+    /usr/share/icons/KushagraSpatialLight \
+    /usr/share/sounds/kushagra \
     /usr/share/plasma/desktoptheme/kushagra-spatial; do
     if [ -d "${gg_dir}" ]; then
         find "${gg_dir}" -type d -exec chmod 0755 {} +
@@ -247,18 +273,13 @@ if [ -f /usr/share/kushagra-os/branding/logo-symbol.svg ]; then
     install -D -m 0644 /usr/share/kushagra-os/branding/logo-symbol.svg /usr/share/icons/hicolor/scalable/apps/kushagra-logo.svg
 fi
 
-# Ensure Papirus themes resolve Kushagra's Bazaar & pinned G2 squircle icons uniformly
+# Ensure Papirus resolves Kushagra first-party icons cleanly without overriding original app logos
 for sq_src in \
-    /usr/share/icons/hicolor/scalable/apps/io.github.kolunmi.Bazaar.svg \
     /usr/share/icons/hicolor/scalable/apps/kushagra-control-center.svg \
     /usr/share/icons/hicolor/scalable/apps/k-ai-assistant.svg \
     /usr/share/icons/hicolor/scalable/apps/k-ai-followalong.svg \
     /usr/share/icons/hicolor/scalable/apps/k-ai-ocr.svg \
-    /usr/share/icons/hicolor/scalable/apps/kushagra-logo.svg \
-    /usr/share/kushagra-os/icons/squircle/firefox.svg \
-    /usr/share/kushagra-os/icons/squircle/org.kde.dolphin.svg \
-    /usr/share/kushagra-os/icons/squircle/utilities-terminal.svg \
-    /usr/share/kushagra-os/icons/squircle/systemsettings.svg; do
+    /usr/share/icons/hicolor/scalable/apps/kushagra-logo.svg; do
     [ -f "$sq_src" ] || continue
     sq_name="$(basename "$sq_src")"
     for icon_size in 32x32 48x48 64x64; do
@@ -274,7 +295,7 @@ for sq_src in \
     done
 done
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    for icon_theme in KushagraSpatial hicolor Papirus Papirus-Dark Papirus-Light; do
+    for icon_theme in KushagraSpatial KushagraSpatialLight hicolor Papirus Papirus-Dark Papirus-Light; do
         [ -f "/usr/share/icons/${icon_theme}/index.theme" ] && gtk-update-icon-cache -f -t "/usr/share/icons/${icon_theme}" >/dev/null 2>&1 || true
     done
 fi
@@ -350,8 +371,11 @@ for bin in \
     /usr/bin/kushagra-recovery-qr \
     /usr/bin/kushagra-voice-bench \
     /usr/bin/kushagra-ui-mode \
+    /usr/libexec/kushagra-build-ui-tokens \
     /usr/bin/kushagra-control-center \
     /usr/share/kushagra-os/control-center/main.py \
+    /usr/bin/kushagra-this-pc \
+    /usr/share/kushagra-os/this-pc/main.py \
     /usr/bin/kushagra-ai-bench \
     /usr/libexec/k-ai-gpu-profile \
     /usr/libexec/kushagra-podman-compat \

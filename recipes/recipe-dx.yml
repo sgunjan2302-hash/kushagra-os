@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://schema.blue-build.org/recipe-v1.json
 ---
 name: kushagra-os-dx
-description: Kushagra OS DX (v1.1.1) - Developer Edition built on Kushagra OS Fedora Atomic Kinoite 45 with native VS Code, Podman/Distrobox/Docker opt-in, Homebrew, and Verified Flathub DX tooling.
+description: Kushagra OS DX (v1.2.0) - Developer Edition built on Kushagra OS Fedora Atomic Kinoite 45 with native VS Code, Podman/Distrobox/Docker opt-in, Homebrew, and Verified Flathub DX tooling.
 base-image: ghcr.io/sgunjan2302-hash/kushagra-os
 image-version: 45
 
@@ -70,6 +70,6 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 45 DX (v1.1.1)"
+      PRETTY_NAME: "Kushagra OS 45 DX (v1.2.0)"
 
   - type: signing

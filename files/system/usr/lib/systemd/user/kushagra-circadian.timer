@@ -1,0 +1,11 @@
+[Unit]
+Description=Kushagra OS Circadian Daytime Light (07:00) / Evening Deep (19:00) Timer
+
+[Timer]
+OnCalendar=*-*-* 07:00:00
+OnCalendar=*-*-* 19:00:00
+OnStartupSec=45s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

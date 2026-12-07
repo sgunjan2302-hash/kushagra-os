@@ -1,7 +1,18 @@
 [General]
+EditableUrl=false
+FilterBar=false
 ShowFullPath=false
 ShowSelectionToggle=false
+ShowStatusBar=1
+ShowToolTips=false
 Version=202
+
+[DetailsMode]
+PreviewSize=22
+
+[IconsMode]
+IconSize=64
+PreviewSize=64
 
 [KFileDialog Settings]
 Places Icons Auto-resize=false
@@ -9,3 +20,4 @@ Places Icons Static Size=22
 
 [MainWindow]
 MenuBar=Disabled
+ToolBarsMovable=Disabled

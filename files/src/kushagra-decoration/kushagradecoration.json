@@ -1,0 +1,22 @@
+{
+    "KPlugin": {
+        "Description": "Native Kushagra OS window decoration with unified Light and Deep palette adaptation, 14px concentric geometry, and precision monochrome controls",
+        "EnabledByDefault": true,
+        "Id": "org.kushagra.decoration",
+        "License": "GPL-2.0-or-later",
+        "Name": "Kushagra",
+        "ServiceTypes": [
+            "org.kde.kdecoration3"
+        ]
+    },
+    "org.kde.kdecoration3": {
+        "blur": false,
+        "defaultTheme": "kushagra",
+        "recommendedBorderSize": "None",
+        "styles": [
+            "titled",
+            "shadow"
+        ],
+        "themes": true
+    }
+}

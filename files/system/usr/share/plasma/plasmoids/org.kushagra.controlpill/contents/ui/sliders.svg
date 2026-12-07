@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <defs>
+    <style id="current-color-scheme" type="text/css">
+      .ColorScheme-Text { color: #F6F9FD; }
+    </style>
+  </defs>
   <!-- Top horizontal pill toggle (thumb right) -->
-  <rect x="1.5" y="2.0" width="13" height="5.2" rx="2.6" fill="none" stroke="#F8FAFC" stroke-width="1.15" stroke-opacity="0.92"/>
-  <circle cx="11.4" cy="4.6" r="1.95" fill="#F8FAFC"/>
+  <rect class="ColorScheme-Text" x="1.5" y="2.0" width="13" height="5.2" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.15" stroke-opacity="0.92"/>
+  <circle class="ColorScheme-Text" cx="11.4" cy="4.6" r="1.95" fill="currentColor"/>
   <!-- Bottom horizontal pill toggle (thumb left, filled translucent pill) -->
-  <rect x="1.5" y="8.8" width="13" height="5.2" rx="2.6" fill="#F8FAFC" fill-opacity="0.28" stroke="#F8FAFC" stroke-width="1.15" stroke-opacity="0.92"/>
-  <circle cx="4.6" cy="11.4" r="1.95" fill="#F8FAFC"/>
+  <rect class="ColorScheme-Text" x="1.5" y="8.8" width="13" height="5.2" rx="2.6" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.15" stroke-opacity="0.92"/>
+  <circle class="ColorScheme-Text" cx="4.6" cy="11.4" r="1.95" fill="currentColor"/>
 </svg>

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Kushagra OS - macOS 27 "Golden Gate" Liquid Glass Transparency Slider (0..100)
-0   = Ultra Clear   (dock 0.22, top 0.36, blur 10, konsole 0.78, rim 0.32)
-50  = Balanced      (dock 0.36, top 0.56, blur 12, konsole 0.88, rim 0.26)
-100 = Tinted        (dock 0.76, top 0.86, blur 14, konsole 0.97, rim 0.18)
+Kushagra OS - Liquid Glass Transparency & Optical Polarity Controller (0..100)
+Enforces APCA |Lc| >= 80 opacity floors:
+  - Deep  : min alpha 0.66 (66%) -> 0.80 balanced -> 0.92 tinted (Fresnel rim, saturation 1.15, noise 2)
+  - Light : min alpha 0.72 (72%) -> 0.84 balanced -> 0.94 tinted (Inner specular + dark hairline, saturation <= 1.05, noise 2)
 """
 from __future__ import annotations
 
+import argparse
 import configparser
 import json
 import os
@@ -14,7 +15,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from typing import Any
 
 HOME = Path.home()
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME") or (HOME / ".config"))
@@ -27,26 +30,45 @@ SYSTEM_KONSOLE_DIR = Path(
     os.environ.get("KUSHAGRA_SYSTEM_KONSOLE_DIR")
     or "/usr/share/konsole"
 )
+SYSTEM_KDEGLOBALS = Path(
+    os.environ.get("KUSHAGRA_SYSTEM_KDEGLOBALS")
+    or "/etc/xdg/kdeglobals"
+)
 
 STATE_FILE = CONFIG_DIR / "kushagra" / "liquid-glass-level"
-TOP_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Top" / "settings.json"
-DOCK_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Dock" / "settings.json"
-TOP_FROSTED_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-GG27-Top-Frosted" / "settings.json"
-KONSOLE_SCHEME = DATA_DIR / "konsole" / "KushagraGG27.colorscheme"
+TOPHUD_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-TopHUD" / "settings.json"
+FLOATINGDOCK_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-FloatingDock" / "settings.json"
+DOCKEDBAR_PRESET = CONFIG_DIR / "panel-colorizer" / "presets" / "Kushagra-DockedBar" / "settings.json"
+
+KONSOLE_LIGHT_SCHEME = DATA_DIR / "konsole" / "KushagraLight.colorscheme"
+KONSOLE_DEEP_SCHEME = DATA_DIR / "konsole" / "KushagraDeep.colorscheme"
+
+DEEP_ALPHA_FLOOR = 0.66
+LIGHT_ALPHA_FLOOR = 0.72
+
+
+def read_color_scheme_name() -> str:
+    for cfg_path in (CONFIG_DIR / "kdeglobals", SYSTEM_KDEGLOBALS):
+        if not cfg_path.is_file():
+            continue
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.optionxform = str
+        try:
+            cp.read_string(cfg_path.read_text(encoding="utf-8", errors="replace"))
+            scheme = cp.get("General", "ColorScheme", fallback="").strip()
+            if scheme:
+                return scheme
+        except Exception:
+            continue
+    return "KushagraLight"
 
 
 def is_light_theme() -> bool:
-    kdeglobals = CONFIG_DIR / "kdeglobals"
-    if not kdeglobals.is_file():
-        return False
-    cp = configparser.ConfigParser(interpolation=None, strict=False)
-    cp.optionxform = str
-    try:
-        cp.read_string(kdeglobals.read_text(encoding="utf-8", errors="replace"))
-        scheme = cp.get("General", "ColorScheme", fallback="")
-    except Exception:
-        return False
-    return "light" in scheme.lower()
+    return "light" in read_color_scheme_name().lower()
+
+
+def is_high_contrast_theme() -> bool:
+    return "hc" in read_color_scheme_name().lower()
 
 
 def find_qdbus() -> str | None:
@@ -65,8 +87,81 @@ def interp(val: float, p0: float, p50: float, p100: float) -> float:
     return p50 + t * (p100 - p50)
 
 
+def read_level_state() -> int:
+    if STATE_FILE.is_file():
+        try:
+            return max(0, min(100, int(STATE_FILE.read_text(encoding="utf-8").strip())))
+        except ValueError:
+            pass
+    return 50
+
+
+def compute_parameters(val: int, light: bool, high_contrast: bool = False) -> dict[str, Any]:
+    val = max(0, min(100, int(val)))
+    blur_strength = int(round(interp(val, 10, 12, 14)))
+    noise_strength = 2
+
+    if light:
+        min_floor = 0.92 if high_contrast else LIGHT_ALPHA_FLOOR
+        if high_contrast:
+            tophud_alpha = max(min_floor, round(interp(val, 0.92, 0.96, 0.98), 3))
+            dock_alpha = max(min_floor, round(interp(val, 0.92, 0.96, 0.98), 3))
+            docked_alpha = 1.0
+            rim_alpha = 1.0
+            hairline_alpha = 0.36
+        else:
+            tophud_alpha = max(min_floor, round(interp(val, 0.72, 0.84, 0.94), 3))
+            dock_alpha = max(min_floor, round(interp(val, 0.72, 0.84, 0.94), 3))
+            docked_alpha = max(min_floor, round(interp(val, 0.84, 0.95, 0.98), 3))
+            rim_alpha = round(interp(val, 0.92, 0.88, 0.74), 3)
+            hairline_alpha = round(interp(val, 0.14, 0.12, 0.10), 3)
+        konsole_op = round(interp(val, 0.86, 0.90, 0.98), 2)
+        saturation = 1.02 if val <= 25 else 1.04
+        brightness = 1.00
+        contrast = 1.02 if val <= 25 else 1.14
+        rim_mode = "inner_specular_hairline"
+    else:
+        min_floor = 0.92 if high_contrast else DEEP_ALPHA_FLOOR
+        if high_contrast:
+            tophud_alpha = max(min_floor, round(interp(val, 0.92, 0.96, 0.98), 3))
+            dock_alpha = max(min_floor, round(interp(val, 0.92, 0.96, 0.98), 3))
+            docked_alpha = 1.0
+            rim_alpha = 0.42
+            hairline_alpha = 0.36
+        else:
+            tophud_alpha = max(min_floor, round(interp(val, 0.66, 0.80, 0.94), 3))
+            dock_alpha = max(min_floor, round(interp(val, 0.66, 0.80, 0.94), 3))
+            docked_alpha = max(min_floor, round(interp(val, 0.80, 0.94, 0.98), 3))
+            rim_alpha = round(interp(val, 0.28, 0.20, 0.16), 3)
+            hairline_alpha = round(interp(val, 0.18, 0.14, 0.12), 3)
+        konsole_op = round(interp(val, 0.84, 0.90, 0.98), 2)
+        saturation = 1.02 if val <= 25 else 1.15
+        brightness = 0.98
+        contrast = 1.02 if val <= 25 else 1.14
+        rim_mode = "fresnel_rim"
+
+    return {
+        "level": val,
+        "theme": "light" if light else "deep",
+        "high_contrast": high_contrast,
+        "min_alpha_floor": min_floor,
+        "tophud_alpha": tophud_alpha,
+        "dock_alpha": dock_alpha,
+        "docked_alpha": docked_alpha,
+        "konsole_opacity": konsole_op,
+        "rim_alpha": rim_alpha,
+        "hairline_alpha": hairline_alpha,
+        "blur_strength": blur_strength,
+        "noise_strength": noise_strength,
+        "saturation": saturation,
+        "brightness": brightness,
+        "contrast": contrast,
+        "rim_mode": rim_mode,
+    }
+
+
 def ensure_user_presets() -> None:
-    for name in ("Kushagra-GG27-Dock", "Kushagra-GG27-Top", "Kushagra-GG27-Top-Frosted"):
+    for name in ("Kushagra-TopHUD", "Kushagra-FloatingDock", "Kushagra-DockedBar"):
         dst = CONFIG_DIR / "panel-colorizer" / "presets" / name / "settings.json"
         src = SKEL_PRESETS_DIR / name / "settings.json"
         if not dst.exists() and src.is_file():
@@ -74,18 +169,18 @@ def ensure_user_presets() -> None:
             shutil.copy2(src, dst)
 
 
-def ensure_konsole_scheme() -> None:
-    if KONSOLE_SCHEME.exists():
-        return
-    sys_scheme = SYSTEM_KONSOLE_DIR / "KushagraGG27.colorscheme"
-    if sys_scheme.is_file():
-        KONSOLE_SCHEME.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(sys_scheme, KONSOLE_SCHEME)
-    user_profile = DATA_DIR / "konsole" / "KushagraGG27.profile"
-    sys_profile = SYSTEM_KONSOLE_DIR / "KushagraGG27.profile"
-    if not user_profile.exists() and sys_profile.is_file():
-        user_profile.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(sys_profile, user_profile)
+def ensure_konsole_schemes() -> None:
+    for fname in (
+        "KushagraLight.colorscheme",
+        "KushagraLight.profile",
+        "KushagraDeep.colorscheme",
+        "KushagraDeep.profile",
+    ):
+        dst = DATA_DIR / "konsole" / fname
+        src = SYSTEM_KONSOLE_DIR / fname
+        if not dst.exists() and src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
 
 
 def apply_palette_to_preset(
@@ -94,18 +189,20 @@ def apply_palette_to_preset(
     bg_alpha: float,
     fg_custom: str,
     border_custom: str,
-    border_alpha: float | None,
+    border_alpha: float,
     border_sec_custom: str,
     border_sec_alpha: float,
     shadow_custom: str,
     shadow_alpha: float,
-    is_top: bool = False,
+    shadow_enabled: bool,
+    fg_shadow_enabled: bool,
 ) -> None:
-    if not path.exists():
+    if not path.is_file():
         return
     data = json.loads(path.read_text(encoding="utf-8"))
     gs = data.setdefault("globalSettings", {})
     panel_norm = gs.setdefault("panel", {}).setdefault("normal", {})
+
     bg_cfg = panel_norm.setdefault("backgroundColor", {})
     bg_cfg["custom"] = bg_custom
     bg_cfg["alpha"] = round(bg_alpha, 3)
@@ -115,211 +212,388 @@ def apply_palette_to_preset(
 
     border_cfg = panel_norm.setdefault("border", {}).setdefault("color", {})
     border_cfg["custom"] = border_custom
-    if border_alpha is not None:
-        border_cfg["alpha"] = round(border_alpha, 3)
+    border_cfg["alpha"] = round(border_alpha, 3)
 
-    panel_norm.setdefault("borderSecondary", {}).setdefault("color", {}).update(
-        {"custom": border_sec_custom, "alpha": round(border_sec_alpha, 3)}
-    )
-    panel_norm.setdefault("shadow", {}).setdefault("background", {}).setdefault("color", {}).update(
+    border_sec_cfg = panel_norm.setdefault("borderSecondary", {}).setdefault("color", {})
+    border_sec_cfg["custom"] = border_sec_custom
+    border_sec_cfg["alpha"] = round(border_sec_alpha, 3)
+
+    shadow_bg = panel_norm.setdefault("shadow", {}).setdefault("background", {})
+    shadow_bg["enabled"] = shadow_enabled
+    shadow_bg.setdefault("color", {}).update(
         {"custom": shadow_custom, "alpha": round(shadow_alpha, 3)}
     )
+    panel_norm.setdefault("shadow", {}).setdefault("foreground", {})["enabled"] = fg_shadow_enabled
 
-    if is_top:
-        gs.setdefault("widgets", {}).setdefault("normal", {}).setdefault("foregroundColor", {})["custom"] = fg_custom
-        gs.setdefault("trayWidgets", {}).setdefault("normal", {}).setdefault("foregroundColor", {})["custom"] = fg_custom
-        overrides = gs.setdefault("configurationOverrides", {}).setdefault("overrides", {})
-        subtle = overrides.get("SubtleTrayArrow")
-        if isinstance(subtle, dict):
-            for state_key in ("normal", "hovered"):
-                st = subtle.get(state_key)
-                if isinstance(st, dict) and isinstance(st.get("foregroundColor"), dict):
+    gs.setdefault("widgets", {}).setdefault("normal", {}).setdefault("foregroundColor", {})["custom"] = fg_custom
+    gs.setdefault("trayWidgets", {}).setdefault("normal", {}).setdefault("foregroundColor", {})["custom"] = fg_custom
+
+    overrides = gs.setdefault("configurationOverrides", {}).setdefault("overrides", {})
+    subtle = overrides.get("SubtleTrayArrow")
+    if isinstance(subtle, dict):
+        for state_key in ("normal", "hovered"):
+            st = subtle.get(state_key)
+            if isinstance(st, dict):
+                if isinstance(st.get("foregroundColor"), dict):
                     st["foregroundColor"]["custom"] = fg_custom
+                if isinstance(st.get("shadow"), dict) and isinstance(st["shadow"].get("foreground"), dict):
+                    st["shadow"]["foreground"]["enabled"] = fg_shadow_enabled
 
-    path.write_text(json.dumps(data, indent=4) + "\n", encoding="utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fp:
+            fp.write(json.dumps(data, indent=4) + "\n")
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
-def push_live_panel_colorizer(
-    qdbus_bin: str | None,
-    top_props: list[str],
-    top_frosted_props: list[str],
-    dock_props: list[str],
-) -> None:
+def push_live_panel_colorizer(qdbus_bin: str | None, light: bool, palette_cfg: dict[str, Any]) -> None:
     if not qdbus_bin or not (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
         return
-    try:
-        services = set(
-            s.strip()
-            for s in subprocess.check_output([qdbus_bin], text=True, timeout=3).splitlines()
-        )
-    except Exception:
-        return
-    js = r"""
+    payload = json.dumps(palette_cfg)
+    js = f"""
+    var cfgData = {payload};
     var ps = panels();
-    var out = [];
-    for (var i = 0; i < ps.length; i++) {
+    for (var i = 0; i < ps.length; i++) {{
       var ws = ps[i].widgets();
-      for (var j = 0; j < ws.length; j++) {
-        if (ws[j].type == "luisbocanegra.panel.colorizer") {
+      for (var j = 0; j < ws.length; j++) {{
+        if (ws[j].type == "luisbocanegra.panel.colorizer") {{
           ws[j].currentConfigGroup = ["General"];
-          var lp = ws[j].readConfig("lastPreset");
-          out.push("PC:" + ps[i].location + ":" + ps[i].id + ":" + ws[j].id + ":" + lp);
-        }
-      }
-    }
-    print(out.join("|"));
+          var rawGs = ws[j].readConfig("globalSettings");
+          if (!rawGs) continue;
+          var gs = JSON.parse(rawGs);
+          var lp = String(ws[j].readConfig("lastPreset") || "");
+          var pn = gs.panel && gs.panel.normal;
+          if (!pn) continue;
+          var target = cfgData.tophud;
+          if (ps[i].location == "bottom") {{
+            target = (lp.indexOf("DockedBar") !== -1) ? cfgData.docked : cfgData.dock;
+          }}
+          if (pn.backgroundColor) {{ pn.backgroundColor.custom = target.bg; pn.backgroundColor.alpha = target.alpha; }}
+          if (pn.foregroundColor) {{ pn.foregroundColor.custom = target.fg; }}
+          if (pn.border && pn.border.color) {{ pn.border.color.custom = target.border; pn.border.color.alpha = target.border_a; }}
+          if (pn.borderSecondary && pn.borderSecondary.color) {{ pn.borderSecondary.color.custom = target.border_sec; pn.borderSecondary.color.alpha = target.border_sec_a; }}
+          if (pn.shadow && pn.shadow.background) {{ pn.shadow.background.enabled = target.shadow_enabled; }}
+          if (pn.shadow && pn.shadow.foreground) {{ pn.shadow.foreground.enabled = target.fg_shadow_enabled; }}
+          if (gs.widgets && gs.widgets.normal && gs.widgets.normal.foregroundColor) {{ gs.widgets.normal.foregroundColor.custom = target.fg; }}
+          if (gs.trayWidgets && gs.trayWidgets.normal && gs.trayWidgets.normal.foregroundColor) {{ gs.trayWidgets.normal.foregroundColor.custom = target.fg; }}
+          ws[j].writeConfig("globalSettings", JSON.stringify(gs));
+          var rawCo = ws[j].readConfig("configurationOverrides");
+          if (rawCo) {{
+            try {{
+              var co = JSON.parse(rawCo);
+              var st = co.overrides && co.overrides.SubtleTrayArrow;
+              if (st) {{
+                ["normal", "hovered"].forEach(function(k) {{
+                  if (st[k]) {{
+                    if (st[k].foregroundColor) st[k].foregroundColor.custom = target.fg;
+                    if (st[k].shadow && st[k].shadow.foreground) st[k].shadow.foreground.enabled = target.fg_shadow_enabled;
+                  }}
+                }});
+                ws[j].writeConfig("configurationOverrides", JSON.stringify(co));
+              }}
+            }} catch (e) {{}}
+          }}
+        }}
+      }}
+    }}
     """
-    try:
-        raw = subprocess.check_output(
-            [qdbus_bin, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js],
-            text=True,
-            timeout=5,
-        ).strip()
-    except Exception:
-        raw = ""
-
-    for entry in raw.split("|"):
-        if not entry.startswith("PC:"):
-            continue
-        _, loc, cid, wid, lp = entry.split(":", 4)
-        svc = f"luisbocanegra.panel.colorizer.c{cid}.w{wid}"
-        if svc not in services:
-            continue
-        props = dock_props if loc == "bottom" else (top_frosted_props if loc == "top" and "Frosted" in lp else top_props)
-        for prop_cmd in props:
-            subprocess.run(
-                [qdbus_bin, svc, "/preset", "property", prop_cmd],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3,
-            )
+    subprocess.run(
+        [qdbus_bin, "org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell.evaluateScript", js],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+        timeout=5,
+    )
 
 
-def main() -> int:
-    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
-        print("Usage: kushagra-liquid-glass <0..100 | --get | --sync-theme>")
-        return 0 if len(sys.argv) == 2 else 1
-
-    if sys.argv[1] == "--get":
-        print(STATE_FILE.read_text(encoding="utf-8").strip() if STATE_FILE.exists() else "50")
-        return 0
-
-    if sys.argv[1] == "--sync-theme":
-        raw_val = STATE_FILE.read_text(encoding="utf-8").strip() if STATE_FILE.exists() else "50"
-        try:
-            val = max(0, min(100, int(raw_val)))
-        except ValueError:
-            val = 50
-    else:
-        try:
-            val = max(0, min(100, int(sys.argv[1])))
-        except ValueError:
-            print(f"ERROR: Expected integer level 0..100, got {sys.argv[1]!r}", file=sys.stderr)
-            return 1
-
-    light = is_light_theme()
-    dock_alpha = interp(val, 0.40, 0.56, 0.84) if light else interp(val, 0.22, 0.36, 0.76)
-    top_alpha = interp(val, 0.56, 0.74, 0.90) if light else interp(val, 0.36, 0.56, 0.86)
-    blur_strength = int(round(interp(val, 10, 12, 14)))
-    konsole_op = interp(val, 0.78, 0.88, 0.97)
-    rim_alpha = interp(val, 0.76, 0.68, 0.52) if light else interp(val, 0.32, 0.26, 0.18)
-
-    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(f"{val}\n", encoding="utf-8")
-
-    ensure_user_presets()
-    ensure_konsole_scheme()
-
-    if light:
-        apply_palette_to_preset(
-            TOP_PRESET,
-            bg_custom="#F4F7FC", bg_alpha=0.18, fg_custom="#0F172A",
-            border_custom="#0F172A", border_alpha=0.08, border_sec_custom="#FFFFFF", border_sec_alpha=0.45,
-            shadow_custom="#0F172A", shadow_alpha=0.10, is_top=True,
-        )
-        apply_palette_to_preset(
-            TOP_FROSTED_PRESET,
-            bg_custom="#F4F7FC", bg_alpha=top_alpha, fg_custom="#0F172A",
-            border_custom="#0F172A", border_alpha=0.12, border_sec_custom="#FFFFFF", border_sec_alpha=0.50,
-            shadow_custom="#0F172A", shadow_alpha=0.12, is_top=True,
-        )
-        apply_palette_to_preset(
-            DOCK_PRESET,
-            bg_custom="#F4F7FC", bg_alpha=dock_alpha, fg_custom="#0F172A",
-            border_custom="#FFFFFF", border_alpha=rim_alpha, border_sec_custom="#0F172A", border_sec_alpha=0.10,
-            shadow_custom="#0F172A", shadow_alpha=0.18, is_top=False,
-        )
-        fg_live, top_bg_live, top_f_bg_live, dock_bg_live = "#0F172A", "#F4F7FC", "#F4F7FC", "#F4F7FC"
-        top_border_live, top_f_border_live, dock_border_live = "#0F172A", "#0F172A", "#FFFFFF"
-        top_alpha_normal = 0.18
-    else:
-        apply_palette_to_preset(
-            TOP_PRESET,
-            bg_custom="#0B1020", bg_alpha=0.09, fg_custom="#F8FAFC",
-            border_custom="#FFFFFF", border_alpha=0.14, border_sec_custom="#FFFFFF", border_sec_alpha=0.14,
-            shadow_custom="#02040A", shadow_alpha=0.36, is_top=True,
-        )
-        apply_palette_to_preset(
-            TOP_FROSTED_PRESET,
-            bg_custom="#161A24", bg_alpha=top_alpha, fg_custom="#F8FAFC",
-            border_custom="#FFFFFF", border_alpha=0.14, border_sec_custom="#FFFFFF", border_sec_alpha=0.14,
-            shadow_custom="#02040A", shadow_alpha=0.36, is_top=True,
-        )
-        apply_palette_to_preset(
-            DOCK_PRESET,
-            bg_custom="#1A1E2A", bg_alpha=dock_alpha, fg_custom="#F8FAFC",
-            border_custom="#FFFFFF", border_alpha=rim_alpha, border_sec_custom="#FFFFFF", border_sec_alpha=0.16,
-            shadow_custom="#02040A", shadow_alpha=0.52, is_top=False,
-        )
-        fg_live, top_bg_live, top_f_bg_live, dock_bg_live = "#F8FAFC", "#0B1020", "#161A24", "#1A1E2A"
-        top_border_live, top_f_border_live, dock_border_live = "#FFFFFF", "#FFFFFF", "#FFFFFF"
-        top_alpha_normal = 0.09
-
-    if KONSOLE_SCHEME.exists():
-        text = KONSOLE_SCHEME.read_text(encoding="utf-8")
-        text = re.sub(r"(?m)^Opacity=.*$", f"Opacity={konsole_op:.2f}", text)
-        KONSOLE_SCHEME.write_text(text, encoding="utf-8")
-
+def update_kwin_optical_config(params: dict[str, Any], light: bool) -> None:
     kwrite = shutil.which("kwriteconfig6")
+    kwinrc = CONFIG_DIR / "kwinrc"
+    kv_updates = {
+        "BlurStrength": str(params["blur_strength"]),
+        "DecorationBlurStrength": str(max(8, params["blur_strength"] - 2)),
+        "DockBlurStrength": str(params["blur_strength"]),
+        "NoiseStrength": str(params["noise_strength"]),
+        "DecorationNoiseStrength": str(params["noise_strength"]),
+        "DockNoiseStrength": str(params["noise_strength"]),
+        "Contrast": f"{params['contrast']:.2f}",
+        "Brightness": f"{params['brightness']:.2f}",
+        "Saturation": f"{params['saturation']:.2f}",
+        "RimSpecular": "true" if light else "false",
+        "RimSpecularScale": "8" if light else "10",
+        "RimGlow": "false" if light else "true",
+        "GlowColor": "#B8FFFFFF" if light else "#38FFFFFF",
+        "TopCornerRadius": "14",
+        "BottomCornerRadius": "14",
+        "DockCornerRadius": "20",
+        "MenuCornerRadius": "12",
+        "RoundCornersOfMaximizedWindows": "false",
+    }
     if kwrite:
-        for key in ("BlurStrength", "DockBlurStrength"):
+        kwrite_env = {**os.environ, "XDG_CONFIG_DIRS": "/nonexistent"}
+        for k, v in kv_updates.items():
             subprocess.run(
-                [kwrite, "--file", "kwinrc", "--group", "Effect-blurplus", "--key", key, str(blur_strength)],
+                [kwrite, "--file", str(kwinrc), "--group", "Effect-blurplus", "--key", k, v],
+                env=kwrite_env,
                 check=False,
             )
+        # Ensure stock blur & translucency stay off
+        subprocess.run(
+            [kwrite, "--file", str(kwinrc), "--group", "Plugins", "--key", "blurEnabled", "false"],
+            env=kwrite_env,
+            check=False,
+        )
+        subprocess.run(
+            [kwrite, "--file", str(kwinrc), "--group", "Plugins", "--key", "kwin4_effect_translucencyEnabled", "false"],
+            env=kwrite_env,
+            check=False,
+        )
+    else:
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.optionxform = str
+        if kwinrc.is_file():
+            cp.read_string(kwinrc.read_text(encoding="utf-8", errors="replace"))
+        if not cp.has_section("Effect-blurplus"):
+            cp.add_section("Effect-blurplus")
+        for k, v in kv_updates.items():
+            cp.set("Effect-blurplus", k, v)
+        if not cp.has_section("Plugins"):
+            cp.add_section("Plugins")
+        cp.set("Plugins", "blurEnabled", "false")
+        cp.set("Plugins", "kwin4_effect_translucencyEnabled", "false")
+        kwinrc.parent.mkdir(parents=True, exist_ok=True)
+        with kwinrc.open("w", encoding="utf-8", newline="\n") as fp:
+            cp.write(fp, space_around_delimiters=False)
+
+
+def apply_level(val: int) -> dict[str, Any]:
+    light = is_light_theme()
+    is_hc = is_high_contrast_theme()
+    params = compute_parameters(val, light, high_contrast=is_hc)
+
+    STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(f"{params['level']}\n", encoding="utf-8")
+
+    ensure_user_presets()
+    ensure_konsole_schemes()
+
+    if light:
+        chrome_bg = "#FFFFFF" if is_hc else ("#F8FAFE" if params["level"] <= 15 else "#F6F8FC")
+        chrome_fg = "#090D16" if is_hc else "#0B1120"
+        mica_bg = "#F4F6FA" if is_hc else "#F7F9FC"
+        mica_fg = "#090D16" if is_hc else "#0F172A"
+        shadow_c = "#090D16" if is_hc else "#0B1120"
+        tophud_cfg = {
+            "bg": chrome_bg,
+            "alpha": params["tophud_alpha"],
+            "fg": chrome_fg,
+            "border": chrome_fg,
+            "border_a": params["hairline_alpha"],
+            "border_sec": "#FFFFFF",
+            "border_sec_a": params["rim_alpha"],
+            "shadow_c": shadow_c,
+            "shadow_a": 0.16 if is_hc else 0.10,
+            "shadow_enabled": False,
+            "fg_shadow_enabled": False,
+        }
+        dock_cfg = {
+            "bg": chrome_bg,
+            "alpha": params["dock_alpha"],
+            "fg": chrome_fg,
+            "border": chrome_fg,
+            "border_a": params["hairline_alpha"],
+            "border_sec": "#FFFFFF",
+            "border_sec_a": params["rim_alpha"],
+            "shadow_c": shadow_c,
+            "shadow_a": 0.22 if is_hc else 0.16,
+            "shadow_enabled": False,
+            "fg_shadow_enabled": False,
+        }
+        docked_cfg = {
+            "bg": mica_bg,
+            "alpha": params["docked_alpha"],
+            "fg": mica_fg,
+            "border": chrome_fg,
+            "border_a": params["hairline_alpha"],
+            "border_sec": "#FFFFFF",
+            "border_sec_a": params["rim_alpha"],
+            "shadow_c": shadow_c,
+            "shadow_a": 0.20 if is_hc else 0.14,
+            "shadow_enabled": False,
+            "fg_shadow_enabled": False,
+        }
+    else:
+        chrome_bg = "#0A0D14" if is_hc else ("#0C1019" if params["level"] <= 15 else "#0D111A")
+        chrome_fg = "#FFFFFF" if is_hc else ("#F8FAFF" if params["level"] <= 15 else "#F6F9FD")
+        mica_bg = "#0D1017" if is_hc else "#0E1117"
+        mica_fg = "#FFFFFF" if is_hc else "#F2F5FA"
+        shadow_c = "#000000" if is_hc else "#04070D"
+        tophud_cfg = {
+            "bg": chrome_bg,
+            "alpha": params["tophud_alpha"],
+            "fg": chrome_fg,
+            "border": "#FFFFFF",
+            "border_a": params["hairline_alpha"],
+            "border_sec": "#FFFFFF",
+            "border_sec_a": params["rim_alpha"],
+            "shadow_c": shadow_c,
+            "shadow_a": 0.48 if is_hc else 0.36,
+            "shadow_enabled": False,
+            "fg_shadow_enabled": not is_hc,
+        }
+        dock_cfg = {
+            "bg": chrome_bg,
+            "alpha": params["dock_alpha"],
+            "fg": chrome_fg,
+            "border": "#FFFFFF",
+            "border_a": params["hairline_alpha"],
+            "border_sec": "#FFFFFF",
+            "border_sec_a": params["rim_alpha"],
+            "shadow_c": shadow_c,
+            "shadow_a": 0.65 if is_hc else 0.52,
+            "shadow_enabled": False,
+            "fg_shadow_enabled": False,
+        }
+        docked_cfg = {
+            "bg": mica_bg,
+            "alpha": params["docked_alpha"],
+            "fg": mica_fg,
+            "border": "#FFFFFF",
+            "border_a": params["hairline_alpha"],
+            "border_sec": "#FFFFFF",
+            "border_sec_a": params["rim_alpha"],
+            "shadow_c": shadow_c,
+            "shadow_a": 0.65 if is_hc else 0.48,
+            "shadow_enabled": False,
+            "fg_shadow_enabled": False,
+        }
+
+    for preset_path, cfg in (
+        (TOPHUD_PRESET, tophud_cfg),
+        (FLOATINGDOCK_PRESET, dock_cfg),
+        (DOCKEDBAR_PRESET, docked_cfg),
+    ):
+        apply_palette_to_preset(
+            preset_path,
+            bg_custom=cfg["bg"],
+            bg_alpha=cfg["alpha"],
+            fg_custom=cfg["fg"],
+            border_custom=cfg["border"],
+            border_alpha=cfg["border_a"],
+            border_sec_custom=cfg["border_sec"],
+            border_sec_alpha=cfg["border_sec_a"],
+            shadow_custom=cfg["shadow_c"],
+            shadow_alpha=cfg["shadow_a"],
+            shadow_enabled=cfg["shadow_enabled"],
+            fg_shadow_enabled=cfg["fg_shadow_enabled"],
+        )
+
+    konsole_op = params["konsole_opacity"]
+    if KONSOLE_DEEP_SCHEME.is_file():
+        dtext = KONSOLE_DEEP_SCHEME.read_text(encoding="utf-8")
+        dtext = re.sub(r"(?m)^Opacity=.*$", f"Opacity={konsole_op:.2f}", dtext)
+        KONSOLE_DEEP_SCHEME.write_text(dtext, encoding="utf-8")
+    if KONSOLE_LIGHT_SCHEME.is_file():
+        ltext = KONSOLE_LIGHT_SCHEME.read_text(encoding="utf-8")
+        ltext = re.sub(r"(?m)^Opacity=.*$", f"Opacity={konsole_op:.2f}", ltext)
+        KONSOLE_LIGHT_SCHEME.write_text(ltext, encoding="utf-8")
+
+    update_kwin_optical_config(params, light)
 
     qdbus_bin = find_qdbus()
     push_live_panel_colorizer(
         qdbus_bin,
-        top_props=[
-            f"panel.normal.backgroundColor.custom {top_bg_live}",
-            f"panel.normal.backgroundColor.alpha {top_alpha_normal:.3f}",
-            f"panel.normal.foregroundColor.custom {fg_live}",
-            f"panel.normal.border.color.custom {top_border_live}",
-            f"widgets.normal.foregroundColor.custom {fg_live}",
-            f"trayWidgets.normal.foregroundColor.custom {fg_live}",
-        ],
-        top_frosted_props=[
-            f"panel.normal.backgroundColor.custom {top_f_bg_live}",
-            f"panel.normal.backgroundColor.alpha {top_alpha:.3f}",
-            f"panel.normal.foregroundColor.custom {fg_live}",
-            f"panel.normal.border.color.custom {top_f_border_live}",
-            f"widgets.normal.foregroundColor.custom {fg_live}",
-            f"trayWidgets.normal.foregroundColor.custom {fg_live}",
-        ],
-        dock_props=[
-            f"panel.normal.backgroundColor.custom {dock_bg_live}",
-            f"panel.normal.backgroundColor.alpha {dock_alpha:.3f}",
-            f"panel.normal.foregroundColor.custom {fg_live}",
-            f"panel.normal.border.color.custom {dock_border_live}",
-            f"panel.normal.border.color.alpha {rim_alpha:.3f}",
-        ],
+        light=light,
+        palette_cfg={
+            "light": light,
+            "tophud": tophud_cfg,
+            "dock": dock_cfg,
+            "docked": docked_cfg,
+        },
     )
     if qdbus_bin and (os.environ.get("DBUS_SESSION_BUS_ADDRESS") or os.environ.get("WAYLAND_DISPLAY")):
-        subprocess.run([qdbus_bin, "org.kde.KWin", "/KWin", "reconfigure"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3)
-        subprocess.run([qdbus_bin, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "glass"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=3)
+        subprocess.run(
+            [qdbus_bin, "org.kde.KWin", "/Effects", "org.kde.kwin.Effects.reconfigureEffect", "glass"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=3,
+        )
+        subprocess.run(
+            [qdbus_bin, "org.kde.KWin", "/KWin", "reconfigure"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=3,
+        )
+    return params
 
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="kushagra-liquid-glass",
+        description="Kushagra OS Liquid Glass transparency slider (0..100) with APCA opacity floors.",
+    )
+    parser.add_argument("level", nargs="?", help="Transparency level 0..100")
+    parser.add_argument("--get", action="store_true", help="Print current level (0..100)")
+    parser.add_argument("--sync-theme", action="store_true", help="Re-apply current level for active Light/Deep theme")
+    parser.add_argument("--status", action="store_true", help="Print optical and APCA preset status")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output with --status")
+    args = parser.parse_args()
+
+    if args.get:
+        print(read_level_state())
+        return 0
+
+    if args.status:
+        val = read_level_state()
+        light = is_light_theme()
+        is_hc = is_high_contrast_theme()
+        params = compute_parameters(val, light, high_contrast=is_hc)
+        params["color_scheme"] = read_color_scheme_name()
+        params["presets"] = {
+            "tophud": str(TOPHUD_PRESET),
+            "floating_dock": str(FLOATINGDOCK_PRESET),
+            "docked_bar": str(DOCKEDBAR_PRESET),
+        }
+        if args.json:
+            print(json.dumps(params, indent=2))
+        else:
+            print(
+                f"LIQUID_GLASS={params['level']} theme={params['theme']} "
+                f"min_alpha={params['min_alpha_floor']:.2f} tophud_alpha={params['tophud_alpha']:.2f} "
+                f"dock_alpha={params['dock_alpha']:.2f} docked_alpha={params['docked_alpha']:.2f} "
+                f"blur={params['blur_strength']} noise={params['noise_strength']} "
+                f"sat={params['saturation']:.2f} rim_mode={params['rim_mode']}"
+            )
+        return 0
+
+    if args.sync_theme:
+        val = read_level_state()
+    elif args.level is not None:
+        try:
+            val = max(0, min(100, int(args.level)))
+        except ValueError:
+            print(f"ERROR: Expected integer level 0..100, got {args.level!r}", file=sys.stderr)
+            return 1
+    else:
+        parser.print_help()
+        return 1
+
+    params = apply_level(val)
     print(
-        f"LIQUID_GLASS={val} theme={'light' if light else 'dark'} dock_alpha={dock_alpha:.2f} "
-        f"top_frosted_alpha={top_alpha:.2f} blur={blur_strength} konsole_opacity={konsole_op:.2f} rim_alpha={rim_alpha:.2f}"
+        f"LIQUID_GLASS={params['level']} theme={params['theme']} "
+        f"tophud_alpha={params['tophud_alpha']:.2f} dock_alpha={params['dock_alpha']:.2f} "
+        f"docked_alpha={params['docked_alpha']:.2f} blur={params['blur_strength']} "
+        f"noise={params['noise_strength']} sat={params['saturation']:.2f} "
+        f"konsole_opacity={params['konsole_opacity']:.2f} rim_mode={params['rim_mode']}"
     )
     return 0
 

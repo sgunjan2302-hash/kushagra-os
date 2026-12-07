@@ -30,6 +30,8 @@ modules:
       - 09-configure-composefs-uki.sh
       - 10-build-panel-colorizer.sh
       - 11-fix-distrobox-podman6.sh
+      - 12-build-kushagra-decoration.sh
+      - 13-compile-qml-rcc.sh
 
   - type: systemd
     system:
@@ -55,7 +57,7 @@ modules:
       NAME: "Kushagra OS"
       ID: "kushagra-os"
       ID_LIKE: "fedora"
-      PRETTY_NAME: "Kushagra OS 45 (v1.1.1)"
+      PRETTY_NAME: "Kushagra OS 45 (v1.2.0)"
       DEFAULT_HOSTNAME: "kushagra-pc"
       HOME_URL: "https://github.com/kushagra-os"
       SUPPORT_URL: "https://github.com/kushagra-os/kushagra-os/issues"

@@ -1,0 +1,245 @@
+/* Kushagra OS v1.2.0 — Unified Dual-Polarity GTK4 / libadwaita CSS */
+/* Automatically switches with XDG Desktop Portal color-scheme without reload. */
+
+@media (prefers-color-scheme: light) {
+    @define-color accent_bg_color #3B82F6;
+    @define-color accent_color #1D4ED8;
+    @define-color accent_fg_color #FFFFFF;
+    @define-color window_bg_color #F7F9FC;
+    @define-color window_fg_color #0F172A;
+    @define-color view_bg_color #FFFFFF;
+    @define-color view_fg_color #0F172A;
+    @define-color headerbar_bg_color #F1F4FA;
+    @define-color headerbar_fg_color #0F172A;
+    @define-color card_bg_color #FFFFFF;
+    @define-color card_fg_color #0F172A;
+    @define-color popover_bg_color #FFFFFF;
+    @define-color popover_fg_color #0F172A;
+    @define-color dialog_bg_color #F7F9FC;
+    @define-color dialog_fg_color #0F172A;
+    @define-color sidebar_bg_color #EEF2F8;
+    @define-color sidebar_fg_color #0F172A;
+    @define-color warning_color #B45309;
+    @define-color error_color #B91C1C;
+    @define-color success_color #15803D;
+
+    :root {
+        --accent-bg-color: #3B82F6;
+        --accent-color: #1D4ED8;
+        --accent-fg-color: #FFFFFF;
+        --window-bg-color: #F7F9FC;
+        --window-fg-color: #0F172A;
+        --view-bg-color: #FFFFFF;
+        --view-fg-color: #0F172A;
+        --headerbar-bg-color: #F1F4FA;
+        --headerbar-fg-color: #0F172A;
+        --headerbar-border-color: rgba(11, 17, 32, 0.12);
+        --card-bg-color: #FFFFFF;
+        --card-fg-color: #0F172A;
+        --popover-bg-color: #FFFFFF;
+        --popover-fg-color: #0F172A;
+        --dialog-bg-color: #F7F9FC;
+        --dialog-fg-color: #0F172A;
+        --sidebar-bg-color: #EEF2F8;
+        --sidebar-fg-color: #0F172A;
+        --warning-bg-color: #D97706;
+        --error-bg-color: #B91C1C;
+        --success-bg-color: #15803D;
+    }
+
+    popover > contents,
+    menu,
+    dialog > contents {
+        border: 1px solid rgba(11, 17, 32, 0.12);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    }
+
+    headerbar windowcontrols > button:backdrop:hover,
+    .titlebar windowcontrols > button:backdrop:hover,
+    headerbar button.titlebutton:backdrop:hover,
+    .titlebar button.titlebutton:backdrop:hover {
+        color: #0F172A;
+    }
+}
+
+@media (prefers-color-scheme: dark) {
+    @define-color accent_bg_color #5B9CF6;
+    @define-color accent_color #7BB2FA;
+    @define-color accent_fg_color #0B1120;
+    @define-color window_bg_color #0E1117;
+    @define-color window_fg_color #F2F5FA;
+    @define-color view_bg_color #0B0E14;
+    @define-color view_fg_color #F2F5FA;
+    @define-color headerbar_bg_color #12161F;
+    @define-color headerbar_fg_color #F2F5FA;
+    @define-color card_bg_color #161B24;
+    @define-color card_fg_color #F2F5FA;
+    @define-color popover_bg_color #141923;
+    @define-color popover_fg_color #F2F5FA;
+    @define-color dialog_bg_color #0E1117;
+    @define-color dialog_fg_color #F2F5FA;
+    @define-color sidebar_bg_color #12161F;
+    @define-color sidebar_fg_color #F2F5FA;
+    @define-color warning_color #E89B4C;
+    @define-color error_color #F87171;
+    @define-color success_color #4ADE80;
+
+    :root {
+        --accent-bg-color: #5B9CF6;
+        --accent-color: #7BB2FA;
+        --accent-fg-color: #0B1120;
+        --window-bg-color: #0E1117;
+        --window-fg-color: #F2F5FA;
+        --view-bg-color: #0B0E14;
+        --view-fg-color: #F2F5FA;
+        --headerbar-bg-color: #12161F;
+        --headerbar-fg-color: #F2F5FA;
+        --headerbar-border-color: rgba(255, 255, 255, 0.14);
+        --card-bg-color: #161B24;
+        --card-fg-color: #F2F5FA;
+        --popover-bg-color: #141923;
+        --popover-fg-color: #F2F5FA;
+        --dialog-bg-color: #0E1117;
+        --dialog-fg-color: #F2F5FA;
+        --sidebar-bg-color: #12161F;
+        --sidebar-fg-color: #F2F5FA;
+        --warning-bg-color: #E89B4C;
+        --error-bg-color: #F87171;
+        --success-bg-color: #4ADE80;
+    }
+
+    popover > contents,
+    menu,
+    dialog > contents {
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+    }
+
+    headerbar windowcontrols > button:backdrop:hover,
+    .titlebar windowcontrols > button:backdrop:hover,
+    headerbar button.titlebutton:backdrop:hover,
+    .titlebar button.titlebutton:backdrop:hover {
+        color: #F2F5FA;
+    }
+}
+
+/* Unified G2 Squircle Window Controls & Geometric Surfaces */
+popover > contents,
+menu {
+    border-radius: 12px;
+}
+
+headerbar windowcontrols > button,
+.titlebar windowcontrols > button,
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+    min-width: 14px;
+    min-height: 14px;
+    padding: 0;
+    margin: 0 4px;
+    border-radius: 4.5px;
+    border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    background-image: none;
+    box-shadow: none;
+    transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+headerbar windowcontrols > button.close,
+.titlebar windowcontrols > button.close,
+headerbar button.titlebutton.close,
+.titlebar button.titlebutton.close {
+    background-color: #FF5F57;
+    color: rgba(69, 5, 5, 0.78);
+}
+headerbar windowcontrols > button.close:hover,
+.titlebar windowcontrols > button.close:hover,
+headerbar button.titlebutton.close:hover,
+.titlebar button.titlebutton.close:hover {
+    background-color: #FF5F57;
+    color: rgba(69, 5, 5, 0.96);
+}
+headerbar windowcontrols > button.close:active,
+.titlebar windowcontrols > button.close:active,
+headerbar button.titlebutton.close:active,
+.titlebar button.titlebutton.close:active {
+    background-color: #E0443E;
+    color: #3B0000;
+}
+
+headerbar windowcontrols > button.minimize,
+.titlebar windowcontrols > button.minimize,
+headerbar button.titlebutton.minimize,
+.titlebar button.titlebutton.minimize {
+    background-color: #FF9F0A;
+    color: rgba(74, 40, 0, 0.78);
+}
+headerbar windowcontrols > button.minimize:hover,
+.titlebar windowcontrols > button.minimize:hover,
+headerbar button.titlebutton.minimize:hover,
+.titlebar button.titlebutton.minimize:hover {
+    background-color: #FF9F0A;
+    color: rgba(74, 40, 0, 0.96);
+}
+headerbar windowcontrols > button.minimize:active,
+.titlebar windowcontrols > button.minimize:active,
+headerbar button.titlebutton.minimize:active,
+.titlebar button.titlebutton.minimize:active {
+    background-color: #D98200;
+    color: #3A1F00;
+}
+
+headerbar windowcontrols > button.maximize,
+.titlebar windowcontrols > button.maximize,
+headerbar button.titlebutton.maximize,
+.titlebar button.titlebutton.maximize {
+    background-color: #28C840;
+    color: rgba(5, 59, 14, 0.78);
+}
+headerbar windowcontrols > button.maximize:hover,
+.titlebar windowcontrols > button.maximize:hover,
+headerbar button.titlebutton.maximize:hover,
+.titlebar button.titlebutton.maximize:hover {
+    background-color: #28C840;
+    color: rgba(5, 59, 14, 0.96);
+}
+headerbar windowcontrols > button.maximize:active,
+.titlebar windowcontrols > button.maximize:active,
+headerbar button.titlebutton.maximize:active,
+.titlebar button.titlebutton.maximize:active {
+    background-color: #1FA834;
+    color: #032B09;
+}
+
+headerbar windowcontrols > button:backdrop,
+.titlebar windowcontrols > button:backdrop,
+headerbar button.titlebutton:backdrop,
+.titlebar button.titlebutton:backdrop {
+    background-color: color-mix(in srgb, currentColor 14%, transparent);
+    color: transparent;
+}
+
+headerbar windowcontrols > button image,
+.titlebar windowcontrols > button image,
+headerbar button.titlebutton image,
+.titlebar button.titlebutton image {
+    -gtk-icon-size: 10px;
+    opacity: 0.74;
+}
+headerbar windowcontrols > button:hover image,
+.titlebar windowcontrols > button:hover image,
+headerbar button.titlebutton:hover image,
+.titlebar button.titlebutton:hover image {
+    opacity: 1.0;
+}
+headerbar windowcontrols > button:backdrop image,
+.titlebar windowcontrols > button:backdrop image,
+headerbar button.titlebutton:backdrop image,
+.titlebar button.titlebutton:backdrop image {
+    opacity: 0.0;
+}
+headerbar windowcontrols > button:backdrop:hover image,
+.titlebar windowcontrols > button:backdrop:hover image,
+headerbar button.titlebutton:backdrop:hover image,
+.titlebar button.titlebutton:backdrop:hover image {
+    opacity: 0.92;
+}

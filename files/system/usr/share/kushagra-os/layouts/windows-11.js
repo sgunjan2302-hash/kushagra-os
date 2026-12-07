@@ -1,6 +1,6 @@
-// Kushagra OS - Windows 11 Familiar Layout (Desktop Mode)
+// Kushagra OS v1.2.0 - Windows 11 Familiar Layout (Desktop Mode)
 // Plasma 6.8 Wayland Desktop Script
-// Full-width docked bottom taskbar, centered launcher/search/tasks, system tray, and single-line clock
+// Full-width docked bottom taskbar (Kushagra-DockedBar), centered Spatial Launchpad + tasks, system tray, controlpill, and single-line clock
 
 var allPanels = panels();
 for (var i = 0; i < allPanels.length; i++) {
@@ -51,6 +51,7 @@ var colorizer = panel.addWidget("luisbocanegra.panel.colorizer");
 colorizer.currentConfigGroup = ["General"];
 colorizer.writeConfig("isEnabled", true);
 colorizer.writeConfig("hideWidget", true);
+colorizer.writeConfig("enableDBusService", true);
 colorizer.writeConfig("lastPreset", "");
 colorizer.writeConfig("configurationOverrides", JSON.stringify({ overrides: {}, associations: [] }));
 colorizer.writeConfig(
@@ -63,18 +64,16 @@ colorizer.writeConfig(
         fullscreenWindow: dockedPreset,
         maximized: dockedPreset,
         touchingWindow: dockedPreset,
+        activeWindow: dockedPreset,
+        visibleWindows: dockedPreset,
+        floating: dockedPreset,
         normal: dockedPreset
     })
 );
 
 panel.addWidget("org.kde.plasma.panelspacer");
 
-var kickoff = panel.addWidget("org.kde.plasma.kickerdash");
-kickoff.currentConfigGroup = ["General"];
-kickoff.writeConfig("icon", "kushagra-logo");
-kickoff.writeConfig("useExtraRunners", true);
-
-panel.addWidget("org.kushagra.searchpill");
+panel.addWidget("org.kushagra.launchpad");
 panel.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = panel.addWidget("org.kde.plasma.icontasks");
@@ -92,7 +91,6 @@ tasks.writeConfig("launchers", launchers.join(","));
 tasks.writeConfig("indicateActiveTasks", true);
 
 panel.addWidget("org.kde.plasma.panelspacer");
-panel.addWidget("org.kushagra.statuspill");
 
 var pager = panel.addWidget("org.kde.plasma.pager");
 pager.currentConfigGroup = ["General"];
@@ -101,7 +99,10 @@ pager.writeConfig("displayedText", "Number");
 var tray = panel.addWidget("org.kde.plasma.systemtray");
 tray.currentConfigGroup = ["General"];
 tray.writeConfig("showAllItems", false);
-tray.writeConfig("hiddenItems", "org.kde.plasma.keyboardlayout,org.kde.plasma.manage-inputmethod,Fcitx,Xwayland Video Bridge");
+tray.writeConfig("shownItems", "org.kde.plasma.networkmanagement,org.kde.plasma.volume,org.kde.plasma.battery");
+tray.writeConfig("hiddenItems", "org.kde.plasma.keyboardlayout,org.kde.plasma.manage-inputmethod,org.kde.plasma.notifications,org.kde.plasma.bluetooth,org.kde.plasma.brightness,org.kde.plasma.clipboard,org.kde.kscreen,org.kde.plasma.mediacontroller,org.kde.plasma.devicenotifier,org.kde.kdeconnect,org.kde.plasma.printmanager,Fcitx,Xwayland Video Bridge");
+
+panel.addWidget("org.kushagra.controlpill");
 
 var clock = panel.addWidget("org.kde.plasma.digitalclock");
 clock.currentConfigGroup = ["Appearance"];
@@ -121,7 +122,5 @@ for (var dIdx = 0; dIdx < desktopList.length; dIdx++) {
     var d = desktopList[dIdx];
     d.wallpaperPlugin = "org.kde.image";
     d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
-    d.writeConfig("Image", "file:///usr/share/wallpapers/KushagraGoldenGate/contents/images/3840x2160.png");
-    d.currentConfigGroup = ["General"];
-    d.writeConfig("textColor", "white");
+    d.writeConfig("Image", "file:///usr/share/wallpapers/KushagraSpatial/contents/images/kushagra-spatial-light.png");
 }

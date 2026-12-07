@@ -7,13 +7,13 @@
       }
     ],
     "Category": "System Information",
-    "Description": "Compact Control Center trigger paired inside System Status Capsule",
+    "Description": "Kushagra OS v1.2.0 Control Trigger with Light/Deep switcher, Auto Circadian toggle, Liquid Glass clarity slider, GPU tier selector, and Sound Theme mute",
     "EnabledByDefault": true,
     "Icon": "configure",
     "Id": "org.kushagra.controlpill",
     "License": "GPL-3.0-or-later",
     "Name": "Kushagra Control Trigger",
-    "Version": "1.0"
+    "Version": "1.2.0"
   },
   "X-Plasma-API-Minimum-Version": "6.0"
 }

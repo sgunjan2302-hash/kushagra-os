@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 1086" width="80" height="1086">
+<defs><style id="current-color-scheme" type="text/css">.ColorScheme-Text { color: #f8fafc; }</style></defs>
 <g id="focus-topleft" transform="translate(0,0)"><rect x="0" y="0" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <g id="focus-top" transform="translate(0,0)"><rect x="12" y="0" width="36" height="12" fill="#000" fill-opacity="0"/></g>
 <g id="focus-topright" transform="translate(0,0)"><rect x="48" y="0" width="12" height="12" fill="#000" fill-opacity="0"/></g>
@@ -7,7 +8,7 @@
 <g id="focus-center" transform="translate(0,0)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="focus-right" transform="translate(0,0)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="focus-bottomleft" transform="translate(0,0)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="focus-bottom" transform="translate(0,0)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.92"/></g>
+<g id="focus-bottom" transform="translate(0,0)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.92"/></g>
 <g id="focus-bottomright" transform="translate(0,0)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="focus-hint-top-margin" x="0" y="920" width="4" height="4" fill="#f0f"/>
 <rect id="focus-hint-bottom-margin" x="10" y="920" width="4" height="9" fill="#f0f"/>
@@ -20,7 +21,7 @@
 <g id="south-focus-center" transform="translate(0,70)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-focus-right" transform="translate(0,70)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-focus-bottomleft" transform="translate(0,70)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="south-focus-bottom" transform="translate(0,70)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.92"/></g>
+<g id="south-focus-bottom" transform="translate(0,70)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.92"/></g>
 <g id="south-focus-bottomright" transform="translate(0,70)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="south-focus-hint-top-margin" x="0" y="932" width="4" height="4" fill="#f0f"/>
 <rect id="south-focus-hint-bottom-margin" x="10" y="932" width="4" height="9" fill="#f0f"/>
@@ -33,7 +34,7 @@
 <g id="north-focus-center" transform="translate(0,140)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="north-focus-right" transform="translate(0,140)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="north-focus-bottomleft" transform="translate(0,140)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="north-focus-bottom" transform="translate(0,140)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.92"/></g>
+<g id="north-focus-bottom" transform="translate(0,140)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.92"/></g>
 <g id="north-focus-bottomright" transform="translate(0,140)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="north-focus-hint-top-margin" x="0" y="944" width="4" height="4" fill="#f0f"/>
 <rect id="north-focus-hint-bottom-margin" x="10" y="944" width="4" height="9" fill="#f0f"/>
@@ -46,7 +47,7 @@
 <g id="east-focus-center" transform="translate(0,210)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="east-focus-right" transform="translate(0,210)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="east-focus-bottomleft" transform="translate(0,210)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="east-focus-bottom" transform="translate(0,210)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.92"/></g>
+<g id="east-focus-bottom" transform="translate(0,210)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.92"/></g>
 <g id="east-focus-bottomright" transform="translate(0,210)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="east-focus-hint-top-margin" x="0" y="956" width="4" height="4" fill="#f0f"/>
 <rect id="east-focus-hint-bottom-margin" x="10" y="956" width="4" height="9" fill="#f0f"/>
@@ -59,7 +60,7 @@
 <g id="west-focus-center" transform="translate(0,280)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="west-focus-right" transform="translate(0,280)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="west-focus-bottomleft" transform="translate(0,280)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="west-focus-bottom" transform="translate(0,280)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.92"/></g>
+<g id="west-focus-bottom" transform="translate(0,280)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.92"/></g>
 <g id="west-focus-bottomright" transform="translate(0,280)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="west-focus-hint-top-margin" x="0" y="968" width="4" height="4" fill="#f0f"/>
 <rect id="west-focus-hint-bottom-margin" x="10" y="968" width="4" height="9" fill="#f0f"/>
@@ -72,7 +73,7 @@
 <g id="normal-center" transform="translate(0,350)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="normal-right" transform="translate(0,350)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="normal-bottomleft" transform="translate(0,350)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="normal-bottom" transform="translate(0,350)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.86"/></g>
+<g id="normal-bottom" transform="translate(0,350)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.86"/></g>
 <g id="normal-bottomright" transform="translate(0,350)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="normal-hint-top-margin" x="0" y="980" width="4" height="4" fill="#f0f"/>
 <rect id="normal-hint-bottom-margin" x="10" y="980" width="4" height="9" fill="#f0f"/>
@@ -85,7 +86,7 @@
 <g id="south-normal-center" transform="translate(0,420)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-normal-right" transform="translate(0,420)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-normal-bottomleft" transform="translate(0,420)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="south-normal-bottom" transform="translate(0,420)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.86"/></g>
+<g id="south-normal-bottom" transform="translate(0,420)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.86"/></g>
 <g id="south-normal-bottomright" transform="translate(0,420)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="south-normal-hint-top-margin" x="0" y="992" width="4" height="4" fill="#f0f"/>
 <rect id="south-normal-hint-bottom-margin" x="10" y="992" width="4" height="9" fill="#f0f"/>
@@ -98,7 +99,7 @@
 <g id="minimized-center" transform="translate(0,490)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="minimized-right" transform="translate(0,490)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="minimized-bottomleft" transform="translate(0,490)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="minimized-bottom" transform="translate(0,490)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.58"/></g>
+<g id="minimized-bottom" transform="translate(0,490)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.58"/></g>
 <g id="minimized-bottomright" transform="translate(0,490)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="minimized-hint-top-margin" x="0" y="1004" width="4" height="4" fill="#f0f"/>
 <rect id="minimized-hint-bottom-margin" x="10" y="1004" width="4" height="9" fill="#f0f"/>
@@ -111,7 +112,7 @@
 <g id="south-minimized-center" transform="translate(0,560)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-minimized-right" transform="translate(0,560)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-minimized-bottomleft" transform="translate(0,560)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="south-minimized-bottom" transform="translate(0,560)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.58"/></g>
+<g id="south-minimized-bottom" transform="translate(0,560)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.58"/></g>
 <g id="south-minimized-bottomright" transform="translate(0,560)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="south-minimized-hint-top-margin" x="0" y="1016" width="4" height="4" fill="#f0f"/>
 <rect id="south-minimized-hint-bottom-margin" x="10" y="1016" width="4" height="9" fill="#f0f"/>
@@ -124,7 +125,7 @@
 <g id="attention-center" transform="translate(0,630)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="attention-right" transform="translate(0,630)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="attention-bottomleft" transform="translate(0,630)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="attention-bottom" transform="translate(0,630)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.96"/></g>
+<g id="attention-bottom" transform="translate(0,630)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.96"/></g>
 <g id="attention-bottomright" transform="translate(0,630)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="attention-hint-top-margin" x="0" y="1028" width="4" height="4" fill="#f0f"/>
 <rect id="attention-hint-bottom-margin" x="10" y="1028" width="4" height="9" fill="#f0f"/>
@@ -137,7 +138,7 @@
 <g id="south-attention-center" transform="translate(0,700)"><rect x="12" y="12" width="36" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-attention-right" transform="translate(0,700)"><rect x="48" y="12" width="12" height="36" fill="#000" fill-opacity="0"/></g>
 <g id="south-attention-bottomleft" transform="translate(0,700)"><rect x="0" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
-<g id="south-attention-bottom" transform="translate(0,700)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" fill="#F8FAFC" fill-opacity="0.96"/></g>
+<g id="south-attention-bottom" transform="translate(0,700)"><rect x="12" y="48" width="36" height="12" fill="#000" fill-opacity="0"/><circle cx="30" cy="56.2" r="2.0" class="ColorScheme-Text" fill="currentColor" fill-opacity="0.96"/></g>
 <g id="south-attention-bottomright" transform="translate(0,700)"><rect x="48" y="48" width="12" height="12" fill="#000" fill-opacity="0"/></g>
 <rect id="south-attention-hint-top-margin" x="0" y="1040" width="4" height="4" fill="#f0f"/>
 <rect id="south-attention-hint-bottom-margin" x="10" y="1040" width="4" height="9" fill="#f0f"/>

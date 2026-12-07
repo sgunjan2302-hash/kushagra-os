@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=This PC
+GenericName=Computer & Drives
+Comment=Browse folders and C:/D: drives like Windows Explorer
+Exec=/usr/bin/kushagra-this-pc
+Icon=computer
+Terminal=false
+Type=Application
+Categories=System;FileManager;
+Keywords=this pc;computer;drives;storage;c drive;d drive;explorer;
+StartupWMClass=kushagra-this-pc
+StartupNotify=true

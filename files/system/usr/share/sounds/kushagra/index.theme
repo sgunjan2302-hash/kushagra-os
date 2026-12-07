@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=Kushagra
+Comment=Kushagra OS Architectural Glass Semantic Sound Theme
+Inherits=ocean
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

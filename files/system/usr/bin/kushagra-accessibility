@@ -351,9 +351,9 @@ collect_state() {
     [ -z "$HC_STATE_RAW" ] && HC_STATE_RAW="false"
     COLOR_SCHEME="$(ini_get "$KDEGLOBALS" "General" "ColorScheme" "")"
     if [ -z "$COLOR_SCHEME" ] && [ -f /etc/xdg/kdeglobals ]; then
-        COLOR_SCHEME="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGoldenGateDark")"
+        COLOR_SCHEME="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraLight")"
     fi
-    [ -z "$COLOR_SCHEME" ] && COLOR_SCHEME="KushagraGoldenGateDark"
+    [ -z "$COLOR_SCHEME" ] && COLOR_SCHEME="KushagraLight"
     HIGH_CONTRAST_ENABLED="false"
     if [ "$HC_STATE_RAW" = "true" ] || [[ "$COLOR_SCHEME" == *HC ]] || [ "$COLOR_SCHEME" = "HighContrast" ]; then
         HIGH_CONTRAST_ENABLED="true"
@@ -584,18 +584,18 @@ cmd_high_contrast() {
         local cur_scheme=""
         cur_scheme="$(ini_get "$KDEGLOBALS" "General" "ColorScheme" "")"
         if [ -z "$cur_scheme" ] && [ -f /etc/xdg/kdeglobals ]; then
-            cur_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGoldenGateDark")"
+            cur_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraLight")"
         fi
-        [ -z "$cur_scheme" ] && cur_scheme="KushagraGoldenGateDark"
+        [ -z "$cur_scheme" ] && cur_scheme="KushagraLight"
         mkdir -p "$STATE_DIR"
         if [ -n "$cur_scheme" ] && [[ "$cur_scheme" != *HC ]] && [ "$cur_scheme" != "HighContrast" ]; then
             printf '%s\n' "$cur_scheme" > "$PREV_SCHEME_FILE"
         fi
 
-        local target_scheme="KushagraMicaDarkHC"
+        local target_scheme="KushagraDeepHC"
         local gtk_scheme="prefer-dark"
         if [[ "$cur_scheme" == *Light* ]]; then
-            target_scheme="KushagraMicaLightHC"
+            target_scheme="KushagraLightHC"
             gtk_scheme="prefer-light"
         fi
         if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && has_graphical_session; then
@@ -613,14 +613,18 @@ cmd_high_contrast() {
         fi
         reconfigure_kwin
     else
-        local restore_scheme="KushagraGoldenGateDark"
+        local restore_scheme="KushagraLight"
         if [ -f "$PREV_SCHEME_FILE" ]; then
             local saved=""
             saved="$(tr -d '\r\n' < "$PREV_SCHEME_FILE" 2>/dev/null || true)"
             [ -n "$saved" ] && restore_scheme="$saved"
         elif [ -f /etc/xdg/kdeglobals ]; then
-            restore_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraGoldenGateDark")"
+            restore_scheme="$(ini_get /etc/xdg/kdeglobals "General" "ColorScheme" "KushagraLight")"
         fi
+        case "$restore_scheme" in
+            KushagraGoldenGateLight|KushagraMicaLight) restore_scheme="KushagraLight" ;;
+            KushagraGoldenGateDark|KushagraMicaDark|KushagraMidnightDark|KushagraObsidianDark) restore_scheme="KushagraDeep" ;;
+        esac
 
         if command -v plasma-apply-colorscheme >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && has_graphical_session; then
             timeout 2 plasma-apply-colorscheme "$restore_scheme" >/dev/null 2>&1 || true

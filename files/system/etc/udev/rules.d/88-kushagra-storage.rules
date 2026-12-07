@@ -1,0 +1,3 @@
+# Kushagra OS — Hide raw OSTree/bootc /sysroot and zero-size phantom card readers from Dolphin Solid/UDisks
+SUBSYSTEM=="block", ENV{ID_FS_LABEL}=="kushagra_os", ENV{UDISKS_IGNORE}="1"
+SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTR{removable}=="1", ATTR{size}=="0", ENV{UDISKS_IGNORE}="1"

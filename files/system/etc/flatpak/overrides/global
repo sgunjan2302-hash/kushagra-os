@@ -1,0 +1,5 @@
+[Context]
+filesystems=xdg-config/gtk-4.0:ro;xdg-data/themes:ro;
+
+[Environment]
+QT_QPA_PLATFORMTHEME=kde

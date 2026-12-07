@@ -1,0 +1,7 @@
+[Unit]
+Description=Kushagra OS Circadian Light/Deep Appearance Sync
+ConditionPathExists=%h/.config/kushagra/ui-appearance.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/kushagra-ui-mode circadian sync

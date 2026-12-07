@@ -3,9 +3,9 @@
   "KPlugin": {
     "Id": "kushagra-spatial",
     "Name": "Kushagra Spatial",
-    "Description": "Obsidian Spatial Glass Plasma theme with clean pill/dot dock indicators",
-    "Version": "1.0",
+    "Description": "Kushagra Spatial v1.2.0 Liquid Glass Plasma theme adapting cleanly to Light and Deep Mode polarity",
+    "Version": "1.2.0",
     "License": "GPL-3.0-or-later"
   },
-  "X-Plasma-FallbackTheme": "breeze-dark"
+  "X-Plasma-API": "5.0"
 }

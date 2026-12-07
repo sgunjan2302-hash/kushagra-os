@@ -477,27 +477,34 @@ else
     record_fail "IndicVoices-R voice manifest contract or kushagra-voice-bench invalid/missing"
 fi
 
-# 30. v1.1.1: kushagra-ui-mode, Golden Gate 2-Panel Layouts, AppMenu, Wallpapers, Inter 19-Field Typography & SingleClick=false
-echo -n "Checking v1.1.1 UI mode, layouts, typography & wallpapers... "
+# 30. v1.2.0: kushagra-ui-mode, 4-Plasmoid Spatial Layouts, Wallpapers, Inter 19-Field Typography & SingleClick=false
+echo -n "Checking v1.2.0 UI mode, layouts, typography & wallpapers... "
 if [ -x "/usr/bin/kushagra-ui-mode" ] \
     && [ -f "/usr/share/kushagra-os/layouts/mac-glass.js" ] \
     && [ -f "/usr/share/kushagra-os/layouts/windows-11.js" ] \
-    && grep -Ev '^[[:space:]]*//' "/usr/share/kushagra-os/layouts/mac-glass.js" | grep -q "org.kde.plasma.appmenu" \
+    && grep -Ev '^[[:space:]]*//' "/usr/share/kushagra-os/layouts/mac-glass.js" | grep -q "org.kushagra.tophud" \
+    && grep -Ev '^[[:space:]]*//' "/usr/share/kushagra-os/layouts/mac-glass.js" | grep -q "org.kushagra.dock" \
+    && grep -Ev '^[[:space:]]*//' "/usr/share/kushagra-os/layouts/mac-glass.js" | grep -q "org.kushagra.launchpad" \
+    && grep -Ev '^[[:space:]]*//' "/usr/share/kushagra-os/layouts/mac-glass.js" | grep -q "org.kushagra.controlpill" \
+    && ! grep -Ev '^[[:space:]]*//' "/usr/share/kushagra-os/layouts/mac-glass.js" | grep -q "org.kde.plasma.appmenu" \
     && [ -f "/etc/fonts/conf.d/65-kushagra-typography.conf" ] \
-    && [ -d "/usr/share/wallpapers/KushagraGoldenGate" ] \
+    && [ -d "/usr/share/wallpapers/KushagraSpatial" ] \
+    && [ -f "/usr/share/wallpapers/KushagraSpatial/contents/images/kushagra-spatial-light.png" ] \
+    && [ -f "/usr/share/wallpapers/KushagraSpatial/contents/images/kushagra-spatial-deep.png" ] \
     && [ -d "/usr/share/wallpapers/KushagraAurora" ] \
     && [ -d "/usr/share/wallpapers/KushagraSunrise" ] \
     && [ -d "/usr/share/wallpapers/KushagraForest" ] \
     && [ -d "/usr/share/wallpapers/KushagraSilver" ] \
     && grep -qE '^SingleClick=false' /etc/xdg/kdeglobals 2>/dev/null \
     && grep -qE '^ShowIconsInMenuItems=false' /etc/xdg/kdeglobals 2>/dev/null \
-    && grep -qE '^Theme=KushagraSpatial$' /etc/xdg/kdeglobals 2>/dev/null \
-    && grep -qE '^font=Inter,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1,,0,0$' /etc/xdg/kdeglobals 2>/dev/null \
+    && grep -qE '^Theme=KushagraSpatial(Light)?$' /etc/xdg/kdeglobals 2>/dev/null \
+    && grep -qE '^font=Inter,10,-1,5,[45]00,0,0,0,0,0,0,0,0,0,0,1,,0,0$' /etc/xdg/kdeglobals 2>/dev/null \
+    && grep -qE '^Theme=kushagra$' /etc/xdg/kdeglobals 2>/dev/null \
     && ! grep -qi 'union' /etc/xdg/kdeglobals 2>/dev/null \
     && /usr/bin/kushagra-ui-mode status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("mode") in ("mac-glass","windows-11")' 2>/dev/null; then
-    record_pass "kushagra-ui-mode, Golden Gate layouts, Inter 19-field typography, wallpapers & SingleClick=false verified"
+    record_pass "kushagra-ui-mode, 4-plasmoid Spatial layouts, Inter 19-field typography, wallpapers & SingleClick=false verified"
 else
-    record_fail "v1.1.1 UI mode, layout scripts, wallpapers, or Breeze kdeglobals defaults missing/invalid"
+    record_fail "v1.2.0 UI mode, layout scripts, wallpapers, or Breeze kdeglobals defaults missing/invalid"
 fi
 
 # 31. v0.9.0: kushagra-control-center Qt6/Kirigami Runtime Readiness
@@ -515,43 +522,45 @@ else
     record_fail "kushagra-control-center files missing"
 fi
 
-# 32. v1.1.1: Golden Gate Liquid Glass, Aurorae, G2 Icons, Schemes & Panel Colorizer Presets
-echo -n "Checking Golden Gate Liquid Glass, G2 icons & Panel Colorizer presets... "
+# 32. v1.2.0: Architectural Glass, Native C++ KDecoration3, G2 Icons, Tokens, Sounds & 3 Presets
+echo -n "Checking Architectural Glass, KDecoration3, G2 icons, tokens, sounds & presets... "
 if [ -x "/usr/bin/kushagra-glass-toggle" ] \
     && [ -x "/usr/bin/kushagra-liquid-glass" ] \
-    && [ -f "/usr/share/color-schemes/KushagraGoldenGateDark.colors" ] \
-    && [ -f "/usr/share/color-schemes/KushagraGoldenGateLight.colors" ] \
-    && [ -f "/usr/share/color-schemes/KushagraMicaDark.colors" ] \
-    && [ -f "/usr/share/color-schemes/KushagraMicaLight.colors" ] \
-    && [ -f "/usr/share/color-schemes/KushagraMicaDarkHC.colors" ] \
-    && [ -f "/usr/share/color-schemes/KushagraMicaLightHC.colors" ] \
+    && [ -x "/usr/libexec/kushagra-build-ui-tokens" ] \
+    && [ -f "/usr/share/kushagra-os/tokens.json" ] \
+    && [ -f "/usr/share/color-schemes/KushagraLight.colors" ] \
+    && [ -f "/usr/share/color-schemes/KushagraDeep.colors" ] \
+    && [ -f "/usr/share/color-schemes/KushagraLightHC.colors" ] \
+    && [ -f "/usr/share/color-schemes/KushagraDeepHC.colors" ] \
+    && [ -f "/usr/share/konsole/KushagraLight.profile" ] \
+    && [ -f "/usr/share/konsole/KushagraDeep.profile" ] \
     && [ -f "/usr/share/icons/KushagraSpatial/index.theme" ] \
-    && [ -f "/usr/share/aurorae/themes/Kushagra-GoldenGate-27/Kushagra-GoldenGate-27rc" ] \
+    && [ -f "/usr/share/icons/KushagraSpatialLight/index.theme" ] \
+    && [ -f "/usr/lib64/qt6/plugins/org.kde.kdecoration3/org.kushagra.decoration.so" ] \
+    && grep -q '^library=org\.kushagra\.decoration' /etc/xdg/kwinrc 2>/dev/null \
+    && [ -f "/usr/share/sounds/kushagra/index.theme" ] \
+    && [ -f "/usr/share/kushagra-os/ui/KushagraMotion.qml" ] \
+    && [ -f "/usr/share/kushagra-os/ui/KushagraTokens.qml" ] \
+    && [ -f "/usr/share/kushagra-os/ui/qmldir" ] \
     && [ -f "/usr/share/plasma/desktoptheme/kushagra-spatial/widgets/tasks.svgz" ] \
-    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top/settings.json" ] \
-    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Top-Frosted/settings.json" ] \
-    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-GG27-Dock/settings.json" ] \
-    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-TopHud/settings.json" ] \
+    && [ ! -f "/usr/share/plasma/desktoptheme/kushagra-spatial/colors" ] \
+    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-TopHUD/settings.json" ] \
     && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-FloatingDock/settings.json" ] \
     && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-DockedBar/settings.json" ] \
-    && [ -f "/etc/skel/.config/panel-colorizer/presets/Kushagra-Spaces/settings.json" ] \
+    && grep -q '@media (prefers-color-scheme:' /etc/skel/.config/gtk-4.0/gtk.css 2>/dev/null \
+    && [ -f "/etc/flatpak/overrides/global" ] \
+    && [ -f "/etc/environment.d/50-kushagra-wayland.conf" ] \
     && [ -x "/usr/libexec/kushagra-ux-migrate" ] \
     && [ -f "/etc/xdg/autostart/kushagra-ux-migrate.desktop" ] \
     && [ -f "/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.spotlight/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.aiorb/contents/ui/main.qml" ] \
     && [ -f "/usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.dockdivider/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.docktrash/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.statuspill/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.searchpill/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.welcome/contents/ui/main.qml" ] \
-    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.spaces/contents/ui/main.qml" ] \
+    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.dock/contents/ui/main.qml" ] \
+    && [ -f "/usr/share/plasma/plasmoids/org.kushagra.launchpad/contents/ui/main.qml" ] \
     && grep -q '\[kushagra-mica-apps\]' /etc/xdg/kwinrulesrc 2>/dev/null \
-    && /usr/bin/kushagra-glass-toggle status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert 10 <= int(d.get("blur_strength",0)) <= 14 and int(d.get("noise_strength",0))==2 and float(d.get("contrast",0)) in (1.02, 1.14) and d.get("blur_decorations") is True' 2>/dev/null; then
-    record_pass "Golden Gate schemes, G2 icons, Aurorae, BlurStrength=10..14/Noise=2/BlurDecorations=true glass & presets verified"
+    && /usr/bin/kushagra-glass-toggle status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert 10 <= int(d.get("blur_strength",0)) <= 14 and int(d.get("noise_strength",0))==2 and float(d.get("contrast",0)) in (1.02, 1.14) and d.get("blur_decorations") is True and d.get("tier") in ("tier1","tier2","tier3")' 2>/dev/null; then
+    record_pass "Architectural Glass, KDecoration3, G2 icons, tokens, sounds, BlurStrength=10..14 & 3 presets verified"
 else
-    record_fail "Glass chrome / Mica rules / colorizer presets check failed"
+    record_fail "Architectural Glass / KDecoration3 / Mica rules / colorizer presets check failed"
 fi
 
 # 33. v0.9.0: Option 5 Local AI Tuning (kargs, k-ai.slice, k-ai-gpu-profile & polkit)
