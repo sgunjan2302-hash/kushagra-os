@@ -107,7 +107,8 @@ dock.alignment = "center";
 dock.floating = false;
 dock.hiding = "dodgewindows";
 
-dock.addWidget("org.kushagra.launchpad");
+var launchpad = dock.addWidget("org.kushagra.launchpad");
+launchpad.globalShortcut = "Alt+Space";
 
 var tasks = dock.addWidget("org.kushagra.dock");
 tasks.currentConfigGroup = ["General"];

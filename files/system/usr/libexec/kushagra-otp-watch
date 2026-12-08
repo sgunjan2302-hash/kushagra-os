@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Kushagra OS In-Memory KDE Connect OTP Notification Watcher.
+"""Kushagra OS In-Memory KDE Connect OTP Notification Watcher & D-Bus Bridge.
 
 Privacy Guarantees (Hard Invariants):
   - Strictly IN-MEMORY ONLY: zero disk writes, zero file logging, zero SQLite.
   - Never prints raw SMS bodies, sender numbers, or OTP digits to stdout/journald.
-  - Ephemeral OTP codes expire from RAM within 180s or immediately upon copy/close.
+  - Ephemeral OTP nonces expire from RAM within 60s (or on dismiss) and never touch disk.
   - Uses Wayland wl-copy via stdin pipe (never passes OTPs in argv).
+  - Conditional 60s clipboard auto-wipe runs ONLY if wl-paste SHA-256 still matches the OTP.
 """
 
 from __future__ import annotations
@@ -16,13 +17,25 @@ import hashlib
 import hmac
 import json
 import os
-import re
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
 import time
 from typing import Any
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from kushagra_otp_parser import (  # noqa: E402
+    extract_otp,
+    mask_otp,
+    parse_otp,
+    sanitize_dbus_id,
+    sanitize_source_label,
+)
 
 try:
     import gi  # type: ignore[import-not-found]
@@ -46,157 +59,105 @@ FD_NOTIF_BUS = "org.freedesktop.Notifications"
 FD_NOTIF_PATH = "/org/freedesktop/Notifications"
 FD_NOTIF_IFACE = "org.freedesktop.Notifications"
 
-OTP_TTL_SECONDS = 180.0
+OTP_BRIDGE_BUS = "org.kushagra.OtpBridge"
+OTP_BRIDGE_PATH = "/org/kushagra/OtpBridge"
+OTP_BRIDGE_IFACE = "org.kushagra.OtpBridge"
+
+DEFAULT_CONTINUITY_CONF = "/etc/xdg/kdeconnect/kushagra-continuity-defaults.conf"
+
+NONCE_TTL_SECONDS = 60.0
+PILL_TTL_MS = 4500
+DEFAULT_AUTO_CLEAR_SECONDS = 60
 DEDUP_WINDOW_SECONDS = 15.0
-MAX_PENDING_OTPS = 16
+MAX_PENDING_NONCES = 16
 SMS_RECENT_WINDOW_MS = 120_000
 
-DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
-ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
-
-# Require clear OTP / auth context before matching numeric tokens.
-OTP_CONTEXT_RE = re.compile(
-    r"(?:"
-    r"\botp\b|"
-    r"one[\s-]*time[\s-]*(?:password|passcode|pin|code)|"
-    r"(?<!promo\s)(?<!coupon\s)(?<!discount\s)(?<!referral\s)(?<!postal\s)(?<!zip\s)"
-    r"(?:verification|security|login|auth(?:entication)?|confirmation|2fa|mfa|signin|sign-in|secret|reset)\s*(?:code|pin|passcode)|"
-    r"\bpasscode\b|"
-    r"\bg-\d{6}\b|"
-    r"ओटीपी"
-    r")",
-    re.IGNORECASE,
-)
-
-# Mask structured non-OTP numeric tokens using same-length spaces to preserve offsets.
-MASK_PATTERNS = [
-    # Dates (dd/mm/yyyy, dd-mm-yyyy, yyyy-mm-dd, dd.mm.yyyy)
-    re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b"),
-    re.compile(r"\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b"),
-    re.compile(r"\b\d{1,2}\.\d{1,2}\.\d{2,4}\b"),
-    # Times (hh:mm[:ss])
-    re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:am|pm))?\b", re.IGNORECASE),
-    # Currency amounts (Rs. 1,500.00 / INR 25000 / ₹499 / decimals)
-    re.compile(r"(?:rs\.?|inr|₹|\$|usd|eur)\s*[:.]?\s*[\d,]+(?:\.\d+)?", re.IGNORECASE),
-    re.compile(r"\b\d[\d,]*\.\d{1,2}\b"),
-    re.compile(r"\b\d{1,3}(?:,\d{2,3})+\b"),
-    # Masked account/card numbers (A/c XX1234, Card **5678, ending in 4321)
-    re.compile(
-        r"(?:a/c|acct?|account|card|ending(?:\s+with|\s+in)?)\s*(?:no\.?|number)?\s*[:#-]?\s*[xX*]{0,8}\d{4}\b",
-        re.IGNORECASE,
-    ),
-    re.compile(r"\b[xX*]{2,}\d{4}\b"),
-    # Reference / transaction / order / UTR / ticket / helpline phone numbers
-    re.compile(
-        r"\b(?:ref(?:erence)?|txn|transaction|utr|rrn|order|invoice|ticket|awb|case|complaint|toll[\s-]*free|helpline|customer\s*care|call|mobile|phone|ph)\s*(?:no\.?|number|id|#|:)?\s*[:#-]?\s*\+?\d[\d-]{3,}\b",
-        re.IGNORECASE,
-    ),
-    # Indian postal PIN codes
-    re.compile(r"\b(?:pin\s*code|pincode|postal\s*code|zip\s*code)\s*[:#-]?\s*\d{5,6}\b", re.IGNORECASE),
-    # 12-digit spaced Aadhaar numbers
-    re.compile(r"\b\d{4}\s+\d{4}\s+\d{4}\b"),
-    # Promo / coupon / discount codes
-    re.compile(r"\b(?:promo|coupon|discount|voucher|referral)\s*code\s*[:#-]?\s*\d{4,8}\b", re.IGNORECASE),
-]
-
-GOOGLE_G_OTP_RE = re.compile(r"(?<![A-Za-z0-9])G-(\d{6})(?!\d)")
-LABELED_BEFORE_RE = re.compile(
-    r"(?:otp|one[\s-]*time[\s-]*(?:password|passcode|pin|code)|verification\s+code|security\s+code|login\s+code|auth(?:entication)?\s+code|passcode|ओटीपी)"
-    r"(?:\s+(?:for|to|of)\s+[^:\n]{1,45}?)?"
-    r"\s*(?:is|[:=\-])?\s*[:=\-]?\s*"
-    r"(?<![\d.,])(\d{4,8})(?!(?:\.\d|,\d|\d|/\d|-\d))",
-    re.IGNORECASE,
-)
-LABELED_AFTER_RE = re.compile(
-    r"(?<![\d.,])(\d{4,8})(?!(?:\.\d|,\d|\d|/\d|-\d))\s+is\s+(?:your|the)\s+"
-    r"(?:[^.\n]{0,35}?\b)?(?:otp|one[\s-]*time|verification\s+code|security\s+code|login\s+code|passcode|code)\b",
-    re.IGNORECASE,
-)
-SPACED_SIX_RE = re.compile(
-    r"(?:otp|verification\s+code|security\s+code|passcode|code)\s*(?:is|[:=\-])\s*(\d{3})\s+(\d{3})(?!\d)",
-    re.IGNORECASE,
-)
-CANDIDATE_DIGITS_RE = re.compile(r"(?<![\d.,-])(\d{4,8})(?!(?:\.\d|,\d|\d|/\d|-\d))")
-KEYWORD_POS_RE = re.compile(
-    r"(?:otp|one[\s-]*time|verification|security|login|auth|passcode|ओटीपी)",
-    re.IGNORECASE,
-)
+OTP_BRIDGE_INTROSPECTION_XML = """
+<node>
+  <interface name="org.kushagra.OtpBridge">
+    <method name="CopyNonce">
+      <arg type="s" name="nonce" direction="in"/>
+      <arg type="b" name="ok" direction="out"/>
+      <arg type="s" name="status" direction="out"/>
+    </method>
+    <method name="DismissNonce">
+      <arg type="s" name="nonce" direction="in"/>
+      <arg type="b" name="ok" direction="out"/>
+    </method>
+    <method name="RevealNonce">
+      <arg type="s" name="nonce" direction="in"/>
+      <arg type="b" name="ok" direction="out"/>
+      <arg type="s" name="otp" direction="out"/>
+    </method>
+    <method name="ClearClipboardNow">
+      <arg type="b" name="ok" direction="out"/>
+      <arg type="s" name="status" direction="out"/>
+    </method>
+    <method name="ReloadConfig">
+      <arg type="b" name="ok" direction="out"/>
+    </method>
+    <method name="GetConfig">
+      <arg type="a{sv}" name="config" direction="out"/>
+    </method>
+    <signal name="OtpEvent">
+      <arg type="s" name="payload_json"/>
+    </signal>
+  </interface>
+</node>
+"""
 
 
-def _mask_non_otp_tokens(text: str) -> str:
-    """Replace non-OTP numbers (dates, currency, refs, masked cards) with spaces."""
-    chars = list(text)
-    for pat in MASK_PATTERNS:
-        for match in pat.finditer(text):
-            for idx in range(match.start(), match.end()):
-                chars[idx] = " "
-    return "".join(chars)
+def _resolve_config_dir() -> str:
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg_cfg:
+        return xdg_cfg
+    return os.path.join(os.path.expanduser("~"), ".config")
 
 
-def extract_otp(text: str) -> str | None:
-    """Extract a 4-8 digit OTP from an SMS or notification body in-memory.
+def _resolve_user_continuity_conf() -> str:
+    return os.path.join(_resolve_config_dir(), "kushagra-os", "continuity.conf")
 
-    Returns the extracted digit string or None if no high-confidence OTP matches.
-    """
-    if not text or not isinstance(text, str):
-        return None
 
-    normalized = ZERO_WIDTH_RE.sub("", text).translate(DEVANAGARI_DIGITS)
-    if not OTP_CONTEXT_RE.search(normalized):
-        return None
-
-    masked = _mask_non_otp_tokens(normalized)
-
-    g_match = GOOGLE_G_OTP_RE.search(masked)
-    if g_match:
-        return g_match.group(1)
-
-    candidates: dict[str, int] = {}
-
-    def record_candidate(code: str, score: int) -> None:
-        if len(code) < 4 or len(code) > 8:
+def _load_keyfile_into_config(kf_path: str, cfg: dict[str, Any]) -> None:
+    if not HAS_GI or GLib is None or not os.path.isfile(kf_path):
+        return
+    kf = GLib.KeyFile()
+    try:
+        if not kf.load_from_file(kf_path, GLib.KeyFileFlags.NONE):
             return
-        if len(code) == 4 and 1900 <= int(code) <= 2099:
-            score -= 60
-        if len(code) == 6:
-            score += 20
-        elif len(code) in (4, 8):
-            score += 10
-        prev = candidates.get(code)
-        if prev is None or score > prev:
-            candidates[code] = score
+    except Exception:
+        return
 
-    for m in LABELED_BEFORE_RE.finditer(masked):
-        record_candidate(m.group(1), 100)
+    if not kf.has_group("Continuity"):
+        return
 
-    for m in LABELED_AFTER_RE.finditer(masked):
-        record_candidate(m.group(1), 100)
+    for key in ("auto_copy_otp", "clipboard_sync", "pause_continuity"):
+        try:
+            if kf.has_key("Continuity", key):
+                cfg[key] = bool(kf.get_boolean("Continuity", key))
+        except Exception:
+            pass
 
-    for m in SPACED_SIX_RE.finditer(masked):
-        record_candidate(m.group(1) + m.group(2), 95)
+    try:
+        if kf.has_key("Continuity", "auto_clear_otp_seconds"):
+            val = int(kf.get_integer("Continuity", "auto_clear_otp_seconds"))
+            cfg["auto_clear_otp_seconds"] = max(0, min(600, val))
+    except Exception:
+        pass
 
-    keyword_spans = [m.span() for m in KEYWORD_POS_RE.finditer(masked)]
-    for m in CANDIDATE_DIGITS_RE.finditer(masked):
-        code = m.group(1)
-        pos = m.start()
-        score = 20
-        if keyword_spans:
-            min_dist = min(
-                min(abs(pos - s), abs(pos - e)) for s, e in keyword_spans
-            )
-            if min_dist <= 35:
-                score += 45
-            elif min_dist <= 80:
-                score += 20
-        record_candidate(code, score)
 
-    if not candidates:
-        return None
-
-    best_code, best_score = max(candidates.items(), key=lambda kv: kv[1])
-    if best_score <= 0:
-        return None
-    return best_code
+def load_continuity_config() -> dict[str, Any]:
+    """Read continuity privacy toggles without calling open() or writing to disk."""
+    cfg: dict[str, Any] = {
+        "auto_copy_otp": True,
+        "auto_clear_otp_seconds": DEFAULT_AUTO_CLEAR_SECONDS,
+        "clipboard_sync": False,
+        "pause_continuity": False,
+    }
+    defaults_path = os.environ.get("KUSHAGRA_CONTINUITY_DEFAULTS", DEFAULT_CONTINUITY_CONF)
+    _load_keyfile_into_config(defaults_path, cfg)
+    _load_keyfile_into_config(_resolve_user_continuity_conf(), cfg)
+    return cfg
 
 
 def copy_via_wl_copy(otp: str) -> tuple[bool, str]:
@@ -230,17 +191,52 @@ def copy_via_wl_copy(otp: str) -> tuple[bool, str]:
         return False, "wl_copy_oserror"
 
 
-def sanitize_dbus_id(raw_id: str) -> str:
-    """Convert arbitrary notification ID to KDE Connect's D-Bus path safe suffix."""
-    return re.sub(r"[^A-Za-z0-9_]", "_", raw_id)
+def clear_clipboard_if_sha256_matches(expected_sha256: str) -> tuple[bool, str]:
+    """Clear Wayland clipboard ONLY if wl-paste still matches the RAM-held OTP SHA-256."""
+    if not expected_sha256:
+        return False, "no_active_otp_hash"
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return False, "no_wayland_display"
 
+    wl_paste_bin = shutil.which("wl-paste")
+    wl_copy_bin = shutil.which("wl-copy")
+    if not wl_paste_bin or not wl_copy_bin:
+        return False, "wayland_clipboard_tools_missing"
 
-def sanitize_source_label(raw_label: str) -> str:
-    """Return a clean short app/device label without leaking message contents."""
-    cleaned = re.sub(r"[^A-Za-z0-9 ._+-]", "", (raw_label or "").strip())
-    if not cleaned:
-        return "Phone"
-    return cleaned[:32]
+    try:
+        res = subprocess.run(
+            [wl_paste_bin, "--no-newline"],
+            capture_output=True,
+            timeout=2,
+            check=False,
+        )
+    except Exception:
+        return False, "wl_paste_failed"
+
+    if res.returncode != 0 or not res.stdout:
+        return False, "clipboard_empty"
+
+    raw_bytes = res.stdout
+    raw_sha = hashlib.sha256(raw_bytes).hexdigest()
+    stripped_sha = hashlib.sha256(raw_bytes.strip()).hexdigest()
+    matched = hmac.compare_digest(raw_sha, expected_sha256) or hmac.compare_digest(stripped_sha, expected_sha256)
+    del raw_bytes, raw_sha, stripped_sha
+    if not matched:
+        return False, "clipboard_changed"
+
+    try:
+        clr = subprocess.run(
+            [wl_copy_bin, "--clear"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            check=False,
+        )
+        if clr.returncode == 0:
+            return True, "cleared"
+        return False, f"wl_copy_clear_rc_{clr.returncode}"
+    except Exception:
+        return False, "wl_copy_clear_failed"
 
 
 def log_metric(event: str, **fields: Any) -> None:
@@ -253,28 +249,136 @@ def log_metric(event: str, **fields: Any) -> None:
 
 
 class OtpWatchDaemon:
-    """Session D-Bus listener for KDE Connect OTP detection (in-memory only)."""
+    """Session D-Bus listener & org.kushagra.OtpBridge server (in-memory only, zero polling)."""
 
-    def __init__(self, auto_copy: bool = False) -> None:
+    def __init__(self, auto_copy_override: bool | None = None) -> None:
         if not HAS_GI or Gio is None or GLib is None:
             raise RuntimeError("PyGObject (gi.repository.Gio / GLib) is not installed.")
-        self.auto_copy = auto_copy
+        self.auto_copy_override = auto_copy_override
+        self.config = load_continuity_config()
+        self.auto_copy = self._effective_auto_copy()
+
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.loop = GLib.MainLoop()
-        # Maps notification_id -> (otp_digits, expires_monotonic)
-        self.pending_otps: dict[int, tuple[str, float]] = {}
-        # Deduplicate repeated D-Bus signals using salted/plain SHA-256 digests only
-        self.recent_hashes: deque[tuple[str, float]] = deque(maxlen=64)
-        self._sub_ids: list[int] = []
 
-    def _purge_expired(self) -> bool:
-        now = time.monotonic()
-        expired = [nid for nid, (_, exp) in self.pending_otps.items() if exp <= now]
-        for nid in expired:
-            self.pending_otps.pop(nid, None)
-        if expired:
-            log_metric("otp_expired", purged=len(expired))
+        # RAM-only stores (strictly volatile, zero disk persistence)
+        self.nonce_store: dict[str, dict[str, Any]] = {}
+        self.notif_to_nonce: dict[int, str] = {}
+        self.recent_hashes: deque[tuple[str, float]] = deque(maxlen=64)
+
+        self.active_clipboard_sha256: str = ""
+        self.active_clipboard_nonce: str = ""
+        self._clipboard_clear_src_id: int | None = None
+
+        self._sub_ids: list[int] = []
+        self._dbus_reg_id: int = 0
+        self._dbus_owner_id: int = 0
+        self._conf_monitor: Any = None
+        self._dir_monitor: Any = None
+
+    def _effective_auto_copy(self) -> bool:
+        if self.auto_copy_override is not None:
+            return bool(self.auto_copy_override)
+        return bool(self.config.get("auto_copy_otp", True))
+
+    def _auto_clear_seconds(self) -> int:
+        return int(self.config.get("auto_clear_otp_seconds", DEFAULT_AUTO_CLEAR_SECONDS))
+
+    def _is_paused(self) -> bool:
+        return bool(self.config.get("pause_continuity", False))
+
+    def _cancel_clipboard_timer(self) -> None:
+        if self._clipboard_clear_src_id is not None:
+            try:
+                GLib.source_remove(self._clipboard_clear_src_id)
+            except Exception:
+                pass
+            self._clipboard_clear_src_id = None
+
+    def _clear_nonce_entry(self, nonce: str) -> bool:
+        entry = self.nonce_store.pop(nonce, None)
+        if not entry:
+            return False
+        src_id = entry.get("expiry_src_id")
+        if src_id is not None:
+            try:
+                GLib.source_remove(src_id)
+            except Exception:
+                pass
+        notif_id = entry.get("notif_id")
+        if notif_id is not None:
+            self.notif_to_nonce.pop(notif_id, None)
+        entry["otp"] = ""
         return True
+
+    def _clear_all_nonces(self) -> None:
+        for nonce in list(self.nonce_store.keys()):
+            self._clear_nonce_entry(nonce)
+        self.notif_to_nonce.clear()
+
+    def _on_nonce_expired(self, nonce: str) -> bool:
+        entry = self.nonce_store.get(nonce)
+        if entry:
+            entry["expiry_src_id"] = None
+            if self._clear_nonce_entry(nonce):
+                log_metric("otp_expired", purged=1)
+        return False
+
+    def _reload_config(self, reason: str = "monitor") -> bool:
+        prev_paused = self._is_paused()
+        self.config = load_continuity_config()
+        self.auto_copy = self._effective_auto_copy()
+        if self._is_paused() and not prev_paused:
+            self._clear_all_nonces()
+        log_metric(
+            "continuity_config_reloaded",
+            reason=reason,
+            auto_copy=str(self.auto_copy).lower(),
+            auto_clear_s=self._auto_clear_seconds(),
+            paused=str(self._is_paused()).lower(),
+        )
+        self._emit_otp_event(
+            event="config_reloaded",
+            sender="Continuity",
+            masked_otp="",
+            auto_copied=False,
+            auto_clear_seconds=self._auto_clear_seconds(),
+            nonce="",
+            ttl_ms=0,
+        )
+        return True
+
+    def _setup_config_monitors(self) -> None:
+        user_conf = _resolve_user_continuity_conf()
+        user_dir = os.path.dirname(user_conf)
+        cfg_root = _resolve_config_dir()
+
+        def _attach_file_monitor() -> None:
+            if self._conf_monitor is not None:
+                return
+            try:
+                mon = Gio.File.new_for_path(user_conf).monitor_file(Gio.FileMonitorFlags.NONE, None)
+                mon.connect("changed", lambda _m, _f, _of, _ev: self._reload_config("file_monitor"))
+                self._conf_monitor = mon
+            except Exception:
+                self._conf_monitor = None
+
+        if os.path.isdir(user_dir):
+            _attach_file_monitor()
+        elif os.path.isdir(cfg_root):
+            try:
+                dmon = Gio.File.new_for_path(cfg_root).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+
+                def _on_dir_changed(_m: Any, f: Any, _of: Any, _ev: Any) -> None:
+                    if os.path.isdir(user_dir):
+                        _attach_file_monitor()
+                        if os.path.isfile(user_conf):
+                            self._reload_config("dir_monitor")
+
+                dmon.connect("changed", _on_dir_changed)
+                self._dir_monitor = dmon
+            except Exception:
+                self._dir_monitor = None
 
     def _is_duplicate(self, otp: str) -> bool:
         now = time.monotonic()
@@ -286,6 +390,199 @@ class OtpWatchDaemon:
                 return True
         self.recent_hashes.append((digest, now))
         return False
+
+    def _emit_otp_event(
+        self,
+        *,
+        event: str,
+        sender: str,
+        masked_otp: str,
+        auto_copied: bool,
+        auto_clear_seconds: int,
+        nonce: str,
+        ttl_ms: int,
+    ) -> None:
+        """Emit non-sensitive OTP metadata over org.kushagra.OtpBridge signal."""
+        payload = {
+            "event": event,
+            "sender": sender,
+            "masked_otp": masked_otp,
+            "auto_copied": bool(auto_copied),
+            "auto_clear_seconds": int(auto_clear_seconds),
+            "nonce": nonce,
+            "ttl_ms": int(ttl_ms),
+        }
+        try:
+            self.bus.emit_signal(
+                None,
+                OTP_BRIDGE_PATH,
+                OTP_BRIDGE_IFACE,
+                "OtpEvent",
+                GLib.Variant("(s)", (json.dumps(payload, separators=(",", ":")),)),
+            )
+        except Exception:
+            pass
+
+    def _schedule_clipboard_wipe(self, sha256_hex: str, nonce: str) -> None:
+        self._cancel_clipboard_timer()
+        self.active_clipboard_sha256 = sha256_hex
+        self.active_clipboard_nonce = nonce
+        clear_secs = self._auto_clear_seconds()
+        if clear_secs > 0:
+            self._clipboard_clear_src_id = GLib.timeout_add_seconds(
+                clear_secs,
+                self._on_clipboard_timeout,
+                (sha256_hex, nonce),
+            )
+
+    def _on_clipboard_timeout(self, tag: tuple[str, str]) -> bool:
+        self._clipboard_clear_src_id = None
+        expected_sha, nonce = tag
+        if not hmac.compare_digest(self.active_clipboard_sha256, expected_sha):
+            return False
+        cleared, status = clear_clipboard_if_sha256_matches(expected_sha)
+        self.active_clipboard_sha256 = ""
+        self.active_clipboard_nonce = ""
+        if cleared:
+            log_metric("otp_clipboard_cleared", mode="auto_60s")
+            self._emit_otp_event(
+                event="otp_cleared",
+                sender="Clipboard",
+                masked_otp="",
+                auto_copied=False,
+                auto_clear_seconds=0,
+                nonce=nonce,
+                ttl_ms=0,
+            )
+        else:
+            log_metric("otp_clipboard_preserved", reason=status)
+        return False
+
+    def _perform_clear_clipboard_now(self) -> tuple[bool, str]:
+        self._cancel_clipboard_timer()
+        expected_sha = self.active_clipboard_sha256
+        nonce = self.active_clipboard_nonce
+        self.active_clipboard_sha256 = ""
+        self.active_clipboard_nonce = ""
+        if not expected_sha:
+            return True, "already_cleared"
+        cleared, status = clear_clipboard_if_sha256_matches(expected_sha)
+        if cleared:
+            log_metric("otp_clipboard_cleared", mode="manual")
+            self._emit_otp_event(
+                event="otp_cleared",
+                sender="Clipboard",
+                masked_otp="",
+                auto_copied=False,
+                auto_clear_seconds=0,
+                nonce=nonce,
+                ttl_ms=0,
+            )
+        else:
+            log_metric("otp_clipboard_preserved", reason=status)
+        return cleared, status
+
+    def _perform_copy_nonce(self, nonce: str, mode: str = "bridge") -> tuple[bool, str]:
+        entry = self.nonce_store.get(nonce)
+        if not entry or time.monotonic() > float(entry["expires_at"]):
+            self._clear_nonce_entry(nonce)
+            return False, "nonce_expired_or_unknown"
+        otp = str(entry["otp"])
+        ok, status = copy_via_wl_copy(otp)
+        if ok:
+            entry["auto_copied"] = True
+            self._schedule_clipboard_wipe(str(entry["sha256"]), nonce)
+            log_metric("otp_copied", mode=mode, len=len(otp))
+            self._emit_otp_event(
+                event="otp_copied",
+                sender=str(entry["sender"]),
+                masked_otp=str(entry["masked_otp"]),
+                auto_copied=True,
+                auto_clear_seconds=self._auto_clear_seconds(),
+                nonce=nonce,
+                ttl_ms=PILL_TTL_MS,
+            )
+        else:
+            log_metric("otp_copy_failed", mode=mode, reason=status)
+        return ok, status
+
+    def _on_dbus_method_call(
+        self,
+        _conn: Any,
+        _sender: str,
+        _object_path: str,
+        _interface_name: str,
+        method_name: str,
+        parameters: Any,
+        invocation: Any,
+    ) -> None:
+        try:
+            if method_name == "CopyNonce":
+                nonce = str(parameters.unpack()[0])
+                ok, status = self._perform_copy_nonce(nonce, mode="bridge")
+                invocation.return_value(GLib.Variant("(bs)", (bool(ok), str(status))))
+                return
+
+            if method_name == "DismissNonce":
+                nonce = str(parameters.unpack()[0])
+                removed = self._clear_nonce_entry(nonce)
+                if removed:
+                    log_metric("otp_dismissed", mode="bridge")
+                    self._emit_otp_event(
+                        event="otp_dismissed",
+                        sender="",
+                        masked_otp="",
+                        auto_copied=False,
+                        auto_clear_seconds=0,
+                        nonce=nonce,
+                        ttl_ms=0,
+                    )
+                invocation.return_value(GLib.Variant("(b)", (bool(removed),)))
+                return
+
+            if method_name == "RevealNonce":
+                nonce = str(parameters.unpack()[0])
+                if self._is_paused():
+                    invocation.return_value(GLib.Variant("(bs)", (False, "")))
+                    return
+                entry = self.nonce_store.get(nonce)
+                if not entry or time.monotonic() > float(entry["expires_at"]):
+                    self._clear_nonce_entry(nonce)
+                    invocation.return_value(GLib.Variant("(bs)", (False, "")))
+                    return
+                # Return OTP strictly over session D-Bus to in-session caller without logging.
+                invocation.return_value(GLib.Variant("(bs)", (True, str(entry["otp"]))))
+                return
+
+            if method_name == "ClearClipboardNow":
+                ok, status = self._perform_clear_clipboard_now()
+                invocation.return_value(GLib.Variant("(bs)", (bool(ok), str(status))))
+                return
+
+            if method_name == "ReloadConfig":
+                ok = self._reload_config("dbus")
+                invocation.return_value(GLib.Variant("(b)", (bool(ok),)))
+                return
+
+            if method_name == "GetConfig":
+                cfg_map = {
+                    "auto_copy_otp": GLib.Variant("b", self._effective_auto_copy()),
+                    "auto_clear_otp_seconds": GLib.Variant("i", self._auto_clear_seconds()),
+                    "clipboard_sync": GLib.Variant("b", bool(self.config.get("clipboard_sync", False))),
+                    "pause_continuity": GLib.Variant("b", self._is_paused()),
+                }
+                invocation.return_value(GLib.Variant("(a{sv})", (cfg_map,)))
+                return
+
+            invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.UnknownMethod",
+                f"Unknown method: {method_name}",
+            )
+        except Exception as exc:
+            invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.Failed",
+                type(exc).__name__,
+            )
 
     def _fetch_notification_payload(self, sender: str, notif_dir_path: str, public_id: str) -> tuple[str, str]:
         """Fetch notification appName/title/text from KDE Connect D-Bus object."""
@@ -317,14 +614,14 @@ class OtpWatchDaemon:
                 continue
         return "", ""
 
-    def _send_plasma_notification(self, otp: str, source_label: str, auto_copied: bool) -> int | None:
+    def _send_plasma_notification(self, digits: int, source_label: str, auto_copied: bool) -> int | None:
         """Send transient Plasma notification with 1-click Copy OTP action."""
-        digits = len(otp)
         if auto_copied:
+            clear_secs = self._auto_clear_seconds()
             summary = f"OTP Copied ({digits} digits)"
             body = (
                 f"Detected from {source_label} and copied to clipboard "
-                "(in-memory only, zero disk logs)."
+                + (f"(auto-clears in {clear_secs}s; zero disk logs)." if clear_secs > 0 else "(in-memory only; zero disk logs).")
             )
             actions: list[str] = []
         else:
@@ -370,30 +667,61 @@ class OtpWatchDaemon:
             return None
 
     def _handle_detected_text(self, text: str, source_tag: str, source_label: str) -> None:
-        self._purge_expired()
-        otp = extract_otp(text)
-        if not otp:
+        if self._is_paused():
             return
+
+        parsed = parse_otp(text)
+        if not parsed:
+            return
+        otp = parsed.otp
         if self._is_duplicate(otp):
             return
 
-        log_metric("otp_detected", source=source_tag, len=len(otp))
+        log_metric("otp_detected", source=source_tag, len=parsed.digits)
 
+        while len(self.nonce_store) >= MAX_PENDING_NONCES:
+            oldest_nonce = next(iter(self.nonce_store))
+            self._clear_nonce_entry(oldest_nonce)
+
+        nonce = secrets.token_urlsafe(12)
+        sha256_hex = hashlib.sha256(otp.encode("utf-8")).hexdigest()
+        ttl_s = max(NONCE_TTL_SECONDS, float(self._auto_clear_seconds() or NONCE_TTL_SECONDS))
+
+        auto_copied = False
         if self.auto_copy:
             ok, reason = copy_via_wl_copy(otp)
+            auto_copied = ok
             if ok:
-                log_metric("otp_copied", mode="auto", len=len(otp))
+                log_metric("otp_copied", mode="auto", len=parsed.digits)
+                self._schedule_clipboard_wipe(sha256_hex, nonce)
             else:
                 log_metric("otp_copy_failed", mode="auto", reason=reason)
-            self._send_plasma_notification(otp, source_label, auto_copied=ok)
-            return
 
-        notif_id = self._send_plasma_notification(otp, source_label, auto_copied=False)
+        notif_id = self._send_plasma_notification(parsed.digits, source_label, auto_copied=auto_copied)
+        expiry_src_id = GLib.timeout_add_seconds(int(ttl_s), self._on_nonce_expired, nonce)
+
+        self.nonce_store[nonce] = {
+            "otp": otp,
+            "sha256": sha256_hex,
+            "masked_otp": parsed.masked_otp,
+            "sender": source_label,
+            "auto_copied": auto_copied,
+            "expires_at": time.monotonic() + ttl_s,
+            "expiry_src_id": expiry_src_id,
+            "notif_id": notif_id,
+        }
         if notif_id is not None:
-            while len(self.pending_otps) >= MAX_PENDING_OTPS:
-                oldest_id = next(iter(self.pending_otps))
-                self.pending_otps.pop(oldest_id, None)
-            self.pending_otps[notif_id] = (otp, time.monotonic() + OTP_TTL_SECONDS)
+            self.notif_to_nonce[notif_id] = nonce
+
+        self._emit_otp_event(
+            event="otp_detected",
+            sender=source_label,
+            masked_otp=parsed.masked_otp,
+            auto_copied=auto_copied,
+            auto_clear_seconds=self._auto_clear_seconds(),
+            nonce=nonce,
+            ttl_ms=PILL_TTL_MS,
+        )
 
     def _on_kdeconnect_notification(
         self,
@@ -405,6 +733,8 @@ class OtpWatchDaemon:
         parameters: Any,
         _user_data: Any,
     ) -> None:
+        if self._is_paused():
+            return
         try:
             args = parameters.unpack()
             if not args or not isinstance(args[0], str):
@@ -432,6 +762,8 @@ class OtpWatchDaemon:
         parameters: Any,
         _user_data: Any,
     ) -> None:
+        if self._is_paused():
+            return
         try:
             unpacked = parameters.unpack()
             if not unpacked:
@@ -473,17 +805,10 @@ class OtpWatchDaemon:
             notif_id, action_key = parameters.unpack()
             if action_key != "copy_otp":
                 return
-            entry = self.pending_otps.pop(int(notif_id), None)
-            if not entry:
+            nonce = self.notif_to_nonce.get(int(notif_id))
+            if not nonce:
                 return
-            otp, expires_at = entry
-            if time.monotonic() > expires_at:
-                return
-            ok, reason = copy_via_wl_copy(otp)
-            if ok:
-                log_metric("otp_copied", mode="click", len=len(otp))
-            else:
-                log_metric("otp_copy_failed", mode="click", reason=reason)
+            self._perform_copy_nonce(nonce, mode="click")
         except Exception:
             return
 
@@ -499,11 +824,27 @@ class OtpWatchDaemon:
     ) -> None:
         try:
             notif_id, _reason = parameters.unpack()
-            self.pending_otps.pop(int(notif_id), None)
+            self.notif_to_nonce.pop(int(notif_id), None)
         except Exception:
             return
 
     def run(self) -> int:
+        node_info = Gio.DBusNodeInfo.new_for_xml(OTP_BRIDGE_INTROSPECTION_XML)
+        self._dbus_reg_id = self.bus.register_object(
+            OTP_BRIDGE_PATH,
+            node_info.interfaces[0],
+            self._on_dbus_method_call,
+            None,
+            None,
+        )
+        self._dbus_owner_id = Gio.bus_own_name_on_connection(
+            self.bus,
+            OTP_BRIDGE_BUS,
+            Gio.BusNameOwnerFlags.REPLACE | Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT,
+            None,
+            None,
+        )
+
         for member in ("notificationPosted", "notificationUpdated"):
             self._sub_ids.append(
                 self.bus.signal_subscribe(
@@ -557,35 +898,68 @@ class OtpWatchDaemon:
             )
         )
 
-        GLib.timeout_add_seconds(30, self._purge_expired)
+        self._setup_config_monitors()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGHUP, lambda *_a: self._reload_config("sighup"))
 
         def handle_stop(*_args: Any) -> bool:
-            self.pending_otps.clear()
+            self._cancel_clipboard_timer()
+            self._clear_all_nonces()
             self.recent_hashes.clear()
+            self.active_clipboard_sha256 = ""
+            self.active_clipboard_nonce = ""
             self.loop.quit()
             return False
 
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, handle_stop)
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, handle_stop)
 
-        log_metric("otp_watch_started", auto_copy=str(self.auto_copy).lower(), disk_logs=0)
+        log_metric(
+            "otp_watch_started",
+            auto_copy=str(self.auto_copy).lower(),
+            auto_clear_s=self._auto_clear_seconds(),
+            paused=str(self._is_paused()).lower(),
+            disk_logs=0,
+        )
         try:
             self.loop.run()
         finally:
+            self._cancel_clipboard_timer()
+            self._clear_all_nonces()
+            self.recent_hashes.clear()
+            if self._conf_monitor is not None:
+                try:
+                    self._conf_monitor.cancel()
+                except Exception:
+                    pass
+            if self._dir_monitor is not None:
+                try:
+                    self._dir_monitor.cancel()
+                except Exception:
+                    pass
             for sid in self._sub_ids:
                 self.bus.signal_unsubscribe(sid)
-            self.pending_otps.clear()
-            self.recent_hashes.clear()
+            if self._dbus_owner_id:
+                try:
+                    Gio.bus_unown_name(self._dbus_owner_id)
+                except Exception:
+                    pass
+            if self._dbus_reg_id:
+                try:
+                    self.bus.unregister_object(self._dbus_reg_id)
+                except Exception:
+                    pass
         return 0
 
 
 def probe_runtime() -> dict[str, Any]:
     """Perform read-only runtime probe for --check / --self-test."""
     wl_copy_path = shutil.which("wl-copy")
+    wl_paste_path = shutil.which("wl-paste")
     kdeconnect_cli_path = shutil.which("kdeconnect-cli")
     dbus_session_ok = False
     kdeconnect_bus_active = False
     notifications_bus_active = False
+    otp_bridge_bus_active = False
 
     if HAS_GI and Gio is not None and GLib is not None:
         try:
@@ -605,19 +979,24 @@ def probe_runtime() -> dict[str, Any]:
             names = set(names_res.unpack()[0])
             kdeconnect_bus_active = KDECONNECT_BUS in names
             notifications_bus_active = FD_NOTIF_BUS in names
+            otp_bridge_bus_active = OTP_BRIDGE_BUS in names
         except Exception:
             dbus_session_ok = False
 
+    cfg = load_continuity_config()
     return {
         "ok": True,
         "pygobject_available": HAS_GI,
         "wl_copy_available": bool(wl_copy_path),
         "wl_copy_path": wl_copy_path,
+        "wl_paste_available": bool(wl_paste_path),
         "kdeconnect_cli_available": bool(kdeconnect_cli_path),
         "dbus_session_available": dbus_session_ok,
         "kdeconnect_bus_active": kdeconnect_bus_active,
         "notifications_bus_active": notifications_bus_active,
+        "otp_bridge_bus_active": otp_bridge_bus_active,
         "wayland_display_present": bool(os.environ.get("WAYLAND_DISPLAY")),
+        "continuity_config": cfg,
         "zero_disk_writes": True,
         "disk_logs": 0,
         "sqlite_enabled": False,
@@ -633,8 +1012,10 @@ def run_check(json_output: bool) -> int:
         print("=== Kushagra OTP Watch Check ===")
         print(f"PyGObject (Gio/GLib) : {'PASS' if info['pygobject_available'] else 'FAIL'}")
         print(f"wl-copy              : {'PASS' if info['wl_copy_available'] else 'WARN (not in PATH)'}")
+        print(f"wl-paste             : {'PASS' if info['wl_paste_available'] else 'WARN (not in PATH)'}")
         print(f"Session D-Bus        : {'PASS' if info['dbus_session_available'] else 'INFO (no active session bus)'}")
         print(f"KDE Connect on D-Bus : {info['kdeconnect_bus_active']}")
+        print(f"OtpBridge on D-Bus   : {info['otp_bridge_bus_active']}")
         print(f"Notifications D-Bus  : {info['notifications_bus_active']}")
         print("Privacy Invariant    : PASS (strictly in-memory only; disk_logs=0; sqlite=false)")
     return 0 if info["pygobject_available"] else 1
@@ -652,6 +1033,7 @@ def run_self_test(
     matched = otp is not None
     digits = len(otp) if otp is not None else 0
     redacted = "*" * digits if matched else ""
+    masked_dot = mask_otp(otp) if otp is not None else ""
 
     hash_match: bool | None = None
     if verify_hash is not None:
@@ -681,6 +1063,7 @@ def run_self_test(
         "matched": matched,
         "digits": digits,
         "redacted": redacted,
+        "masked_otp": masked_dot,
         "zero_disk_writes": True,
         "disk_logs": 0,
         "wl_copy_available": runtime["wl_copy_available"],
@@ -706,7 +1089,7 @@ def run_self_test(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kushagra-otp-watch",
-        description="Kushagra OS strictly in-memory KDE Connect OTP watcher (zero disk logs).",
+        description="Kushagra OS strictly in-memory KDE Connect OTP watcher & bridge (zero disk logs).",
     )
     parser.add_argument(
         "--check",
@@ -728,10 +1111,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --self-test, also test copying extracted OTP via wl-copy stdin pipe.",
     )
-    parser.add_argument(
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--auto-copy",
         action="store_true",
-        help="Opt-in: copy detected OTP immediately via wl-copy (default waits for 1-click Copy OTP).",
+        help="Force immediate copy of detected OTP via wl-copy (overrides continuity.conf).",
+    )
+    group.add_argument(
+        "--no-auto-copy",
+        action="store_true",
+        help="Wait for 1-click Copy OTP instead of auto-copying (overrides continuity.conf).",
     )
     parser.add_argument(
         "--json",
@@ -765,8 +1154,14 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write("ERROR: python3-gobject (gi.repository.Gio/GLib) is required for daemon mode.\n")
         return 1
 
+    auto_copy_override: bool | None = None
+    if args.auto_copy:
+        auto_copy_override = True
+    elif args.no_auto_copy:
+        auto_copy_override = False
+
     try:
-        daemon = OtpWatchDaemon(auto_copy=args.auto_copy)
+        daemon = OtpWatchDaemon(auto_copy_override=auto_copy_override)
         return daemon.run()
     except Exception as exc:
         sys.stderr.write(f"ERROR: Failed to start kushagra-otp-watch D-Bus listener: {type(exc).__name__}\n")

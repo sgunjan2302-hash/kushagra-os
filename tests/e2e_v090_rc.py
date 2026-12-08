@@ -655,7 +655,7 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.2.0")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.3.0")
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHUD/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-FloatingDock/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-DockedBar/settings.json").is_file())
@@ -739,9 +739,12 @@ class V090OfflineUnitTests(unittest.TestCase):
 
             r_upg = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_upg.returncode, 0, r_upg.stderr + r_upg.stdout)
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.2.0")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.3.0")
             state_upg = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
             self.assertEqual(state_upg["wallpaper"], "spatial")
+            healed_ksc = (cfg / "kglobalshortcutsrc").read_text(encoding="utf-8")
+            self.assertIn("Alt+Space", healed_ksc)
+            self.assertIn("[services][org.kde.krunner.desktop]\n_launch=Search", healed_ksc)
 
             # 5) Simulate v1.2.1 -> v1.2.2 upgrade when ux-version is ALREADY 1.2.0:
             #    stale deleted Orionids/Next wallpaper paths in desktop-appletsrc and kscreenlockerrc
@@ -773,7 +776,7 @@ class V090OfflineUnitTests(unittest.TestCase):
                 "Image=/usr/share/wallpapers/Next/contents/images/1920x1080.png\n",
                 encoding="utf-8",
             )
-            (kcfg_dir / "ux-version").write_text("1.2.0\n", encoding="utf-8")
+            (kcfg_dir / "ux-version").write_text("1.3.0\n", encoding="utf-8")
             (kcfg_dir / "ui-appearance.conf").write_text("[Appearance]\nUiMode=mac-glass\nWallpaper=spatial\nMicaTheme=dark\nGlassTint=tinted\n", encoding="utf-8")
 
             r_wp = subprocess.run([migrate_bin, "--pre-shell"], env=env_wp, capture_output=True, text=True, check=False)
@@ -788,7 +791,7 @@ class V090OfflineUnitTests(unittest.TestCase):
 
         apply_txt = (LIBEXEC_DIR / "kushagra-apply-user-layout").read_text(encoding="utf-8")
         self.assertIn("--mica light --tint tinted --wallpaper spatial --seed-desktop", apply_txt)
-        self.assertIn("1.2.0", apply_txt)
+        self.assertIn("1.3.0", apply_txt)
 
         desktop_icons = {}
         for name in ("kushagra-control-center.desktop", "k-ai-drawer.desktop", "k-ai-followalong.desktop", "k-ai-ocr.desktop"):

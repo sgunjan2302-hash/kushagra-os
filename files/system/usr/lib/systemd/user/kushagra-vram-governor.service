@@ -1,0 +1,17 @@
+[Unit]
+Description=Kushagra OS Automatic 3-Tier GPU/VRAM Glass Governor
+ConditionUser=!kushagra-oobe
+ConditionKernelCommandLine=!rd.live.image
+PartOf=graphical-session.target
+After=plasma-kwin_wayland.service kushagra-glass-guard.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/kushagra-glass-toggle --watch-ai
+Restart=on-failure
+RestartSec=3s
+Slice=background.slice
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=graphical-session.target

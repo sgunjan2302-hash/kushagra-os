@@ -34,18 +34,72 @@ PlasmoidItem {
 
     property real clickBounce: 0
     property string searchQuery: ""
+    property string hudMode: "hud" // "hud" (Super Command HUD) | "apps" (G2 App Grid)
+    property bool ragFilterEnabled: false
+    property bool portalReducedMotion: false
+    readonly property bool reducedMotion: portalReducedMotion || (Kirigami.Units.longDuration <= 1)
     property var categories: []
     property int selectedCatIdx: 0
     property var filteredApps: []
+    property var hudResults: []
+    property var hudMath: null
+    property string hudHint: ""
+    property string hudStatusToast: ""
+    property int selectedHudIdx: 0
     property int cmdSeq: 0
+    property int hudSeq: 0
 
     P5Support.DataSource {
         id: execSource
         engine: "executable"
         connectedSources: []
         onNewData: function (source, data) {
+            if (source.indexOf("# motionprobe=") !== -1) {
+                const out = String(data["stdout"] || "").trim().toLowerCase();
+                root.portalReducedMotion = (out === "false");
+            }
             disconnectSource(source);
         }
+    }
+
+    P5Support.DataSource {
+        id: hudSource
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (source, data) {
+            const rawOut = String(data["stdout"] || "").trim();
+            disconnectSource(source);
+            if (source.indexOf("# hudseq=" + root.hudSeq) === -1) {
+                return;
+            }
+            if (!rawOut) return;
+            try {
+                const payload = JSON.parse(rawOut);
+                root.hudMath = payload.math || null;
+                root.hudResults = Array.isArray(payload.results) ? payload.results : [];
+                root.hudHint = String(payload.hint || "");
+                root.selectedHudIdx = 0;
+                if (typeof hudList !== "undefined" && hudList) {
+                    hudList.currentIndex = 0;
+                    hudList.positionViewAtBeginning();
+                }
+            } catch (_e) {
+            }
+        }
+    }
+
+    Timer {
+        id: ragDebounceTimer
+        interval: 210
+        repeat: false
+        onTriggered: root.executeHudQuery(true)
+    }
+
+    Timer {
+        id: statusToastTimer
+        interval: 1600
+        repeat: false
+        onTriggered: root.hudStatusToast = ""
     }
 
     function shellQuote(s) {
@@ -55,6 +109,142 @@ PlasmoidItem {
     function runDetached(cmd) {
         root.cmdSeq = (root.cmdSeq + 1) % 100000;
         execSource.connectSource("nohup " + cmd + " >/dev/null 2>&1 & # kseq=" + root.cmdSeq);
+    }
+
+    function copyToWaylandClipboard(valStr) {
+        const clean = String(valStr || "");
+        if (!clean) return;
+        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+        execSource.connectSource(
+            "printf '%s' " + root.shellQuote(clean) + " | /usr/bin/wl-copy >/dev/null 2>&1 # clip=" + root.cmdSeq
+        );
+        root.hudStatusToast = "Copied: " + clean;
+        statusToastTimer.restart();
+    }
+
+    function probeMotionSetting() {
+        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+        execSource.connectSource(
+            "sh -c 'gsettings get org.gnome.desktop.interface enable-animations 2>/dev/null || echo true' # motionprobe=" + root.cmdSeq
+        );
+    }
+
+    function isRagQuery(raw) {
+        const s = String(raw || "").trimStart();
+        return root.ragFilterEnabled || s.startsWith("?");
+    }
+
+    function cleanRagQuery(raw) {
+        const s = String(raw || "").trimStart();
+        if (s.startsWith("?")) return s.slice(1).trim();
+        return s.trim();
+    }
+
+    function scheduleHudQuery() {
+        const raw = String(root.searchQuery || "");
+        const trimmed = raw.trim();
+        if (trimmed.startsWith("@ai")) {
+            ragDebounceTimer.stop();
+            root.hudMath = null;
+            const promptPart = trimmed.slice(3).trim();
+            root.hudHint = promptPart.length > 0
+                ? "Press Enter to ask AI साथी (loads only on submit)"
+                : "Type your prompt after @ai and press Enter";
+            root.hudResults = [{
+                id: "ai:handoff",
+                kind: "ai",
+                title: promptPart.length > 0 ? ("Ask AI साथी: " + promptPart) : "Ask AI साथी",
+                subtitle: "Launches local K-AI assistant drawer (0 MB idle until opened)",
+                icon: "k-ai-assistant",
+                prompt: promptPart,
+            }];
+            root.selectedHudIdx = 0;
+            return;
+        }
+        if (root.isRagQuery(raw)) {
+            const rq = root.cleanRagQuery(raw);
+            if (rq.length === 0) {
+                ragDebounceTimer.stop();
+                root.hudMath = null;
+                root.hudResults = [];
+                root.hudHint = "Files (Offline RAG): type keywords after '?' to search local documents on demand";
+                return;
+            }
+            root.hudHint = "Searching offline documents via k-ai-ragd...";
+            ragDebounceTimer.restart();
+            return;
+        }
+        ragDebounceTimer.stop();
+        root.executeHudQuery(false);
+    }
+
+    function executeHudQuery(explicitRag) {
+        const raw = String(root.searchQuery || "");
+        if (explicitRag) {
+            const rq = root.cleanRagQuery(raw);
+            if (rq.length === 0) return;
+            root.hudSeq = (root.hudSeq + 1) % 100000;
+            hudSource.connectSource(
+                "/usr/libexec/kushagra-hud-cli --mode rag --top-k 10 --query " + root.shellQuote(rq) + " --json # hudseq=" + root.hudSeq
+            );
+            return;
+        }
+        root.hudSeq = (root.hudSeq + 1) % 100000;
+        hudSource.connectSource(
+            "/usr/libexec/kushagra-hud-cli --mode search --top-k 12 --query " + root.shellQuote(raw) + " --json # hudseq=" + root.hudSeq
+        );
+    }
+
+    function activateHudItem(item) {
+        if (!item) return;
+        if (item.kind === "ai") {
+            root.submitKaiPrompt(item.prompt || root.searchQuery.replace(/^@ai\s*/i, ""));
+            return;
+        }
+        if (item.kind === "rag_file" && item.path) {
+            launchpadPopup.visible = false;
+            root.runDetached("/usr/bin/xdg-open " + root.shellQuote(item.path));
+            return;
+        }
+        if (item.kind === "action" && item.action_id) {
+            launchpadPopup.visible = false;
+            root.runDetached("/usr/libexec/kushagra-hud-cli --action " + root.shellQuote(item.action_id) + " --json");
+            return;
+        }
+        if (item.exec_cmd) {
+            launchpadPopup.visible = false;
+            root.runDetached("sh -c " + root.shellQuote(item.exec_cmd));
+        }
+    }
+
+    function handleReturnPressed() {
+        if (root.hudMode === "apps") {
+            if (root.filteredApps.length > 0) {
+                root.launchEntry(root.filteredApps[0]);
+            } else if (root.searchQuery.trim().length > 0) {
+                root.triggerKRunner(root.searchQuery);
+            }
+            return;
+        }
+        if (root.hudMath && root.hudMath.value && root.hudResults.length === 0) {
+            root.copyToWaylandClipboard(root.hudMath.value);
+            return;
+        }
+        if (root.hudMath && root.hudMath.value && (
+            /^[0-9\s.+\-*/()%]+(?:gst)?$/i.test(root.searchQuery.trim())
+            || /\bto\b/i.test(root.searchQuery.trim())
+        )) {
+            root.copyToWaylandClipboard(root.hudMath.value);
+            return;
+        }
+        if (root.hudResults.length > 0) {
+            const idx = Math.max(0, Math.min(root.selectedHudIdx, root.hudResults.length - 1));
+            root.activateHudItem(root.hudResults[idx]);
+        } else if (root.hudMath && root.hudMath.value) {
+            root.copyToWaylandClipboard(root.hudMath.value);
+        } else if (root.searchQuery.trim().length > 0) {
+            root.triggerKRunner(root.searchQuery);
+        }
     }
 
     function triggerKRunner(queryText) {
@@ -143,9 +333,14 @@ PlasmoidItem {
         if (!launchpadPopup.visible) {
             root.searchQuery = "";
             root.selectedCatIdx = 0;
+            root.hudMode = "hud";
+            root.ragFilterEnabled = false;
+            root.selectedHudIdx = 0;
             searchInput.text = "";
             kaiPromptInput.text = "";
+            root.probeMotionSetting();
             root.rebuildCategories();
+            root.scheduleHudQuery();
             launchpadPopup.visible = true;
             launchpadPopup.requestActivate();
             Qt.callLater(function() {
@@ -230,7 +425,10 @@ PlasmoidItem {
                 anchors.fill: parent
                 color: root.pal.backdrop
                 opacity: launchpadPopup.openAnim ? 1.0 : 0.0
-                Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                Behavior on opacity {
+                    enabled: !root.reducedMotion
+                    NumberAnimation { duration: root.reducedMotion ? 0 : Tokens.MOTION.snappyMicroMs; easing.type: Easing.OutCubic }
+                }
 
                 MouseArea {
                     anchors.fill: parent
@@ -253,8 +451,19 @@ PlasmoidItem {
                 border.color: root.pal.popupBorder
                 scale: launchpadPopup.openAnim ? 1.0 : 0.96
                 opacity: launchpadPopup.openAnim ? 1.0 : 0.0
-                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-                Behavior on opacity { NumberAnimation { duration: 145; easing.type: Easing.OutCubic } }
+                Behavior on scale {
+                    enabled: !root.reducedMotion
+                    SpringAnimation {
+                        spring: Tokens.MOTION.tactileMorphSpring
+                        damping: Tokens.MOTION.tactileMorphDamping
+                        mass: 1.0
+                        epsilon: Tokens.MOTION.pixelEpsilon
+                    }
+                }
+                Behavior on opacity {
+                    enabled: !root.reducedMotion
+                    NumberAnimation { duration: root.reducedMotion ? 0 : Tokens.MOTION.snappyMicroMs; easing.type: Easing.OutCubic }
+                }
 
                 TapHandler {}
 
@@ -276,7 +485,7 @@ PlasmoidItem {
                         }
 
                         Text {
-                            text: "Spatial Launcher"
+                            text: root.hudMode === "hud" ? "Super Command HUD" : "Spatial Launcher"
                             color: root.pal.ink
                             font.family: "Inter"
                             font.pixelSize: 16
@@ -284,7 +493,9 @@ PlasmoidItem {
                         }
 
                         Text {
-                            text: root.filteredApps.length + " apps"
+                            text: root.hudMode === "hud"
+                                ? ("Alt+Space · " + root.hudResults.length + " results")
+                                : (root.filteredApps.length + " apps")
                             color: root.pal.inkMuted
                             font.family: "Inter"
                             font.pixelSize: 12
@@ -292,17 +503,111 @@ PlasmoidItem {
                             font.features: ({ "tnum": 1 })
                         }
 
+                        // Mode Toggle: Super Command HUD <-> G2 App Grid (also via Tab)
+                        MouseArea {
+                            id: modeToggleBtn
+                            Layout.preferredHeight: 28
+                            Layout.preferredWidth: Math.ceil(mtRow.implicitWidth) + 18
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Toggle between Super Command HUD and All Apps Grid (Tab)"
+                            onClicked: {
+                                root.hudMode = (root.hudMode === "hud") ? "apps" : "hud";
+                                searchInput.forceActiveFocus();
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Tokens.RADII.pill
+                                color: root.hudMode === "apps" ? root.pal.pillActiveBg : (modeToggleBtn.containsMouse ? root.pal.pillHover : root.pal.pillBg)
+                                border.width: 1
+                                border.color: root.hudMode === "apps" ? root.pal.pillActiveBorder : root.pal.pillBorder
+                            }
+
+                            RowLayout {
+                                id: mtRow
+                                anchors.centerIn: parent
+                                spacing: 5
+                                Kirigami.Icon {
+                                    Layout.preferredWidth: 13
+                                    Layout.preferredHeight: 13
+                                    source: root.hudMode === "apps" ? "system-search" : "view-grid"
+                                    isMask: true
+                                    color: root.hudMode === "apps" ? root.pal.accent : root.pal.ink
+                                }
+                                Text {
+                                    text: root.hudMode === "apps" ? "Command HUD" : "Apps Grid"
+                                    color: root.hudMode === "apps" ? root.pal.accent : root.pal.ink
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                }
+                            }
+                        }
+
+                        // On-Demand Offline RAG Files Toggle (? query)
+                        MouseArea {
+                            id: ragToggleBtn
+                            Layout.preferredHeight: 28
+                            Layout.preferredWidth: Math.ceil(rtRow.implicitWidth) + 16
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "Toggle Files Offline RAG search mode"
+                            onClicked: {
+                                root.hudMode = "hud";
+                                root.ragFilterEnabled = !root.ragFilterEnabled;
+                                root.scheduleHudQuery();
+                                searchInput.forceActiveFocus();
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: Tokens.RADII.pill
+                                color: (root.ragFilterEnabled || root.searchQuery.trim().startsWith("?"))
+                                    ? root.pal.pillActiveBg
+                                    : (ragToggleBtn.containsMouse ? root.pal.pillHover : root.pal.pillBg)
+                                border.width: 1
+                                border.color: (root.ragFilterEnabled || root.searchQuery.trim().startsWith("?"))
+                                    ? root.pal.pillActiveBorder
+                                    : root.pal.pillBorder
+                            }
+
+                            RowLayout {
+                                id: rtRow
+                                anchors.centerIn: parent
+                                spacing: 4
+                                Kirigami.Icon {
+                                    Layout.preferredWidth: 13
+                                    Layout.preferredHeight: 13
+                                    source: "document-open"
+                                    isMask: true
+                                    color: (root.ragFilterEnabled || root.searchQuery.trim().startsWith("?")) ? root.pal.accent : root.pal.ink
+                                }
+                                Text {
+                                    text: "Files (?)"
+                                    color: (root.ragFilterEnabled || root.searchQuery.trim().startsWith("?")) ? root.pal.accent : root.pal.ink
+                                    font.family: "Inter"
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                }
+                            }
+                        }
+
                         Item { Layout.fillWidth: true }
 
                         QQC2.TextField {
                             id: searchInput
-                            Layout.preferredWidth: 290
+                            Layout.preferredWidth: 300
                             Layout.preferredHeight: 34
                             leftPadding: 34
                             rightPadding: searchInput.text.length > 0 ? 34 : 14
                             verticalAlignment: TextInput.AlignVCenter
-                            placeholderText: "Search apps or run command..."
-                            Accessible.name: "Search applications and commands"
+                            placeholderText: root.ragFilterEnabled
+                                ? "Search offline files via k-ai-ragd..."
+                                : "Apps, 15000+18%, ? files, @ai..."
+                            Accessible.name: "Super Command HUD search input"
                             color: root.pal.ink
                             placeholderTextColor: root.pal.inkMuted
                             font.family: "Inter"
@@ -315,16 +620,29 @@ PlasmoidItem {
                             }
                             onTextChanged: {
                                 root.searchQuery = text;
-                                root.rebuildFilter();
-                            }
-                            Keys.onEscapePressed: launchpadPopup.visible = false
-                            Keys.onReturnPressed: {
-                                if (root.filteredApps.length > 0) {
-                                    root.launchEntry(root.filteredApps[0]);
-                                } else if (root.searchQuery.trim().length > 0) {
-                                    root.triggerKRunner(root.searchQuery);
+                                if (root.hudMode === "apps") {
+                                    root.rebuildFilter();
+                                } else {
+                                    root.scheduleHudQuery();
                                 }
                             }
+                            Keys.onEscapePressed: launchpadPopup.visible = false
+                            Keys.onTabPressed: {
+                                root.hudMode = (root.hudMode === "hud") ? "apps" : "hud";
+                                if (root.hudMode === "apps") root.rebuildFilter();
+                                else root.scheduleHudQuery();
+                            }
+                            Keys.onDownPressed: {
+                                if (root.hudMode === "hud" && root.hudResults.length > 0) {
+                                    root.selectedHudIdx = Math.min(root.hudResults.length - 1, root.selectedHudIdx + 1);
+                                }
+                            }
+                            Keys.onUpPressed: {
+                                if (root.hudMode === "hud" && root.hudResults.length > 0) {
+                                    root.selectedHudIdx = Math.max(0, root.selectedHudIdx - 1);
+                                }
+                            }
+                            Keys.onReturnPressed: root.handleReturnPressed()
 
                             Kirigami.Icon {
                                 anchors.verticalCenter: parent.verticalCenter
@@ -445,11 +763,11 @@ PlasmoidItem {
                         }
                     }
 
-                    // Category Filter Pills
+                    // Category Filter Pills (shown in Apps Grid mode)
                     Flickable {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 30
-                        visible: root.searchQuery.length === 0 && root.categories.length > 1
+                        visible: root.hudMode === "apps" && root.searchQuery.length === 0 && root.categories.length > 1
                         contentWidth: catRow.implicitWidth
                         contentHeight: 30
                         clip: true
@@ -506,12 +824,237 @@ PlasmoidItem {
                         color: root.pal.sep
                     }
 
-                    // Centered G2 Application Grid + Empty / KRunner / AI Fallback
+                    // Centered Super Command HUD List + G2 Application Grid (Switchable with Tab / Toggle)
                     Item {
                         id: gridWrap
                         Layout.fillWidth: true
                         Layout.fillHeight: true
 
+                        // SUPER COMMAND HUD VIEW
+                        ColumnLayout {
+                            anchors.fill: parent
+                            visible: root.hudMode === "hud"
+                            spacing: 10
+
+                            // Inline Safe AST Math / GST / Unit Conversion Card
+                            Rectangle {
+                                visible: root.hudMath !== null && Boolean(root.hudMath.value)
+                                Layout.fillWidth: true
+                                implicitHeight: mathCardRow.implicitHeight + 20
+                                radius: Tokens.RADII.lg
+                                color: root.pal.pillActiveBg
+                                border.width: 1
+                                border.color: root.pal.pillActiveBorder
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Copy calculation result"
+                                    onClicked: root.copyToWaylandClipboard(root.hudMath ? root.hudMath.value : "")
+                                }
+
+                                RowLayout {
+                                    id: mathCardRow
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 12
+
+                                    Kirigami.Icon {
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 28
+                                        source: "accessories-calculator"
+                                        isMask: true
+                                        color: root.pal.accent
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: root.hudMath ? String(root.hudMath.title || root.hudMath.value || "") : ""
+                                            color: root.pal.ink
+                                            font.family: "Inter"
+                                            font.pixelSize: 18
+                                            font.weight: Font.Bold
+                                            font.features: ({ "tnum": 1 })
+                                            elide: Text.ElideRight
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: root.hudMath ? String(root.hudMath.subtitle || "") : ""
+                                            color: root.pal.inkSecondary
+                                            font.family: "Inter"
+                                            font.pixelSize: 12
+                                            font.features: ({ "tnum": 1 })
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredHeight: 26
+                                        Layout.preferredWidth: Math.ceil(copyMathLbl.implicitWidth) + 18
+                                        radius: Tokens.RADII.sm
+                                        color: root.pal.accent
+
+                                        Text {
+                                            id: copyMathLbl
+                                            anchors.centerIn: parent
+                                            text: "Enter · Copy"
+                                            color: root.pal.onAccent
+                                            font.family: "Inter"
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Toast / Offline RAG status line
+                            RowLayout {
+                                visible: root.hudStatusToast.length > 0 || root.hudHint.length > 0
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: root.hudStatusToast.length > 0 ? root.hudStatusToast : root.hudHint
+                                    color: root.hudStatusToast.length > 0 ? root.pal.emerald : root.pal.inkMuted
+                                    font.family: "Inter"
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            // Unified Fuzzy Results List (Apps + Actions + Control Center + On-Demand RAG + @ai)
+                            ListView {
+                                id: hudList
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 4
+                                model: root.hudResults
+                                currentIndex: root.selectedHudIdx
+                                visible: root.hudResults.length > 0
+                                QQC2.ScrollBar.vertical: QQC2.ScrollBar { policy: QQC2.ScrollBar.AsNeeded }
+
+                                delegate: MouseArea {
+                                    id: hudRowBtn
+                                    required property int index
+                                    required property var modelData
+                                    readonly property bool isSelected: root.selectedHudIdx === index
+                                    width: hudList.width
+                                    height: 52
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: String(modelData.title || "")
+                                    onEntered: root.selectedHudIdx = index
+                                    onClicked: root.activateHudItem(modelData)
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: Tokens.RADII.md
+                                        color: hudRowBtn.isSelected
+                                            ? root.pal.pillActiveBg
+                                            : (hudRowBtn.containsMouse ? root.pal.cardHover : root.pal.cardBg)
+                                        border.width: 1
+                                        border.color: hudRowBtn.isSelected ? root.pal.pillActiveBorder : root.pal.cardBorder
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 12
+                                        anchors.rightMargin: 12
+                                        spacing: 12
+
+                                        Kirigami.Icon {
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                            source: String(modelData.icon || "application-x-executable")
+                                            fallback: "applications-system"
+                                            isMask: false
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(modelData.title || "")
+                                                color: root.pal.ink
+                                                font.family: "Inter"
+                                                font.pixelSize: 13
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                text: String(modelData.subtitle || "")
+                                                color: root.pal.inkMuted
+                                                font.family: "Inter"
+                                                font.pixelSize: 11
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            Layout.preferredHeight: 22
+                                            Layout.preferredWidth: Math.ceil(kindLbl.implicitWidth) + 14
+                                            radius: Tokens.RADII.pill
+                                            color: root.pal.pillBg
+                                            border.width: 1
+                                            border.color: root.pal.pillBorder
+
+                                            Text {
+                                                id: kindLbl
+                                                anchors.centerIn: parent
+                                                text: modelData.kind === "action"
+                                                    ? "Action"
+                                                    : (modelData.kind === "control_center"
+                                                        ? "Settings"
+                                                        : (modelData.kind === "rag_file"
+                                                            ? "File"
+                                                            : (modelData.kind === "ai" ? "AI साथी" : "App")))
+                                                color: root.pal.inkSecondary
+                                                font.family: "Inter"
+                                                font.pixelSize: 10
+                                                font.weight: Font.DemiBold
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                visible: root.hudResults.length === 0 && !(root.hudMath && root.hudMath.value)
+
+                                ColumnLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 8
+                                    Text {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: root.searchQuery.trim().length > 0
+                                            ? "No matching apps, actions, or documents"
+                                            : "Type to search apps, math (15000 + 18%), ? files, or @ai"
+                                        color: root.pal.inkMuted
+                                        font.family: "Inter"
+                                        font.pixelSize: 13
+                                        font.weight: Font.Medium
+                                    }
+                                }
+                            }
+                        }
+
+                        // G2 ALL APPS GRID VIEW (Accessible via Tab or 'Apps Grid' pill)
                         GridView {
                             id: appGrid
                             anchors.fill: parent
@@ -519,7 +1062,7 @@ PlasmoidItem {
                             cellWidth: Math.max(124, Math.floor((gridWrap.width - 14) / 6))
                             cellHeight: 112
                             model: root.filteredApps
-                            visible: root.filteredApps.length > 0
+                            visible: root.hudMode === "apps" && root.filteredApps.length > 0
 
                             QQC2.ScrollBar.vertical: QQC2.ScrollBar { policy: QQC2.ScrollBar.AsNeeded }
 
@@ -580,7 +1123,7 @@ PlasmoidItem {
                         ColumnLayout {
                             anchors.centerIn: parent
                             spacing: 10
-                            visible: root.filteredApps.length === 0
+                            visible: root.hudMode === "apps" && root.filteredApps.length === 0
 
                             Text {
                                 Layout.alignment: Qt.AlignHCenter

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import configparser
 import importlib.util
 import json
@@ -11,6 +12,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -37,6 +39,21 @@ VALID_WALLPAPERS = ("spatial", "aurora", "sunrise", "forest", "silver")
 VALID_MICA_THEMES = ("light", "dark")
 VALID_GLASS_TINTS = ("tinted", "clear")
 VALID_GLASS_TIERS = ("auto", "tier1", "tier2", "tier3")
+
+CONTROL_CENTER_PAGE_SLUGS: dict[str, int] = {
+    "overview": 0,
+    "desktop": 1,
+    "kai": 2,
+    "ai": 2,
+    "apps": 3,
+    "continuity": 4,
+    "phone": 4,
+    "india": 5,
+    "dpi": 5,
+    "containers": 6,
+    "system": 7,
+    "health": 7,
+}
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -827,8 +844,157 @@ def probe_flathub_status() -> dict[str, Any]:
     }
 
 
+DEFAULT_CONTINUITY_CONF = Path("/etc/xdg/kdeconnect/kushagra-continuity-defaults.conf")
+
+
+def _continuity_conf_path() -> Path:
+    return get_config_dir() / "kushagra-os" / "continuity.conf"
+
+
+def read_continuity_prefs() -> dict[str, Any]:
+    """Read Android Continuity privacy preferences from continuity.conf + system defaults."""
+    prefs: dict[str, Any] = {
+        "auto_copy_otp": True,
+        "auto_clear_otp_seconds": 60,
+        "clipboard_sync": False,
+        "pause_continuity": False,
+    }
+    for path in (DEFAULT_CONTINUITY_CONF, _continuity_conf_path()):
+        if not path.is_file():
+            continue
+        cp = configparser.ConfigParser(interpolation=None, strict=False)
+        cp.optionxform = str
+        try:
+            cp.read(path, encoding="utf-8")
+        except Exception:
+            continue
+        if cp.has_section("Continuity"):
+            sec = "Continuity"
+            if cp.has_option(sec, "auto_copy_otp"):
+                prefs["auto_copy_otp"] = cp.get(sec, "auto_copy_otp").strip().lower() in ("1", "true", "yes", "on")
+            if cp.has_option(sec, "clipboard_sync"):
+                prefs["clipboard_sync"] = cp.get(sec, "clipboard_sync").strip().lower() in ("1", "true", "yes", "on")
+            if cp.has_option(sec, "pause_continuity"):
+                prefs["pause_continuity"] = cp.get(sec, "pause_continuity").strip().lower() in ("1", "true", "yes", "on")
+            if cp.has_option(sec, "auto_clear_otp_seconds"):
+                try:
+                    prefs["auto_clear_otp_seconds"] = max(0, int(cp.get(sec, "auto_clear_otp_seconds").strip()))
+                except ValueError:
+                    pass
+    return prefs
+
+
+def write_continuity_pref(key: str, value: Any) -> dict[str, Any]:
+    """Persist a single continuity setting atomically to user continuity.conf and notify OtpBridge."""
+    conf = _continuity_conf_path()
+    conf.parent.mkdir(parents=True, exist_ok=True)
+    cp = configparser.ConfigParser(interpolation=None, strict=False)
+    cp.optionxform = str
+    if conf.is_file():
+        try:
+            cp.read(conf, encoding="utf-8")
+        except Exception:
+            pass
+    if not cp.has_section("Continuity"):
+        cp.add_section("Continuity")
+    if isinstance(value, bool):
+        cp.set("Continuity", key, "true" if value else "false")
+    else:
+        cp.set("Continuity", key, str(value))
+    tmp = conf.with_suffix(".conf.tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fp:
+        cp.write(fp, space_around_delimiters=False)
+    os.replace(tmp, conf)
+
+    if key == "clipboard_sync":
+        # Synchronize trusted KDE Connect clipboard plugin preference without enabling auto-copy globally unless opted in
+        kdec_dir = get_config_dir() / "kdeconnect"
+        val_s = "true" if bool(value) else "false"
+        if kdec_dir.is_dir():
+            for dev_dir in kdec_dir.iterdir():
+                if not dev_dir.is_dir():
+                    continue
+                cb_conf = dev_dir / "kdeconnect_clipboard" / "config"
+                if cb_conf.parent.is_dir() or cb_conf.is_file():
+                    ini_set(cb_conf, "General", "autoShare", val_s)
+                    ini_set(cb_conf, "General", "shareClipboard", val_s)
+
+    bridge_bin = resolve_tool("kushagra-otp-bridge", ("libexec",))
+    if bridge_bin:
+        run_cmd([bridge_bin, "--reload", "--json"], timeout=2.0)
+    return read_continuity_prefs()
+
+
+def _parse_kdeconnect_id_name_lines(text: str) -> list[tuple[str, str]]:
+    items: list[tuple[str, str]] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        # Format from `kdeconnect-cli --list-devices --id-name-only`: `<id> <name>`
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0]:
+            items.append((parts[0].strip(), parts[1].strip()))
+    return items
+
+
+def _probe_kdeconnect_device_props(dev_id: str, paired: bool, reachable_ids: set[str]) -> dict[str, Any]:
+    battery_pct = -1
+    charging = False
+    is_reachable = dev_id in reachable_ids
+    qdbus_bin = resolve_tool("qdbus-qt6", ("bin",)) or resolve_tool("qdbus6", ("bin",)) or resolve_tool("qdbus", ("bin",))
+    if qdbus_bin and re.fullmatch(r"[A-Za-z0-9_]+", dev_id):
+        rc_r, out_r, _ = run_cmd([qdbus_bin, "org.kde.kdeconnect", f"/modules/kdeconnect/devices/{dev_id}", "isReachable"], timeout=1.5)
+        if rc_r == 0 and out_r.strip().lower() in ("true", "false"):
+            is_reachable = out_r.strip().lower() == "true"
+        if is_reachable:
+            rc_b, out_b, _ = run_cmd([qdbus_bin, "org.kde.kdeconnect", f"/modules/kdeconnect/devices/{dev_id}/battery", "charge"], timeout=1.5)
+            if rc_b == 0:
+                try:
+                    val = int(out_b.strip())
+                    if 0 <= val <= 100:
+                        battery_pct = val
+                except ValueError:
+                    pass
+            rc_c, out_c, _ = run_cmd([qdbus_bin, "org.kde.kdeconnect", f"/modules/kdeconnect/devices/{dev_id}/battery", "isCharging"], timeout=1.5)
+            if rc_c == 0:
+                charging = out_c.strip().lower() == "true"
+    return {
+        "battery_pct": battery_pct,
+        "charging": charging,
+        "reachable": is_reachable,
+        "paired": paired,
+    }
+
+
+def _generate_qr_svg_data_uri(payload: str) -> str:
+    """Render an in-memory SVG data URI via qrencode (zero temp files on disk)."""
+    qrencode_bin = resolve_tool("qrencode", ("bin",))
+    if qrencode_bin:
+        try:
+            proc = subprocess.run(
+                [qrencode_bin, "-t", "SVG", "-l", "M", "-m", "2", "-s", "5", "-o", "-", payload],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=3.0,
+                check=False,
+            )
+            if proc.returncode == 0 and b"<svg" in proc.stdout:
+                b64 = base64.b64encode(proc.stdout).decode("ascii")
+                return f"data:image/svg+xml;base64,{b64}"
+        except Exception:
+            pass
+    return ""
+
+
+def _build_pairing_qr_info() -> tuple[str, str]:
+    host_name = socket.gethostname() or "kushagra-pc"
+    uri = f"kdeconnect://pair?host={host_name}&port=1716&app=kushagra-continuity"
+    return uri, _generate_qr_svg_data_uri(uri)
+
+
 def probe_continuity_status() -> dict[str, Any]:
-    """Probe scrcpy, KDE Connect, Waydroid guard, and kushagra-otp-watch systemd user unit."""
+    """Probe scrcpy, KDE Connect devices/battery, QR pairing URI, and kushagra-otp-watch."""
     mirror_bin = resolve_tool("kushagra-phone-mirror", ("bin",))
     data: dict[str, Any] = {}
     if mirror_bin:
@@ -852,23 +1018,76 @@ def probe_continuity_status() -> dict[str, Any]:
     scrcpy_info = data.get("scrcpy") or {}
     adb_info = data.get("adb") or {}
     kdec_info = data.get("kdeconnect") or {}
+    kdec_cli = resolve_tool("kdeconnect-cli", ("bin",))
+
+    paired_entries: list[tuple[str, str]] = []
+    avail_entries: list[tuple[str, str]] = []
+    if kdec_cli:
+        rc_p, out_p, _ = run_cmd([kdec_cli, "--list-devices", "--id-name-only"], timeout=3.0)
+        if rc_p == 0:
+            paired_entries = _parse_kdeconnect_id_name_lines(out_p)
+        rc_a, out_a, _ = run_cmd([kdec_cli, "--list-available", "--id-name-only"], timeout=3.0)
+        if rc_a == 0:
+            avail_entries = _parse_kdeconnect_id_name_lines(out_a)
+
+    avail_ids = {did for did, _ in avail_entries}
+    paired_ids = {did for did, _ in paired_entries}
+    devices_structured: list[dict[str, Any]] = []
+    for did, dname in paired_entries:
+        props = _probe_kdeconnect_device_props(did, paired=True, reachable_ids=avail_ids)
+        devices_structured.append({
+            "id": did,
+            "name": dname,
+            "paired": True,
+            "reachable": props["reachable"],
+            "battery_pct": props["battery_pct"],
+            "charging": props["charging"],
+        })
+    nearby_unpaired: list[dict[str, Any]] = []
+    for did, dname in avail_entries:
+        if did in paired_ids:
+            continue
+        nearby_unpaired.append({
+            "id": did,
+            "name": dname,
+            "paired": False,
+            "reachable": True,
+            "battery_pct": -1,
+            "charging": False,
+        })
+
+    prefs = read_continuity_prefs()
+    qr_uri, qr_data_uri = _build_pairing_qr_info()
+    paired_count = max(int(kdec_info.get("paired_count") or 0), len(paired_entries))
+    reachable_count = max(int(kdec_info.get("reachable_count") or 0), sum(1 for d in devices_structured if d["reachable"]))
 
     return {
         "scrcpy_installed": bool(scrcpy_info.get("installed", False)),
         "scrcpy_version": str(scrcpy_info.get("version") or "Not installed"),
         "adb_connected": int(adb_info.get("connected_devices") or 0),
-        "kdeconnect_available": bool(kdec_info.get("cli_available", False)),
-        "paired_count": int(kdec_info.get("paired_count") or 0),
-        "reachable_count": int(kdec_info.get("reachable_count") or 0),
-        "devices": list(kdec_info.get("devices") or []),
+        "kdeconnect_available": bool(kdec_info.get("cli_available", False) or kdec_cli),
+        "paired_count": paired_count,
+        "reachable_count": reachable_count,
+        "devices": devices_structured or list(kdec_info.get("devices") or []),
+        "nearby_unpaired": nearby_unpaired,
         "otp_watch_status": otp_active,
         "otp_watch_enabled": otp_enabled,
+        "auto_copy_otp": bool(prefs["auto_copy_otp"]),
+        "auto_clear_otp_seconds": int(prefs["auto_clear_otp_seconds"]),
+        "clipboard_sync": bool(prefs["clipboard_sync"]),
+        "pause_continuity": bool(prefs["pause_continuity"]),
+        "qr_uri": qr_uri,
+        "qr_data_uri": qr_data_uri,
         "privacy_rule": OTP_PRIVACY_NOTICE,
         "banking_advisory": str(
             (data.get("banking_advisory") or {}).get("guidance")
             or "Disable Android Developer Options / USB Debugging before opening Indian banking or UPI apps."
         ),
-        "summary": f"OTP Watch: {otp_active} · Paired: {int(kdec_info.get('paired_count') or 0)} · scrcpy: {'Ready' if scrcpy_info.get('installed') else 'Setup Needed'}",
+        "summary": (
+            f"Continuity: {'Paused' if prefs['pause_continuity'] else ('OTP ' + otp_active)} · "
+            f"Paired: {paired_count} ({reachable_count} online) · "
+            f"scrcpy: {'Ready' if scrcpy_info.get('installed') else 'Setup Needed'}"
+        ),
     }
 
 
@@ -1281,8 +1500,9 @@ class KushagraControlBackend(QObject):
     recommendedProfileChanged = pyqtSignal()
     actionCompleted = pyqtSignal(str, bool, str, str)
 
-    def __init__(self, parent: Any = None) -> None:
+    def __init__(self, parent: Any = None, initial_page: int = 0) -> None:
         super().__init__(parent)
+        self._initial_page = max(0, min(7, int(initial_page)))
         self._in_gui_loop = False
         lang_pref = read_appearance_prefs().get("language", "").lower()
         self._is_hindi = (lang_pref == "hi") if lang_pref in ("en", "hi") else os.environ.get("LANG", "").lower().startswith("hi")
@@ -1384,6 +1604,7 @@ class KushagraControlBackend(QObject):
             "remotes": [],
             "summary": "Probing Flathub remotes...",
         }
+        init_c_prefs = read_continuity_prefs()
         self._continuity_status: dict[str, Any] = {
             "scrcpy_installed": False,
             "scrcpy_version": "Checking...",
@@ -1392,8 +1613,15 @@ class KushagraControlBackend(QObject):
             "paired_count": 0,
             "reachable_count": 0,
             "devices": [],
+            "nearby_unpaired": [],
             "otp_watch_status": "checking",
             "otp_watch_enabled": "checking",
+            "auto_copy_otp": bool(init_c_prefs["auto_copy_otp"]),
+            "auto_clear_otp_seconds": int(init_c_prefs["auto_clear_otp_seconds"]),
+            "clipboard_sync": bool(init_c_prefs["clipboard_sync"]),
+            "pause_continuity": bool(init_c_prefs["pause_continuity"]),
+            "qr_uri": "",
+            "qr_data_uri": "",
             "privacy_rule": OTP_PRIVACY_NOTICE,
             "banking_advisory": "Disable Developer Options before opening Indian banking/UPI apps.",
             "summary": "Probing continuity services...",
@@ -1450,6 +1678,10 @@ class KushagraControlBackend(QObject):
 
     def setGuiLoopActive(self, active: bool) -> None:
         self._in_gui_loop = bool(active)
+
+    @pyqtProperty(int, constant=True)
+    def initialPage(self) -> int:
+        return self._initial_page
 
     @pyqtProperty(bool, notify=busyChanged)
     def busy(self) -> bool:
@@ -2526,6 +2758,157 @@ class KushagraControlBackend(QObject):
 
         self._run_async("Updating OTP watcher service...", _work, lambda p: self._handle_action_payload("toggleOtpWatch", p))
 
+    @pyqtSlot(str, "QVariant")
+    def setContinuityPref(self, key: str, value: Any) -> None:
+        valid_keys = ("auto_copy_otp", "auto_clear_otp_seconds", "clipboard_sync", "pause_continuity")
+        if key not in valid_keys:
+            return
+        def _work() -> dict[str, Any]:
+            clean_val: Any = value
+            if key == "auto_clear_otp_seconds":
+                clean_val = 60 if bool(value) and int(value) != 0 else 0
+            else:
+                clean_val = bool(value)
+            write_continuity_pref(key, clean_val)
+            refreshed = probe_continuity_status()
+            return {
+                "ok": True,
+                "level": "pass",
+                "summary": f"Updated continuity setting '{key}'",
+                "detail": OTP_PRIVACY_NOTICE,
+                "after_emit": lambda: self._apply_probe_result("_continuity_status", self.continuityStatusChanged, refreshed),
+            }
+        self._run_async("Updating continuity preferences...", _work, lambda p: self._handle_action_payload("setContinuityPref", p))
+
+    @pyqtSlot()
+    def clearOtpClipboardNow(self) -> None:
+        def _work() -> dict[str, Any]:
+            bridge_bin = resolve_tool("kushagra-otp-bridge", ("libexec",))
+            if not bridge_bin:
+                return {"ok": False, "level": "warn", "summary": "kushagra-otp-bridge not found"}
+            rc, parsed, _ = run_json_cmd([bridge_bin, "--clear-clipboard", "--json"], timeout=3.0)
+            ok = bool(rc == 0 and (parsed or {}).get("ok"))
+            return {
+                "ok": ok,
+                "level": "pass" if ok else "info",
+                "summary": "Cleared active OTP from clipboard" if ok else "Clipboard had no active OTP",
+            }
+        self._run_async("Clearing OTP clipboard...", _work, lambda p: self._handle_action_payload("clearOtpClipboardNow", p))
+
+    @pyqtSlot()
+    def scanNearbyPhones(self) -> None:
+        def _work() -> dict[str, Any]:
+            kdec_cli = resolve_tool("kdeconnect-cli", ("bin",))
+            if kdec_cli:
+                run_cmd([kdec_cli, "--refresh"], timeout=4.0)
+            refreshed = probe_continuity_status()
+            return {
+                "ok": True,
+                "level": "info",
+                "summary": f"Nearby scan complete ({len(refreshed.get('nearby_unpaired') or [])} new, {refreshed.get('paired_count', 0)} paired)",
+                "after_emit": lambda: self._apply_probe_result("_continuity_status", self.continuityStatusChanged, refreshed),
+            }
+        self._run_async("Scanning nearby KDE Connect devices...", _work, lambda p: self._handle_action_payload("scanNearbyPhones", p))
+
+    @pyqtSlot(str)
+    def pairPhoneDevice(self, device_id: str) -> None:
+        clean_id = str(device_id or "").strip()
+        def _work() -> dict[str, Any]:
+            kdec_cli = resolve_tool("kdeconnect-cli", ("bin",))
+            if not kdec_cli:
+                return {"ok": False, "level": "warn", "summary": "kdeconnect-cli not installed"}
+            if not clean_id:
+                run_cmd([kdec_cli, "--refresh"], timeout=4.0)
+                spawn_detached(["kdeconnect-app"])
+                refreshed = probe_continuity_status()
+                return {
+                    "ok": True,
+                    "level": "info",
+                    "summary": "Opened KDE Connect & refreshed nearby devices",
+                    "after_emit": lambda: self._apply_probe_result("_continuity_status", self.continuityStatusChanged, refreshed),
+                }
+            rc, out, err = run_cmd([kdec_cli, "-d", clean_id, "--pair"], timeout=8.0)
+            refreshed = probe_continuity_status()
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "warn",
+                "summary": "Pair request sent — accept on your Android phone" if rc == 0 else f"Pair request failed (exit {rc})",
+                "detail": strip_ansi((out + "\n" + err).strip()),
+                "after_emit": lambda: self._apply_probe_result("_continuity_status", self.continuityStatusChanged, refreshed),
+            }
+        self._run_async("Sending KDE Connect pairing request...", _work, lambda p: self._handle_action_payload("pairPhoneDevice", p))
+
+    @pyqtSlot(str)
+    def unpairPhoneDevice(self, device_id: str) -> None:
+        clean_id = str(device_id or "").strip()
+        if not clean_id:
+            return
+        def _work() -> dict[str, Any]:
+            kdec_cli = resolve_tool("kdeconnect-cli", ("bin",))
+            if not kdec_cli:
+                return {"ok": False, "level": "warn", "summary": "kdeconnect-cli not installed"}
+            rc, out, err = run_cmd([kdec_cli, "-d", clean_id, "--unpair"], timeout=5.0)
+            refreshed = probe_continuity_status()
+            return {
+                "ok": rc == 0,
+                "level": "info" if rc == 0 else "warn",
+                "summary": "Unpaired Android device" if rc == 0 else f"Unpair failed (exit {rc})",
+                "detail": strip_ansi((out + "\n" + err).strip()),
+                "after_emit": lambda: self._apply_probe_result("_continuity_status", self.continuityStatusChanged, refreshed),
+            }
+        self._run_async("Unpairing phone...", _work, lambda p: self._handle_action_payload("unpairPhoneDevice", p))
+
+    @pyqtSlot(str)
+    def ringPhoneDevice(self, device_id: str) -> None:
+        clean_id = str(device_id or "").strip()
+        if not clean_id:
+            return
+        def _work() -> dict[str, Any]:
+            kdec_cli = resolve_tool("kdeconnect-cli", ("bin",))
+            if not kdec_cli:
+                return {"ok": False, "level": "warn", "summary": "kdeconnect-cli not installed"}
+            rc, out, err = run_cmd([kdec_cli, "-d", clean_id, "--ring"], timeout=5.0)
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "warn",
+                "summary": "Ringing paired phone..." if rc == 0 else f"Ring failed (exit {rc})",
+                "detail": strip_ansi((out + "\n" + err).strip()),
+            }
+        self._run_async("Ringing Android device...", _work, lambda p: self._handle_action_payload("ringPhoneDevice", p))
+
+    @pyqtSlot(str, str)
+    def sendFileToPhone(self, device_id: str, file_path: str = "") -> None:
+        clean_id = str(device_id or "").strip()
+        chosen = str(file_path or "").strip()
+        def _work() -> dict[str, Any]:
+            kdec_cli = resolve_tool("kdeconnect-cli", ("bin",))
+            if not kdec_cli or not clean_id:
+                return {"ok": False, "level": "warn", "summary": "Select a paired KDE Connect device first"}
+            target_file = chosen
+            if not target_file:
+                kdialog_bin = resolve_tool("kdialog", ("bin",))
+                zenity_bin = resolve_tool("zenity", ("bin",))
+                if kdialog_bin:
+                    rc_d, out_d, _ = run_cmd([kdialog_bin, "--title", "Send File to Android Phone", "--getopenfilename", str(Path.home())], timeout=120.0)
+                    if rc_d == 0:
+                        target_file = out_d.strip()
+                elif zenity_bin:
+                    rc_d, out_d, _ = run_cmd([zenity_bin, "--file-selection", "--title=Send File to Android Phone"], timeout=120.0)
+                    if rc_d == 0:
+                        target_file = out_d.strip()
+                if not target_file:
+                    return {"ok": True, "level": "info", "summary": "File transfer cancelled"}
+            if not Path(target_file).is_file():
+                return {"ok": False, "level": "warn", "summary": "Selected file not found"}
+            rc, out, err = run_cmd([kdec_cli, "-d", clean_id, "--share", target_file], timeout=15.0)
+            return {
+                "ok": rc == 0,
+                "level": "pass" if rc == 0 else "fail",
+                "summary": f"Sent '{Path(target_file).name}' to Android phone" if rc == 0 else f"Send failed (exit {rc})",
+                "detail": strip_ansi((out + "\n" + err).strip()),
+            }
+        self._run_async("Sending file to phone...", _work, lambda p: self._handle_action_payload("sendFileToPhone", p))
+
     # --- 6) India DPI & TallyPrime ---
     @pyqtSlot(result="QVariantMap")
     def getDpiStatus(self) -> dict[str, Any]:
@@ -2783,7 +3166,22 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="With --check, exit non-zero if PyQt6 or Main.qml is unavailable.",
     )
+    parser.add_argument(
+        "--page",
+        default="0",
+        help="Initial Control Center page slug or index (e.g. continuity, kai, system, 0..7).",
+    )
     return parser.parse_args(argv)
+
+
+def resolve_initial_page(raw_page: str) -> int:
+    clean = str(raw_page or "0").strip().lower()
+    if clean in CONTROL_CENTER_PAGE_SLUGS:
+        return CONTROL_CENTER_PAGE_SLUGS[clean]
+    try:
+        return max(0, min(7, int(clean)))
+    except ValueError:
+        return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2844,7 +3242,7 @@ def main(argv: list[str] | None = None) -> int:
         if import_path.startswith("qrc:") or os.path.isdir(import_path):
             engine.addImportPath(import_path)
 
-    backend = KushagraControlBackend(parent=app)
+    backend = KushagraControlBackend(parent=app, initial_page=resolve_initial_page(args.page))
     ctx = engine.rootContext()
     ctx.setContextProperty("controlBackend", backend)
     ctx.setContextProperty(

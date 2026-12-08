@@ -1,8 +1,8 @@
-// Kushagra OS v1.2.0 ("Architectural Glass") Shared Shell Theme Tokens
-// Single shared source for Plasma shell plasmoids (Light & Deep polarity + APCA clarity floors)
+// Kushagra OS v1.3.0 ("Architectural Glass") Shared Shell Theme Tokens
+// Single shared source for Plasma shell plasmoids, OSDs & notification surfaces (Light & Deep polarity + APCA clarity floors)
 .pragma library
 
-var VERSION = "1.2.0";
+var VERSION = "1.3.0";
 
 var RADII = {
     xs: 4,
@@ -11,7 +11,16 @@ var RADII = {
     lg: 16,
     xl: 20,
     card: 22,
-    pill: 999
+    pill: 999,
+    osdOuter: 14,
+    osdInner: 8,
+    dialogOuter: 14,
+    dialogInner: 8,
+    dialogMargin: 6
+};
+
+var TYPOGRAPHY = {
+    tabularFeatures: { tnum: 1 }
 };
 
 var GLASS = {
@@ -101,3 +110,19 @@ function apcaOpacityPercent(isLight, glassLevel) {
     var clamped = Math.max(0, Math.min(100, Number(glassLevel) || 0));
     return Math.round(floor + (clamped / 100.0) * (GLASS.maxPct - floor));
 }
+
+var MOTION = {
+    snappyMicroSpring: 14.0,
+    snappyMicroDamping: 0.55,
+    snappyMicroMs: 165,
+    tactileMorphSpring: 9.0,
+    tactileMorphDamping: 0.65,
+    tactileMorphMs: 226,
+    spatialOverviewSpring: 9.5,
+    spatialOverviewDamping: 0.78,
+    spatialOverviewMs: 255,
+    criticallyDampedSpring: 19.5,
+    criticallyDampedDamping: 1.0,
+    criticallyDampedMs: 178,
+    pixelEpsilon: 0.25
+};

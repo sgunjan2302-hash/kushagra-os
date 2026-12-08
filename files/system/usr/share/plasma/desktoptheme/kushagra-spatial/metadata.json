@@ -3,8 +3,8 @@
   "KPlugin": {
     "Id": "kushagra-spatial",
     "Name": "Kushagra Spatial",
-    "Description": "Kushagra Spatial v1.2.0 Liquid Glass Plasma theme adapting cleanly to Light and Deep Mode polarity",
-    "Version": "1.2.0",
+    "Description": "Kushagra Spatial v1.3.0 Liquid Glass Plasma theme with 14px/8px OSD & Notification radii and Light/Deep polarity",
+    "Version": "1.3.0",
     "License": "GPL-3.0-or-later"
   },
   "X-Plasma-API": "5.0"

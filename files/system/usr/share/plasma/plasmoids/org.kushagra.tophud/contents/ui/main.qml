@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
+import org.kde.layershell as LayerShell
 import org.kde.taskmanager as TaskManager
 import org.kde.plasma.plasma5support as P5Support
 import "ThemeTokens.js" as Tokens
@@ -22,10 +23,27 @@ PlasmoidItem {
     property string activeAppLabel: ""
     property bool aiModelActive: false
     property bool fcitxActive: false
+    property bool portalReducedMotion: false
+    readonly property bool reducedMotion: portalReducedMotion || (Kirigami.Units.longDuration <= 1)
     property int cmdSeq: 0
+    property int otpSeq: 0
     property real rootGlobalX: 0
     property int calYear: new Date().getFullYear()
     property int calMonth: new Date().getMonth()
+
+    // Live Android Continuity OTP Pill state (strictly RAM-only masked metadata)
+    property bool otpPillVisible: false
+    property bool otpPillHover: false
+    property string otpSender: "Phone"
+    property string otpMasked: "••••••"
+    property string otpRevealedCode: ""
+    property bool otpRevealed: false
+    property bool otpAutoCopied: true
+    property int otpAutoClearSecs: 60
+    property string otpNonce: ""
+    property int otpTtlMs: 4500
+    property real otpProgress: 1.0
+    property string otpStatusNote: ""
 
     SystemPalette {
         id: sysPal
@@ -63,6 +81,7 @@ PlasmoidItem {
     Component.onCompleted: {
         Qt.callLater(root.updateRootGlobalX);
         root.refreshActiveApp();
+        root.armOtpBridgeListener();
     }
 
     function activeTaskIndex() {
@@ -94,7 +113,77 @@ PlasmoidItem {
     function probeTelemetry() {
         root.cmdSeq = (root.cmdSeq + 1) % 100000;
         execSource.connectSource(
-            "sh -c 'ai=$(systemctl --user is-active --quiet k-ai-engine.service 2>/dev/null && echo active || echo idle); im=$(/usr/bin/fcitx5-remote 2>/dev/null || echo 1); printf \"%s|%s\" \"$ai\" \"$im\"' # probe=" + root.cmdSeq
+            "sh -c 'ai=$(systemctl --user is-active --quiet k-ai-engine.service 2>/dev/null && echo active || echo idle); im=$(/usr/bin/fcitx5-remote 2>/dev/null || echo 1); rm=$(gsettings get org.gnome.desktop.interface enable-animations 2>/dev/null || echo true); printf \"%s|%s|%s\" \"$ai\" \"$im\" \"$rm\"' # probe=" + root.cmdSeq
+        );
+    }
+
+    function armOtpBridgeListener() {
+        if (!otpBridgeEnabled) return;
+        root.otpSeq = (root.otpSeq + 1) % 100000;
+        otpWaitSource.connectSource(
+            "/usr/libexec/kushagra-otp-bridge --wait-event --timeout 180 # otpwait=" + root.otpSeq
+        );
+    }
+
+    property bool otpBridgeEnabled: true
+
+    function playOtpChime() {
+        root.runDetached(
+            "sh -c 'muted=$(awk -F= \"/^SoundMuted=/{print \\$2; exit}\" \"${XDG_CONFIG_HOME:-$HOME/.config}/kushagra-os/appearance.conf\" 2>/dev/null || true); [ \"$muted\" = \"true\" ] && exit 0; for c in pw-play paplay; do if command -v \"$c\" >/dev/null 2>&1; then exec \"$c\" /usr/share/sounds/kushagra/stereo/outcome-success.oga; fi; done'"
+        );
+    }
+
+    function showOtpPill(ev) {
+        root.otpSender = String(ev.sender || "Phone");
+        root.otpMasked = String(ev.masked_otp || "••••••");
+        root.otpRevealedCode = "";
+        root.otpRevealed = false;
+        root.otpAutoCopied = Boolean(ev.auto_copied);
+        root.otpAutoClearSecs = Number(ev.auto_clear_seconds || 60);
+        root.otpNonce = String(ev.nonce || "");
+        root.otpTtlMs = Math.max(1500, Number(ev.ttl_ms || 4500));
+        root.otpStatusNote = root.otpAutoCopied
+            ? ("Android Bridge · OTP Copied · Clear")
+            : ("Android Bridge · OTP Ready");
+        root.otpProgress = 1.0;
+        root.otpPillVisible = true;
+        otpHideDelayTimer.stop();
+        otpCountdownTimer.restart();
+        root.playOtpChime();
+    }
+
+    function hideOtpPill(clearClipboardNow) {
+        otpCountdownTimer.stop();
+        const nonce = root.otpNonce;
+        root.otpPillVisible = false;
+        root.otpRevealed = false;
+        root.otpRevealedCode = "";
+        if (clearClipboardNow) {
+            root.runDetached("/usr/libexec/kushagra-otp-bridge --clear-clipboard --json");
+        } else if (nonce.length > 0) {
+            root.runDetached("/usr/libexec/kushagra-otp-bridge --dismiss " + root.shellQuote(nonce) + " --json");
+        }
+        root.otpNonce = "";
+    }
+
+    function copyActiveOtp() {
+        if (root.otpNonce.length === 0) return;
+        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+        execSource.connectSource(
+            "/usr/libexec/kushagra-otp-bridge --copy " + root.shellQuote(root.otpNonce) + " --json # otpcopy=" + root.cmdSeq
+        );
+    }
+
+    function toggleRevealActiveOtp() {
+        if (root.otpRevealed) {
+            root.otpRevealed = false;
+            root.otpRevealedCode = "";
+            return;
+        }
+        if (root.otpNonce.length === 0) return;
+        root.cmdSeq = (root.cmdSeq + 1) % 100000;
+        execSource.connectSource(
+            "/usr/libexec/kushagra-otp-bridge --reveal " + root.shellQuote(root.otpNonce) + " --json # otpreveal=" + root.cmdSeq
         );
     }
 
@@ -137,10 +226,98 @@ PlasmoidItem {
                     root.aiModelActive = (parts[0].trim() === "active");
                     root.fcitxActive = (parts[1].trim() === "2");
                 }
+                if (parts.length >= 3) {
+                    root.portalReducedMotion = (parts[2].trim().toLowerCase() === "false");
+                }
             } else if (source.indexOf("# imtog=") !== -1) {
                 root.fcitxActive = (out === "2");
+            } else if (source.indexOf("# otpcopy=") !== -1) {
+                try {
+                    const parsedCopy = JSON.parse(out);
+                    if (parsedCopy.ok) {
+                        root.otpAutoCopied = true;
+                        root.otpStatusNote = "Android Bridge · OTP Copied · Clear";
+                        root.otpProgress = 1.0;
+                    }
+                } catch (_errCopy) {}
+            } else if (source.indexOf("# otpreveal=") !== -1) {
+                try {
+                    const parsedRev = JSON.parse(out);
+                    if (parsedRev.ok && parsedRev.otp) {
+                        root.otpRevealedCode = String(parsedRev.otp);
+                        root.otpRevealed = true;
+                    }
+                } catch (_errRev) {}
             }
             disconnectSource(source);
+        }
+    }
+
+    P5Support.DataSource {
+        id: otpWaitSource
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (source, data) {
+            disconnectSource(source);
+            const out = String(data["stdout"] || "").trim();
+            let rearmDelay = 50;
+            if (out.length > 0) {
+                try {
+                    const ev = JSON.parse(out);
+                    if (ev.event === "otp_detected" || ev.event === "otp_copied") {
+                        root.showOtpPill(ev);
+                    } else if (ev.event === "otp_dismissed" || ev.event === "otp_cleared") {
+                        if (!ev.nonce || ev.nonce === root.otpNonce) {
+                            root.otpPillVisible = false;
+                            root.otpRevealed = false;
+                            root.otpRevealedCode = "";
+                            otpCountdownTimer.stop();
+                        }
+                    } else if (ev.event === "error") {
+                        rearmDelay = 2500;
+                    }
+                } catch (_e) {
+                    rearmDelay = 1500;
+                }
+            } else {
+                rearmDelay = 1500;
+            }
+            otpRearmTimer.interval = rearmDelay;
+            otpRearmTimer.restart();
+        }
+    }
+
+    Timer {
+        id: otpRearmTimer
+        interval: 100
+        repeat: false
+        onTriggered: root.armOtpBridgeListener()
+    }
+
+    Timer {
+        id: otpCountdownTimer
+        interval: 50
+        repeat: true
+        onTriggered: {
+            if (!root.otpPillVisible || root.otpPillHover) return;
+            const step = 50.0 / Math.max(1500, root.otpTtlMs);
+            root.otpProgress = Math.max(0.0, root.otpProgress - step);
+            if (root.otpProgress <= 0.0) {
+                otpCountdownTimer.stop();
+                root.otpPillVisible = false;
+                root.otpRevealed = false;
+                root.otpRevealedCode = "";
+            }
+        }
+    }
+
+    Timer {
+        id: otpHideDelayTimer
+        interval: 180
+        repeat: false
+        onTriggered: {
+            root.otpRevealed = false;
+            root.otpRevealedCode = "";
         }
     }
 
@@ -431,6 +608,251 @@ PlasmoidItem {
                                 font.features: ({ "tnum": 1 })
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Live Top HUD Android Continuity OTP Liquid Glass Pill (slides directly below centered clock)
+    Window {
+        id: otpPillWindow
+        visible: root.otpPillVisible || pillRevealContainer.opacity > 0.01
+        color: root.pal.transparent
+        flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+        width: 404
+        height: 68
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop
+        LayerShell.Window.margins.top: 36
+        LayerShell.Window.exclusionZone: 0
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        LayerShell.Window.wantsToBeOnActiveScreen: true
+
+        Item {
+            id: pillRevealContainer
+            anchors.fill: parent
+            opacity: root.otpPillVisible ? 1.0 : 0.0
+            transform: Translate {
+                y: root.otpPillVisible ? 0 : -14
+                Behavior on y {
+                    enabled: !root.reducedMotion
+                    SpringAnimation {
+                        spring: Tokens.MOTION.tactileMorphSpring
+                        damping: Tokens.MOTION.tactileMorphDamping
+                        mass: 1.0
+                        epsilon: Tokens.MOTION.pixelEpsilon
+                    }
+                }
+            }
+            Behavior on opacity {
+                enabled: !root.reducedMotion
+                NumberAnimation {
+                    duration: root.reducedMotion ? 0 : Tokens.MOTION.snappyMicroMs
+                    easing.type: Easing.OutCubic
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.NoButton
+                onEntered: root.otpPillHover = true
+                onExited: root.otpPillHover = false
+            }
+
+            Rectangle {
+                id: otpCard
+                anchors.fill: parent
+                anchors.margins: 4
+                radius: Tokens.RADII.dialogOuter
+                color: root.pal.popupBg
+                border.width: 1
+                border.color: root.pal.popupBorder
+                clip: true
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 10
+                    anchors.topMargin: 8
+                    anchors.bottomMargin: 10
+                    spacing: 8
+
+                    Rectangle {
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
+                        radius: Tokens.RADII.dialogInner
+                        color: root.pal.pillActiveBg
+                        border.width: 1
+                        border.color: root.pal.pillActiveBorder
+
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            width: 16
+                            height: 16
+                            source: "smartphone"
+                            fallback: "dialog-password"
+                            isMask: true
+                            color: root.pal.accent
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.otpStatusNote.length > 0
+                                    ? root.otpStatusNote
+                                    : (root.otpAutoCopied ? "Android Bridge · OTP Copied · Clear" : "Android Bridge · OTP Ready")
+                                color: root.pal.ink
+                                font.family: "Inter"
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                text: root.otpSender
+                                color: root.pal.inkMuted
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        RowLayout {
+                            spacing: 6
+
+                            Text {
+                                text: root.otpRevealed && root.otpRevealedCode.length > 0 ? root.otpRevealedCode : root.otpMasked
+                                color: root.pal.accent
+                                font.family: "Cascadia Code"
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                font.features: Tokens.TYPOGRAPHY.tabularFeatures
+                            }
+
+                            Text {
+                                visible: root.otpAutoCopied && root.otpAutoClearSecs > 0
+                                text: "(" + root.otpAutoClearSecs + "s)"
+                                color: root.pal.inkMuted
+                                font.family: "Inter"
+                                font.pixelSize: 10
+                                font.features: Tokens.TYPOGRAPHY.tabularFeatures
+                            }
+                        }
+                    }
+
+                    // 1-Click Reveal / Hide
+                    MouseArea {
+                        id: revealBtn
+                        Layout.preferredWidth: 26
+                        Layout.preferredHeight: 26
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.Button
+                        Accessible.name: root.otpRevealed ? "Hide OTP" : "Reveal OTP"
+                        onClicked: root.toggleRevealActiveOtp()
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Tokens.RADII.dialogInner
+                            color: revealBtn.containsMouse ? root.pal.pillHover : root.pal.pillBg
+                            border.width: 1
+                            border.color: root.pal.pillBorder
+                        }
+
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            width: 13
+                            height: 13
+                            source: root.otpRevealed ? "password-show-off" : "password-show-on"
+                            isMask: true
+                            color: root.pal.ink
+                        }
+                    }
+
+                    // 1-Click Copy
+                    MouseArea {
+                        id: copyBtn
+                        Layout.preferredHeight: 26
+                        Layout.preferredWidth: Math.ceil(copyLbl.implicitWidth) + 14
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Copy OTP"
+                        onClicked: root.copyActiveOtp()
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Tokens.RADII.dialogInner
+                            color: copyBtn.containsMouse ? root.pal.accentHover : root.pal.accent
+                        }
+
+                        Text {
+                            id: copyLbl
+                            anchors.centerIn: parent
+                            text: root.otpAutoCopied ? "Copied" : "Copy"
+                            color: root.pal.onAccent
+                            font.family: "Inter"
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                    }
+
+                    // 1-Click Clear & Dismiss
+                    MouseArea {
+                        id: dismissBtn
+                        Layout.preferredWidth: 26
+                        Layout.preferredHeight: 26
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        Accessible.role: Accessible.Button
+                        Accessible.name: "Clear and dismiss OTP notification"
+                        onClicked: root.hideOtpPill(root.otpAutoCopied)
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: Tokens.RADII.dialogInner
+                            color: dismissBtn.containsMouse ? root.pal.pillHover : root.pal.pillBg
+                            border.width: 1
+                            border.color: root.pal.pillBorder
+                        }
+
+                        Kirigami.Icon {
+                            anchors.centerIn: parent
+                            width: 12
+                            height: 12
+                            source: "window-close-symbolic"
+                            fallback: "dialog-close"
+                            isMask: true
+                            color: root.pal.ink
+                        }
+                    }
+                }
+
+                // Bottom 4.5s progress bar track (zero-overshoot linear/damped decay)
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 3
+                    color: root.pal.pillBg
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: Math.max(0, Math.round(parent.width * root.otpProgress))
+                        color: root.pal.accent
                     }
                 }
             }

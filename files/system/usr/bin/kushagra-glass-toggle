@@ -288,6 +288,9 @@ find_qdbus() {
 }
 
 reconfigure_kwin() {
+    if [ -n "${KUSHAGRA_RECONFIGURE_LOG:-}" ]; then
+        printf '%s\n' "reconfigure:${1:-sync}" >> "${KUSHAGRA_RECONFIGURE_LOG}" 2>/dev/null || true
+    fi
     if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then
         return 0
     fi
@@ -475,6 +478,38 @@ detect_display_max_height() {
         max_h=1080
     fi
     printf '%s' "${max_h}"
+}
+
+detect_power_profile() {
+    local ov=""
+    ov="$(printf '%s' "${KUSHAGRA_POWER_PROFILE:-}" | tr '[:upper:]' '[:lower:]')"
+    if [ -n "${ov}" ]; then
+        case "${ov}" in
+            power-saver|low-power|saver) printf 'power-saver'; return 0 ;;
+            performance) printf 'performance'; return 0 ;;
+            *) printf 'balanced'; return 0 ;;
+        esac
+    fi
+    if command -v powerprofilesctl >/dev/null 2>&1; then
+        local pp=""
+        pp="$(timeout 1 powerprofilesctl get 2>/dev/null | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]' || true)"
+        if [ -n "${pp}" ]; then
+            printf '%s' "${pp}"
+            return 0
+        fi
+    fi
+    if [ -r /sys/firmware/acpi/platform_profile ]; then
+        local ap=""
+        ap="$(tr -d '[:space:]' < /sys/firmware/acpi/platform_profile 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+        if [ "${ap}" = "low-power" ]; then
+            printf 'power-saver'
+            return 0
+        elif [ "${ap}" = "performance" ]; then
+            printf 'performance'
+            return 0
+        fi
+    fi
+    printf 'balanced'
 }
 
 detect_on_battery() {
@@ -814,7 +849,7 @@ resolve_tier_and_apply() {
     local cur_tint
     cur_tint="$(read_tint_pref)"
 
-    local mem_kb low_ram sw_render vram_mib max_h on_bat ai_active reduce_trans
+    local mem_kb low_ram sw_render vram_mib max_h on_bat ai_active reduce_trans power_profile
     mem_kb="$(detect_ram_kb)"
     low_ram="false"
     if [ "${mem_kb}" -gt 0 ] && [ "${mem_kb}" -lt "${LOW_RAM_THRESHOLD_KB}" ]; then
@@ -826,9 +861,14 @@ resolve_tier_and_apply() {
     on_bat="$(detect_on_battery)"
     ai_active="$(detect_ai_engine_active)"
     reduce_trans="$(read_reduce_transparency_pref)"
+    power_profile="$(detect_power_profile)"
 
     local eff_tier="tier2"
     local reason="capable_gpu_ac"
+    local prev_tier=""
+    if [ -f "${TIER_STATE_FILE}" ]; then
+        prev_tier="$(awk -F= '/^tier=/{print $2; exit}' "${TIER_STATE_FILE}" 2>/dev/null | tr -d '\r' || true)"
+    fi
 
     if [ "${reduce_trans}" = "true" ]; then
         eff_tier="tier3"
@@ -846,8 +886,16 @@ resolve_tier_and_apply() {
         eff_tier="tier3"
         reason="user_tier3"
     elif [ "${req_tier}" = "tier1" ]; then
-        eff_tier="tier1"
-        reason="user_tier1"
+        if [ "${ai_active}" = "true" ] && [ "${KUSHAGRA_ALLOW_CONCURRENT_FP16:-0}" != "1" ]; then
+            eff_tier="tier2"
+            reason="k_ai_engine_vram_stepdown"
+        elif [ "${power_profile}" = "power-saver" ]; then
+            eff_tier="tier2"
+            reason="power_saver_stepdown"
+        else
+            eff_tier="tier1"
+            reason="user_tier1"
+        fi
     elif [ "${req_tier}" = "tier2" ]; then
         eff_tier="tier2"
         reason="user_tier2"
@@ -855,6 +903,9 @@ resolve_tier_and_apply() {
         if [ "${ai_active}" = "true" ]; then
             eff_tier="tier2"
             reason="k_ai_engine_active"
+        elif [ "${power_profile}" = "power-saver" ]; then
+            eff_tier="tier2"
+            reason="power_saver_stepdown"
         elif [ "${on_bat}" = "true" ]; then
             eff_tier="tier2"
             reason="battery_saver"
@@ -898,7 +949,21 @@ resolve_tier_and_apply() {
     sync_backend_tier_metadata "${eff_tier}" "${tier_label}" "${precision}" "${vram_est}" "${reason}"
     ini_set "${PREFS_FILE}" "Glass" "TierMode" "${req_tier}"
     ini_set "${PREFS_FILE}" "Glass" "ActiveTier" "${eff_tier}"
-    reconfigure_kwin
+    reconfigure_kwin "${prev_tier:-init}->${eff_tier}:${reason}"
+}
+
+sync_vram_governor() {
+    local saved_tier cur_mode override=""
+    saved_tier="$(read_tier_pref)"
+    cur_mode="$(read_mode_pref)"
+    if [ "${cur_mode}" = "off" ] || [ "${saved_tier}" = "tier3" ]; then
+        resolve_tier_and_apply "tier3" "off"
+        return 0
+    fi
+    if [ "${cur_mode}" = "force-on" ]; then
+        override="force-on"
+    fi
+    resolve_tier_and_apply "${saved_tier}" "${override}"
 }
 
 apply_glass_state() {
@@ -1215,41 +1280,86 @@ PYEOF
 watch_ai_loop() {
     local max_iters="${KUSHAGRA_WATCH_AI_MAX_ITERATIONS:-0}"
     local iter=0
-    local prev_ai="" prev_bat="" cur_ai="" cur_bat=""
+    local prev_ai="" prev_bat="" prev_pp="" cur_ai="" cur_bat="" cur_pp=""
 
-    resolve_tier_and_apply "auto" ""
+    sync_vram_governor
     prev_ai="$(detect_ai_engine_active)"
     prev_bat="$(detect_on_battery)"
+    prev_pp="$(detect_power_profile)"
 
-    while true; do
-        iter=$((iter + 1))
-        if [ "${max_iters}" -gt 0 ] 2>/dev/null && [ "${iter}" -ge "${max_iters}" ]; then
-            break
-        fi
-        sleep 2
+    recheck_state() {
         cur_ai="$(detect_ai_engine_active)"
         cur_bat="$(detect_on_battery)"
-        if [ "${cur_ai}" != "${prev_ai}" ] || [ "${cur_bat}" != "${prev_bat}" ]; then
+        cur_pp="$(detect_power_profile)"
+        if [ "${cur_ai}" != "${prev_ai}" ] || [ "${cur_bat}" != "${prev_bat}" ] || [ "${cur_pp}" != "${prev_pp}" ]; then
             prev_ai="${cur_ai}"
             prev_bat="${cur_bat}"
-            resolve_tier_and_apply "auto" ""
+            prev_pp="${cur_pp}"
+            sync_vram_governor
         fi
+    }
+
+    if [ "${max_iters}" -gt 0 ] 2>/dev/null; then
+        while [ "${iter}" -lt "${max_iters}" ]; do
+            iter=$((iter + 1))
+            recheck_state
+            [ "${iter}" -lt "${max_iters}" ] && sleep 1
+        done
+        return 0
+    fi
+
+    if command -v gdbus >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+        local fifo_path
+        fifo_path="$(mktemp -u "/tmp/kushagra-vram-mon.XXXXXX")"
+        if mkfifo "${fifo_path}" 2>/dev/null; then
+            local -a mon_pids=()
+            (gdbus monitor --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1 2>/dev/null || true) >"${fifo_path}" &
+            mon_pids+=("$!")
+            (gdbus monitor --system --dest org.freedesktop.UPower.PowerProfiles 2>/dev/null || true) >"${fifo_path}" &
+            mon_pids+=("$!")
+            (gdbus monitor --system --dest net.hadess.PowerProfiles 2>/dev/null || true) >"${fifo_path}" &
+            mon_pids+=("$!")
+            cleanup_vram_mon() {
+                local pid
+                for pid in "${mon_pids[@]}"; do
+                    kill "${pid}" >/dev/null 2>&1 || true
+                done
+                rm -f "${fifo_path}" >/dev/null 2>&1 || true
+            }
+            trap cleanup_vram_mon INT TERM EXIT
+            while IFS= read -r _ev_line; do
+                case "${_ev_line}" in
+                    *k_2dai_2dengine*|*PowerProfiles*|*ActiveState*|*ActiveProfile*)
+                        recheck_state
+                        ;;
+                esac
+            done <"${fifo_path}"
+            cleanup_vram_mon
+            trap - INT TERM EXIT
+            return 0
+        fi
+    fi
+
+    while true; do
+        sleep 3
+        recheck_state
     done
 }
 
 usage() {
     cat <<'EOF'
-Usage: kushagra-glass-toggle [on|off|auto|force-on|repair-rules|status]
+Usage: kushagra-glass-toggle [on|off|auto|force-on|repair-rules|sync-vram|status]
                              [--tier auto|tier1|tier2|tier3] [--tint tinted|clear]
                              [--reduce-transparency on|off] [--high-contrast on|off]
-                             [--watch-ai] [--json] [--force] [--guard]
+                             [--watch-ai] [--json] [--force] [--guard] [--quiet]
 
 Commands:
   on           Enable Liquid Glass via active tier policy (stock blurEnabled=false, Translucency=off)
   off          Switch to Tier 3 Crisp Mica Opaque (0 MiB compositor glass VRAM)
-  auto         Evaluate hardware, display, battery, and k-ai-engine.service state for Tier 1/2/3
+  auto         Evaluate hardware, display, battery, power profile, and k-ai-engine.service state for Tier 1/2/3
   force-on     Enable Liquid Glass and override hardware guard
   repair-rules Synchronize kwinrulesrc Order/rules/count & baseline Kushagra rules
+  sync-vram    Re-evaluate saved user tier preference against live k-ai-engine & power profile (step-down/restore)
   status       Show current Liquid Glass tier and optical state (--json for machine-readable output)
 
 Options:
@@ -1281,6 +1391,7 @@ ACTION=""
 JSON_OUTPUT=0
 FORCE_FLAG=0
 GUARD_FLAG=0
+QUIET_FLAG=0
 WATCH_AI_FLAG=0
 TIER_ARG=""
 TINT_ARG=""
@@ -1290,7 +1401,7 @@ HIGH_CONTRAST_ARG=""
 while [ $# -gt 0 ]; do
     arg="$1"
     case "${arg}" in
-        on|off|auto|force-on|repair-rules|status)
+        on|off|auto|force-on|repair-rules|sync-vram|status)
             if [ -n "${ACTION}" ]; then
                 echo "ERROR: Multiple actions specified ('${ACTION}' and '${arg}')." >&2
                 usage >&2
@@ -1342,6 +1453,7 @@ while [ $# -gt 0 ]; do
         --json) JSON_OUTPUT=1; shift ;;
         --force) FORCE_FLAG=1; shift ;;
         --guard) GUARD_FLAG=1; shift ;;
+        --quiet|-q) QUIET_FLAG=1; shift ;;
         -h|--help)
             usage
             exit 0
@@ -1490,6 +1602,14 @@ case "${ACTION}" in
         if [ "${JSON_OUTPUT}" -eq 1 ]; then
             print_status 1
         elif [ "${GUARD_FLAG}" -eq 0 ]; then
+            print_status 0
+        fi
+        ;;
+    sync-vram)
+        sync_vram_governor
+        if [ "${JSON_OUTPUT}" -eq 1 ]; then
+            print_status 1
+        elif [ "${QUIET_FLAG}" -eq 0 ] && [ "${GUARD_FLAG}" -eq 0 ]; then
             print_status 0
         fi
         ;;

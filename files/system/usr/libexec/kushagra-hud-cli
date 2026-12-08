@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Kushagra OS v1.3.0 Super Command HUD CLI Wrapper."""
+
+from __future__ import annotations
+
+import os
+import sys
+
+HUD_DIR = "/usr/share/kushagra-os/hud"
+REPO_HUD_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "share",
+    "kushagra-os",
+    "hud",
+)
+for candidate in (REPO_HUD_DIR, HUD_DIR):
+    if os.path.isdir(candidate) and candidate not in sys.path:
+        sys.path.insert(0, candidate)
+
+from hud_engine import main  # noqa: E402
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

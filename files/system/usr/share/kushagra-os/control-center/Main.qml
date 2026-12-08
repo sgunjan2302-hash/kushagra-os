@@ -17,7 +17,7 @@ ApplicationWindow {
     Kirigami.Theme.inherit: false
     Kirigami.Theme.colorSet: Kirigami.Theme.Window
 
-    property int currentPage: 0
+    property int currentPage: controlBackend.initialPage
     property bool isHindi: controlBackend.isHindi
     property bool showOutputDrawer: false
     property string uiWallpaper: controlBackend.uiStatus.wallpaper || "spatial"
@@ -39,7 +39,7 @@ ApplicationWindow {
         { "title": root.t("Desktop & Glass", "डेस्कटॉप व ग्लास"), "subtitle": root.t("UI Mode, Mica & A11y", "लेआउट, माइका व सुगम्यता"), "icon": "preferences-desktop-theme" },
         { "title": root.t("Ai साथी (K-AI)", "Ai साथी (स्थानीय AI)"), "subtitle": root.t("Tier, RAM & Bench", "टियर, RAM व बेंचमार्क"), "icon": "applications-science" },
         { "title": root.t("Apps & Flathub", "ऐप्स व Flathub"), "subtitle": root.t("Bazaar & Remotes", "बाज़ार व रिमोट्स"), "icon": "system-software-install" },
-        { "title": root.t("Phone & OTP", "फ़ोन मिरर व OTP"), "subtitle": root.t("scrcpy & In-Memory OTP", "मिररिंग व ज़ीरो-लॉग OTP"), "icon": "phone" },
+        { "title": root.t("Android Continuity", "Android निरंतरता"), "subtitle": root.t("QR Pair, Files & OTP", "QR पेयर, फ़ाइल व OTP"), "icon": "phone" },
         { "title": root.t("India DPI & Tally", "India DPI व Tally"), "subtitle": root.t("DSC Tokens & Business", "DSC टोकन व व्यापार"), "icon": "security-high" },
         { "title": root.t("Containers", "कंटेनर्स"), "subtitle": root.t("Podman & Distrobox", "Podman व Distrobox"), "icon": "utilities-terminal" },
         { "title": root.t("System & Health", "सिस्टम व हेल्थ"), "subtitle": root.t("bootc, Checks & Dual-Boot", "अपडेट, जांच व डुअल-बूट"), "icon": "system-upgrade" }
@@ -1764,20 +1764,24 @@ ApplicationWindow {
                     sourceComponent: Component {
                         ScrollView {
                             id: sv4
+                            implicitWidth: Kirigami.Units.gridUnit * 24
                             contentWidth: availableWidth
+                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                             clip: true
 
                             ColumnLayout {
+                                id: contPageCol
                                 width: sv4.availableWidth
                                 spacing: Kirigami.Units.largeSpacing
+                                property bool showPairQr: false
 
                         Item { implicitHeight: Kirigami.Units.smallSpacing }
 
+                        // Card 1: Paired Android Devices & Quick File Share
                         Rectangle {
                             Layout.fillWidth: true
                             Layout.leftMargin: Kirigami.Units.largeSpacing
                             Layout.rightMargin: Kirigami.Units.largeSpacing
-                            Layout.bottomMargin: Kirigami.Units.largeSpacing
                             implicitHeight: contCard.implicitHeight + Kirigami.Units.largeSpacing * 2
                             radius: Kirigami.Units.smallSpacing * 2
                             color: Kirigami.Theme.alternateBackgroundColor
@@ -1792,10 +1796,21 @@ ApplicationWindow {
 
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    Kirigami.Heading { Layout.fillWidth: true; level: 4; text: "Android Phone Mirror (scrcpy) & In-Memory OTP"; font.family: "sans-serif" }
+                                    Kirigami.Heading {
+                                        Layout.fillWidth: true
+                                        level: 4
+                                        text: root.t("Android Continuity & Devices", "Android निरंतरता व डिवाइस")
+                                        font.family: "sans-serif"
+                                    }
                                     StatusPill {
-                                        text: "OTP Watch: " + (controlBackend.continuityStatus.otp_watch_status || "unknown")
-                                        badgeColor: controlBackend.continuityStatus.otp_watch_status === "active" ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.neutralTextColor
+                                        text: (controlBackend.continuityStatus.pause_continuity
+                                            ? root.t("Paused", "रोका गया")
+                                            : (root.t("OTP: ", "OTP: ") + (controlBackend.continuityStatus.otp_watch_status || "unknown")))
+                                        badgeColor: controlBackend.continuityStatus.pause_continuity
+                                            ? Kirigami.Theme.neutralTextColor
+                                            : (controlBackend.continuityStatus.otp_watch_status === "active"
+                                                ? Kirigami.Theme.positiveTextColor
+                                                : Kirigami.Theme.neutralTextColor)
                                     }
                                 }
 
@@ -1803,31 +1818,388 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     spacing: Kirigami.Units.mediumSpacing
                                     MetricBox {
-                                        label: "scrcpy Mirror"
-                                        value: controlBackend.continuityStatus.scrcpy_installed ? "Ready" : "Not Installed"
-                                    }
-                                    MetricBox {
-                                        label: "ADB Devices"
-                                        value: String(controlBackend.continuityStatus.adb_connected || 0)
-                                    }
-                                    MetricBox {
-                                        label: "KDE Connect Paired"
+                                        label: root.t("Paired Phones", "जुड़े फ़ोन")
                                         value: String(controlBackend.continuityStatus.paired_count || 0) + " (" + String(controlBackend.continuityStatus.reachable_count || 0) + " online)"
                                     }
                                     MetricBox {
-                                        label: "OTP Watcher"
+                                        label: root.t("scrcpy Mirror", "स्क्रीन मिरर")
+                                        value: controlBackend.continuityStatus.scrcpy_installed ? root.t("Ready", "तैयार") : root.t("Not Installed", "इंस्टॉल नहीं")
+                                    }
+                                    MetricBox {
+                                        label: root.t("ADB Devices", "ADB डिवाइस")
+                                        value: String(controlBackend.continuityStatus.adb_connected || 0)
+                                    }
+                                    MetricBox {
+                                        label: root.t("OTP Bridge", "OTP ब्रिज")
                                         value: controlBackend.continuityStatus.otp_watch_status || "unknown"
                                     }
                                 }
 
+                                // Paired Device Cards
+                                Repeater {
+                                    model: controlBackend.continuityStatus.devices || []
+                                    delegate: Rectangle {
+                                        id: pairedDevRow
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        implicitHeight: devRowLayout.implicitHeight + Kirigami.Units.mediumSpacing * 2
+                                        radius: Kirigami.Units.smallSpacing * 1.5
+                                        color: Kirigami.Theme.backgroundColor
+                                        border.width: 1
+                                        border.color: root.cardBorderColor(Boolean(modelData.reachable))
+
+                                        RowLayout {
+                                            id: devRowLayout
+                                            anchors.fill: parent
+                                            anchors.margins: Kirigami.Units.mediumSpacing
+                                            spacing: Kirigami.Units.mediumSpacing
+
+                                            Kirigami.Icon {
+                                                source: "smartphone"
+                                                fallback: "phone"
+                                                Layout.preferredWidth: Kirigami.Units.iconSizes.medium
+                                                Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 2
+
+                                                Label {
+                                                    Layout.fillWidth: true
+                                                    text: String(modelData.name || modelData.id || "Android Device")
+                                                    font.family: "sans-serif"
+                                                    font.weight: Font.DemiBold
+                                                    font.pixelSize: 13
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                RowLayout {
+                                                    spacing: Kirigami.Units.smallSpacing
+                                                    Label {
+                                                        text: Boolean(modelData.reachable)
+                                                            ? root.t("Connected · Nearby", "कनेक्टेड · पास उपलब्ध")
+                                                            : root.t("Paired · Offline", "पेयर्ड · ऑफ़लाइन")
+                                                        color: Boolean(modelData.reachable)
+                                                            ? Kirigami.Theme.positiveTextColor
+                                                            : Kirigami.Theme.textColor
+                                                        opacity: Boolean(modelData.reachable) ? 1.0 : 0.70
+                                                        font.family: "sans-serif"
+                                                        font.pixelSize: 11
+                                                    }
+                                                    Label {
+                                                        visible: Number(modelData.battery_pct ?? -1) >= 0
+                                                        text: "· " + root.t("Battery ", "बैटरी ") + String(modelData.battery_pct) + "%" + (Boolean(modelData.charging) ? root.t(" (Charging)", " (चार्ज)") : "")
+                                                        font.family: "sans-serif"
+                                                        font.pixelSize: 11
+                                                        font.features: ({ "tnum": 1 })
+                                                    }
+                                                }
+                                            }
+
+                                            Button {
+                                                text: root.t("Send File", "फ़ाइल भेजें")
+                                                Accessible.name: root.t("Send file to " + String(modelData.name || "phone"), "फ़ोन पर फ़ाइल भेजें")
+                                                icon.name: "document-send"
+                                                enabled: !controlBackend.busy && Boolean(modelData.reachable)
+                                                onClicked: controlBackend.sendFileToPhone(String(modelData.id || ""), "")
+                                            }
+                                            Button {
+                                                text: root.t("Ring", "रिंग करें")
+                                                Accessible.name: text
+                                                enabled: !controlBackend.busy && Boolean(modelData.reachable)
+                                                onClicked: controlBackend.ringPhoneDevice(String(modelData.id || ""))
+                                            }
+                                            Button {
+                                                flat: true
+                                                text: root.t("Unpair", "हटाएँ")
+                                                Accessible.name: text
+                                                enabled: !controlBackend.busy
+                                                onClicked: controlBackend.unpairPhoneDevice(String(modelData.id || ""))
+                                            }
+                                        }
+                                    }
+                                }
+
                                 NoticeBanner {
-                                    title: "Zero-Disk-Logging OTP Privacy Rule"
+                                    visible: (controlBackend.continuityStatus.devices || []).length === 0
+                                    title: root.t("No Phone Paired Yet", "अभी कोई फ़ोन पेयर नहीं है")
+                                    body: root.t(
+                                        "Use 'Pair Phone (1-Click / QR)' below after opening KDE Connect on your Android phone on the same Wi-Fi network.",
+                                        "समान Wi-Fi नेटवर्क पर अपने Android फ़ोन में KDE Connect खोलकर नीचे 'Pair Phone (1-Click / QR)' का उपयोग करें।"
+                                    )
+                                    toneColor: Kirigami.Theme.highlightColor
+                                }
+
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.smallSpacing
+
+                                    Button {
+                                        text: root.t("1-Click Pair Phone", "1-क्लिक फ़ोन पेयर")
+                                        Accessible.name: text
+                                        icon.name: "list-add"
+                                        highlighted: true
+                                        enabled: !controlBackend.busy
+                                        onClicked: {
+                                            contPageCol.showPairQr = true;
+                                            controlBackend.scanNearbyPhones();
+                                        }
+                                    }
+                                    Button {
+                                        text: contPageCol.showPairQr ? root.t("Hide QR Code", "QR कोड छिपाएँ") : root.t("Show QR Code", "QR कोड दिखाएँ")
+                                        Accessible.name: text
+                                        onClicked: contPageCol.showPairQr = !contPageCol.showPairQr
+                                    }
+                                    Button {
+                                        text: root.t("Launch Phone Mirror", "फ़ोन मिरर खोलें")
+                                        Accessible.name: text
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.launchPhoneMirror()
+                                    }
+                                    Button {
+                                        text: root.t("Refresh", "रिफ़्रेश")
+                                        Accessible.name: "Refresh phone continuity and OTP status"
+                                        icon.name: "view-refresh"
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.getContinuityStatus()
+                                    }
+                                }
+                            }
+                        }
+
+                        // Card 2: 1-Click Pair Discovery & Scannable QR Flow
+                        Rectangle {
+                            visible: contPageCol.showPairQr || (controlBackend.continuityStatus.nearby_unpaired || []).length > 0
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Kirigami.Units.largeSpacing
+                            Layout.rightMargin: Kirigami.Units.largeSpacing
+                            implicitHeight: pairCardCol.implicitHeight + Kirigami.Units.largeSpacing * 2
+                            radius: Kirigami.Units.smallSpacing * 2
+                            color: Kirigami.Theme.alternateBackgroundColor
+                            border.width: 1
+                            border.color: root.cardBorderColor(true)
+
+                            ColumnLayout {
+                                id: pairCardCol
+                                anchors.fill: parent
+                                anchors.margins: Kirigami.Units.largeSpacing
+                                spacing: Kirigami.Units.mediumSpacing
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Kirigami.Heading {
+                                        Layout.fillWidth: true
+                                        level: 4
+                                        text: root.t("1-Click Phone Pairing & QR Code", "1-क्लिक फ़ोन पेयरिंग व QR कोड")
+                                        font.family: "sans-serif"
+                                    }
+                                    Button {
+                                        text: root.t("Scan Nearby", "पास स्कैन करें")
+                                        Accessible.name: text
+                                        icon.name: "view-refresh"
+                                        enabled: !controlBackend.busy
+                                        onClicked: controlBackend.scanNearbyPhones()
+                                    }
+                                }
+
+                                Repeater {
+                                    model: controlBackend.continuityStatus.nearby_unpaired || []
+                                    delegate: RowLayout {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        spacing: Kirigami.Units.mediumSpacing
+
+                                        Kirigami.Icon {
+                                            source: "smartphone"
+                                            Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                                            Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: String(modelData.name || modelData.id) + root.t(" · Ready to Pair", " · पेयरिंग के लिए तैयार")
+                                            font.family: "sans-serif"
+                                            font.pixelSize: 12
+                                        }
+                                        Button {
+                                            text: root.t("Pair Now", "अभी पेयर करें")
+                                            Accessible.name: text
+                                            highlighted: true
+                                            enabled: !controlBackend.busy
+                                            onClicked: controlBackend.pairPhoneDevice(String(modelData.id || ""))
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.largeSpacing
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 148
+                                        Layout.preferredHeight: 148
+                                        radius: Kirigami.Units.smallSpacing
+                                        color: Kirigami.Theme.backgroundColor
+                                        border.width: 1
+                                        border.color: root.cardBorderColor(false)
+
+                                        Image {
+                                            anchors.fill: parent
+                                            anchors.margins: 8
+                                            source: controlBackend.continuityStatus.qr_data_uri || ""
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: false
+                                            visible: (controlBackend.continuityStatus.qr_data_uri || "").length > 0
+                                        }
+
+                                        Label {
+                                            anchors.centerIn: parent
+                                            visible: (controlBackend.continuityStatus.qr_data_uri || "").length === 0
+                                            text: "QR Preview"
+                                            font.family: "sans-serif"
+                                            font.pixelSize: 11
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Kirigami.Units.smallSpacing
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            font.family: "sans-serif"
+                                            font.pixelSize: 12
+                                            text: root.t(
+                                                "1. Install KDE Connect on your Android phone and connect to the same Wi-Fi.\n2. Scan this QR or tap your PC name in the phone app.\n3. Allow Notification Access on Android for instant Top HUD OTP pills.",
+                                                "1. अपने Android फ़ोन में KDE Connect इंस्टॉल कर उसी Wi-Fi से जुड़ें।\n2. यह QR स्कैन करें या फ़ोन ऐप में PC का नाम चुनें।\n3. टॉप HUD OTP पिल के लिए Notification Access की अनुमति दें।"
+                                            )
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WrapAnywhere
+                                            font.family: "monospace"
+                                            font.pixelSize: 10
+                                            opacity: 0.78
+                                            text: controlBackend.continuityStatus.qr_uri || "kdeconnect://pair"
+                                        }
+
+                                        Button {
+                                            text: root.t("Open KDE Connect App", "KDE Connect ऐप खोलें")
+                                            Accessible.name: text
+                                            onClicked: controlBackend.pairPhoneDevice("")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Card 3: Privacy Toggles & OTP Guard
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: Kirigami.Units.largeSpacing
+                            Layout.rightMargin: Kirigami.Units.largeSpacing
+                            Layout.bottomMargin: Kirigami.Units.largeSpacing
+                            implicitHeight: privCol.implicitHeight + Kirigami.Units.largeSpacing * 2
+                            radius: Kirigami.Units.smallSpacing * 2
+                            color: Kirigami.Theme.alternateBackgroundColor
+                            border.width: 1
+                            border.color: root.cardBorderColor(false)
+
+                            ColumnLayout {
+                                id: privCol
+                                anchors.fill: parent
+                                anchors.margins: Kirigami.Units.largeSpacing
+                                spacing: Kirigami.Units.mediumSpacing
+
+                                Kirigami.Heading {
+                                    Layout.fillWidth: true
+                                    level: 4
+                                    text: root.t("OTP & Clipboard Privacy Controls", "OTP व क्लिपबोर्ड गोपनीयता नियंत्रण")
+                                    font.family: "sans-serif"
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.mediumSpacing
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        font.family: "sans-serif"
+                                        font.pixelSize: 12
+                                        text: root.t("Auto-Copy OTPs to Wayland Clipboard (RAM only)", "OTP अपने-आप Wayland क्लिपबोर्ड में कॉपी करें (केवल RAM)")
+                                    }
+                                    Switch {
+                                        Accessible.name: root.t("Auto-Copy OTPs to Wayland Clipboard", "OTP ऑटो-कॉपी")
+                                        checked: Boolean(controlBackend.continuityStatus.auto_copy_otp)
+                                        enabled: !controlBackend.busy
+                                        onToggled: controlBackend.setContinuityPref("auto_copy_otp", checked)
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.mediumSpacing
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        font.family: "sans-serif"
+                                        font.pixelSize: 12
+                                        text: root.t("Auto-Clear OTP from Clipboard (60s)", "60 सेकंड में क्लिपबोर्ड से OTP स्वतः साफ़ करें")
+                                    }
+                                    Switch {
+                                        Accessible.name: root.t("Auto-Clear OTP from Clipboard (60s)", "60 सेकंड में OTP साफ़ करें")
+                                        checked: Number(controlBackend.continuityStatus.auto_clear_otp_seconds ?? 60) > 0
+                                        enabled: !controlBackend.busy
+                                        onToggled: controlBackend.setContinuityPref("auto_clear_otp_seconds", checked ? 60 : 0)
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.mediumSpacing
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        font.family: "sans-serif"
+                                        font.pixelSize: 12
+                                        text: root.t("Clipboard Sync across Paired Devices (Opt-In)", "पेयर्ड डिवाइस पर क्लिपबोर्ड सिंक (वैकल्पिक)")
+                                    }
+                                    Switch {
+                                        Accessible.name: root.t("Clipboard Sync across Paired Devices", "क्लिपबोर्ड सिंक")
+                                        checked: Boolean(controlBackend.continuityStatus.clipboard_sync)
+                                        enabled: !controlBackend.busy
+                                        onToggled: controlBackend.setContinuityPref("clipboard_sync", checked)
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Kirigami.Units.mediumSpacing
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        font.family: "sans-serif"
+                                        font.pixelSize: 12
+                                        text: root.t("Pause Continuity (Suppress OTP Pills & Auto-Copy)", "निरंतरता रोकें (OTP पिल व ऑटो-कॉपी रोकें)")
+                                    }
+                                    Switch {
+                                        Accessible.name: root.t("Pause Continuity", "निरंतरता रोकें")
+                                        checked: Boolean(controlBackend.continuityStatus.pause_continuity)
+                                        enabled: !controlBackend.busy
+                                        onToggled: controlBackend.setContinuityPref("pause_continuity", checked)
+                                    }
+                                }
+
+                                NoticeBanner {
+                                    title: root.t("Zero-Disk-Logging OTP Privacy Rule", "ज़ीरो-डिस्क-लॉगिंग OTP गोपनीयता नियम")
                                     body: controlBackend.continuityStatus.privacy_rule || "kushagra-otp-watch runs strictly in-memory with zero disk logging."
                                     toneColor: Kirigami.Theme.positiveTextColor
                                 }
 
                                 NoticeBanner {
-                                    title: "Indian Banking & Developer Options Advisory"
+                                    title: root.t("Indian Banking & Developer Options Advisory", "भारतीय बैंकिंग व डेवलपर विकल्प सलाह")
                                     body: controlBackend.continuityStatus.banking_advisory || "Disable Android Developer Options before opening Indian banking or UPI apps."
                                     toneColor: Kirigami.Theme.neutralTextColor
                                 }
@@ -1837,24 +2209,18 @@ ApplicationWindow {
                                     spacing: Kirigami.Units.smallSpacing
 
                                     Button {
-                                        text: "Launch Phone Mirror"
-                                        Accessible.name: text
-                                        highlighted: true
-                                        enabled: !controlBackend.busy
-                                        onClicked: controlBackend.launchPhoneMirror()
-                                    }
-                                    Button {
-                                        text: controlBackend.continuityStatus.otp_watch_status === "active" ? "Stop OTP Watcher" : "Start OTP Watcher"
+                                        text: controlBackend.continuityStatus.otp_watch_status === "active"
+                                            ? root.t("Stop OTP Watcher", "OTP वॉचर बंद करें")
+                                            : root.t("Start OTP Watcher", "OTP वॉचर चालू करें")
                                         Accessible.name: text
                                         enabled: !controlBackend.busy
                                         onClicked: controlBackend.toggleOtpWatch(controlBackend.continuityStatus.otp_watch_status !== "active")
                                     }
                                     Button {
-                                        text: "Refresh"
-                                        Accessible.name: "Refresh phone continuity and OTP status"
-                                        icon.name: "view-refresh"
+                                        text: root.t("Clear Active OTP Clipboard", "सक्रिय OTP क्लिपबोर्ड साफ़ करें")
+                                        Accessible.name: text
                                         enabled: !controlBackend.busy
-                                        onClicked: controlBackend.getContinuityStatus()
+                                        onClicked: controlBackend.clearOtpClipboardNow()
                                     }
                                 }
                             }

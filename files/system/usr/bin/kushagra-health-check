@@ -620,6 +620,32 @@ else
     record_fail "Distrobox Podman 6.2 compat config or wrapper missing"
 fi
 
+# 36. v1.3.0: Android Continuity Bridge (OTP Parser, OtpBridge & Top HUD Pill)
+echo -n "Checking Android Continuity Bridge (OTP Bridge, Parser & QR)... "
+if [ -f "/usr/libexec/kushagra_otp_parser.py" ] \
+    && [ -x "/usr/libexec/kushagra-otp-bridge" ] \
+    && command -v qrencode >/dev/null 2>&1 \
+    && /usr/libexec/kushagra-otp-bridge --check --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("zero_disk_writes") is True' 2>/dev/null \
+    && /usr/libexec/kushagra-otp-bridge --extract-test "HDFC Bank OTP 482910 for UPI transfer. Do not share." --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("matched") is True and d.get("digits")==6' 2>/dev/null; then
+    record_pass "Android Continuity Bridge (OTP parser, D-Bus bridge & qrencode QR) ready"
+else
+    record_fail "Android Continuity Bridge missing/failed check"
+fi
+
+# 37. v1.3.0: Super Command HUD (Alt+Space, Safe AST Math), 14px/8px OSD SVGs & VRAM Governor
+echo -n "Checking Super Command HUD, 14px/8px OSD SVGs & VRAM Governor... "
+if [ -x "/usr/libexec/kushagra-hud-cli" ] \
+    && /usr/libexec/kushagra-hud-cli --mode math --query "11800 - 18% gst" --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("value")=="10000"' 2>/dev/null \
+    && grep -q 'Alt+Space' /etc/xdg/kglobalshortcutsrc 2>/dev/null \
+    && [ -f "/usr/share/plasma/desktoptheme/kushagra-spatial/dialogs/background.svgz" ] \
+    && [ -f "/usr/share/plasma/desktoptheme/kushagra-spatial/widgets/bar_meter_horizontal.svgz" ] \
+    && [ -f "/usr/lib/systemd/user/k-ai-engine.service.d/10-vram-governor.conf" ] \
+    && [ -f "/usr/lib/systemd/user/kushagra-vram-governor.service" ]; then
+    record_pass "Super Command HUD (AST/GST), 14px/8px OSD SVGs & 3-tier VRAM Governor verified"
+else
+    record_fail "Super Command HUD / OSD SVGs / VRAM Governor check failed"
+fi
+
 echo "================================================================================"
 echo "Health Verification Summary: PASS: $pass_count | WARN: $warn_count | FAIL: $fail_count"
 echo "================================================================================"

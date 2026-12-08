@@ -73,7 +73,8 @@ colorizer.writeConfig(
 
 panel.addWidget("org.kde.plasma.panelspacer");
 
-panel.addWidget("org.kushagra.launchpad");
+var launchpad = panel.addWidget("org.kushagra.launchpad");
+launchpad.globalShortcut = "Alt+Space";
 panel.addWidget("org.kde.plasma.marginsseparator");
 
 var tasks = panel.addWidget("org.kde.plasma.icontasks");

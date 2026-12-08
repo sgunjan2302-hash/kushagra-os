@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""Kushagra OS Android Continuity D-Bus Event & Action Bridge.
+
+Provides a zero-polling event waiter (--wait-event with PR_SET_PDEATHSIG) and
+in-session D-Bus action wrappers for org.kushagra.tophud and Control Center.
+
+Zero plaintext OTP disk writes or journald/stderr logging.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import shutil
+import signal
+import sys
+from typing import Any
+
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from kushagra_otp_parser import mask_otp, parse_otp  # noqa: E402
+
+try:
+    import gi  # type: ignore[import-not-found]
+
+    gi.require_version("Gio", "2.0")
+    gi.require_version("GLib", "2.0")
+    from gi.repository import Gio, GLib  # type: ignore[import-not-found]
+
+    HAS_GI = True
+except Exception:
+    Gio = None  # type: ignore[assignment]
+    GLib = None  # type: ignore[assignment]
+    HAS_GI = False
+
+OTP_BRIDGE_BUS = "org.kushagra.OtpBridge"
+OTP_BRIDGE_PATH = "/org/kushagra/OtpBridge"
+OTP_BRIDGE_IFACE = "org.kushagra.OtpBridge"
+KDECONNECT_BUS = "org.kde.kdeconnect"
+DEFAULT_CONTINUITY_CONF = "/etc/xdg/kdeconnect/kushagra-continuity-defaults.conf"
+
+PR_SET_PDEATHSIG = 1
+SAFE_EVENT_KEYS = (
+    "event",
+    "sender",
+    "masked_otp",
+    "auto_copied",
+    "auto_clear_seconds",
+    "nonce",
+    "ttl_ms",
+)
+
+
+def _install_parent_death_signal() -> None:
+    """Ensure child exits immediately on SIGTERM if parent (plasmashell) terminates."""
+    orig_ppid = os.getppid()
+    try:
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
+    except Exception:
+        return
+    # Guard against parent dying between fork and prctl
+    if os.getppid() != orig_ppid and os.getppid() == 1:
+        raise SystemExit(0)
+
+
+def _sanitize_event_payload(raw_json: str) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(raw_json)
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return {
+        "event": str(parsed.get("event") or ""),
+        "sender": str(parsed.get("sender") or "Phone")[:32],
+        "masked_otp": str(parsed.get("masked_otp") or ""),
+        "auto_copied": bool(parsed.get("auto_copied", False)),
+        "auto_clear_seconds": int(parsed.get("auto_clear_seconds") or 0),
+        "nonce": str(parsed.get("nonce") or ""),
+        "ttl_ms": int(parsed.get("ttl_ms") or 0),
+    }
+
+
+def wait_for_event(timeout_seconds: float = 0.0, accept_events: tuple[str, ...] = ()) -> int:
+    """Block on D-Bus OtpEvent signal with zero polling and emit safe JSON metadata."""
+    if not HAS_GI or Gio is None or GLib is None:
+        sys.stdout.write(json.dumps({"event": "error", "reason": "pygobject_missing"}) + "\n")
+        sys.stdout.flush()
+        return 1
+
+    _install_parent_death_signal()
+
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except Exception:
+        sys.stdout.write(json.dumps({"event": "error", "reason": "no_session_dbus"}) + "\n")
+        sys.stdout.flush()
+        return 1
+
+    loop = GLib.MainLoop()
+    result_box: dict[str, Any] = {"payload": None, "rc": 0}
+
+    def _on_signal(
+        _conn: Any,
+        _sender: str,
+        _path: str,
+        _iface: str,
+        _sig: str,
+        parameters: Any,
+        _user_data: Any,
+    ) -> None:
+        try:
+            raw_json = str(parameters.unpack()[0])
+            safe = _sanitize_event_payload(raw_json)
+            if not safe or not safe["event"]:
+                return
+            if accept_events and safe["event"] not in accept_events:
+                return
+            result_box["payload"] = safe
+            loop.quit()
+        except Exception:
+            return
+
+    sub_id = bus.signal_subscribe(
+        OTP_BRIDGE_BUS,
+        OTP_BRIDGE_IFACE,
+        "OtpEvent",
+        OTP_BRIDGE_PATH,
+        None,
+        Gio.DBusSignalFlags.NONE,
+        _on_signal,
+        None,
+    )
+
+    timeout_id: int | None = None
+    if timeout_seconds > 0:
+        def _on_timeout() -> bool:
+            result_box["rc"] = 124
+            loop.quit()
+            return False
+
+        timeout_id = GLib.timeout_add(int(timeout_seconds * 1000), _on_timeout)
+
+    def _on_stop(*_args: Any) -> bool:
+        result_box["rc"] = 143
+        loop.quit()
+        return False
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, _on_stop)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, _on_stop)
+
+    try:
+        loop.run()
+    finally:
+        bus.signal_unsubscribe(sub_id)
+        if timeout_id is not None and result_box["payload"] is not None:
+            try:
+                GLib.source_remove(timeout_id)
+            except Exception:
+                pass
+
+    if result_box["payload"] is not None:
+        sys.stdout.write(json.dumps(result_box["payload"], separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+        return 0
+    return int(result_box["rc"]) or 1
+
+
+def _call_bridge(method: str, params: Any, reply_type: str) -> tuple[bool, Any]:
+    if not HAS_GI or Gio is None or GLib is None:
+        return False, "pygobject_missing"
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = bus.call_sync(
+            OTP_BRIDGE_BUS,
+            OTP_BRIDGE_PATH,
+            OTP_BRIDGE_IFACE,
+            method,
+            params,
+            GLib.VariantType(reply_type),
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+        )
+        return True, res.unpack()
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
+def run_check(json_output: bool) -> int:
+    dbus_ok = False
+    bridge_active = False
+    kdeconnect_active = False
+    if HAS_GI and Gio is not None and GLib is not None:
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            dbus_ok = True
+            names_res = bus.call_sync(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "ListNames",
+                None,
+                GLib.VariantType("(as)"),
+                Gio.DBusCallFlags.NONE,
+                1000,
+                None,
+            )
+            names = set(names_res.unpack()[0])
+            bridge_active = OTP_BRIDGE_BUS in names
+            kdeconnect_active = KDECONNECT_BUS in names
+        except Exception:
+            dbus_ok = False
+
+    payload = {
+        "ok": HAS_GI,
+        "pygobject_available": HAS_GI,
+        "dbus_session_available": dbus_ok,
+        "otp_bridge_bus_active": bridge_active,
+        "kdeconnect_bus_active": kdeconnect_active,
+        "wl_copy_available": bool(shutil.which("wl-copy")),
+        "wl_paste_available": bool(shutil.which("wl-paste")),
+        "zero_disk_writes": True,
+    }
+    if json_output:
+        sys.stdout.write(json.dumps(payload, indent=2) + "\n")
+    else:
+        print("=== Kushagra OTP Bridge Check ===")
+        print(f"PyGObject       : {'PASS' if HAS_GI else 'FAIL'}")
+        print(f"Session D-Bus   : {'PASS' if dbus_ok else 'INFO'}")
+        print(f"OtpBridge Active: {bridge_active}")
+        print(f"KDE Connect     : {kdeconnect_active}")
+    return 0 if HAS_GI else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="kushagra-otp-bridge",
+        description="Kushagra OS in-session Android Continuity D-Bus bridge (zero disk logs).",
+    )
+    parser.add_argument("--wait-event", action="store_true", help="Block until next OtpEvent signal (zero polling).")
+    parser.add_argument("--timeout", type=float, default=0.0, help="Optional timeout in seconds for --wait-event.")
+    parser.add_argument("--copy", metavar="NONCE", help="Copy OTP for NONCE via wl-copy.")
+    parser.add_argument("--dismiss", metavar="NONCE", help="Dismiss and purge NONCE from RAM.")
+    parser.add_argument("--reveal", metavar="NONCE", help="Return OTP for NONCE strictly to caller stdout.")
+    parser.add_argument("--clear-clipboard", action="store_true", help="Clear clipboard if it still matches active OTP.")
+    parser.add_argument("--reload", action="store_true", help="Signal OtpWatch daemon to reload continuity.conf.")
+    parser.add_argument("--check", action="store_true", help="Probe D-Bus & Wayland clipboard bridge readiness.")
+    parser.add_argument("--extract-test", metavar="TEXT", help="Test parser in-memory (masked output only).")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.extract_test is not None:
+        parsed = parse_otp(args.extract_test)
+        out = {
+            "matched": parsed is not None,
+            "digits": parsed.digits if parsed else 0,
+            "masked_otp": parsed.masked_otp if parsed else mask_otp(""),
+            "pattern": parsed.pattern if parsed else "",
+        }
+        sys.stdout.write(json.dumps(out) + "\n")
+        return 0
+
+    if args.check:
+        return run_check(json_output=args.json)
+
+    if args.wait_event:
+        return wait_for_event(timeout_seconds=args.timeout)
+
+    if args.copy:
+        ok, data = _call_bridge("CopyNonce", GLib.Variant("(s)", (args.copy,)), "(bs)")
+        if ok:
+            res_ok, status = data
+            sys.stdout.write(json.dumps({"ok": bool(res_ok), "status": str(status)}) + "\n")
+            return 0 if res_ok else 1
+        sys.stdout.write(json.dumps({"ok": False, "status": str(data)}) + "\n")
+        return 1
+
+    if args.dismiss:
+        ok, data = _call_bridge("DismissNonce", GLib.Variant("(s)", (args.dismiss,)), "(b)")
+        res_ok = bool(data[0]) if ok else False
+        sys.stdout.write(json.dumps({"ok": res_ok}) + "\n")
+        return 0 if ok else 1
+
+    if args.reveal:
+        ok, data = _call_bridge("RevealNonce", GLib.Variant("(s)", (args.reveal,)), "(bs)")
+        if ok:
+            res_ok, otp = data
+            sys.stdout.write(json.dumps({"ok": bool(res_ok), "otp": str(otp)}) + "\n")
+            sys.stdout.flush()
+            return 0 if res_ok else 1
+        sys.stdout.write(json.dumps({"ok": False, "otp": ""}) + "\n")
+        return 1
+
+    if args.clear_clipboard:
+        ok, data = _call_bridge("ClearClipboardNow", None, "(bs)")
+        if ok:
+            res_ok, status = data
+            sys.stdout.write(json.dumps({"ok": bool(res_ok), "status": str(status)}) + "\n")
+            return 0 if res_ok else 1
+        sys.stdout.write(json.dumps({"ok": False, "status": str(data)}) + "\n")
+        return 1
+
+    if args.reload:
+        ok, data = _call_bridge("ReloadConfig", None, "(b)")
+        res_ok = bool(data[0]) if ok else False
+        sys.stdout.write(json.dumps({"ok": res_ok}) + "\n")
+        return 0 if res_ok else 1
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

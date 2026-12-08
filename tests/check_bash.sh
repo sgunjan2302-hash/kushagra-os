@@ -61,6 +61,9 @@ for py in \
     files/system/usr/bin/kushagra-dpi-doctor \
     files/system/usr/bin/kushagra-s0ix-audit \
     files/system/usr/libexec/kushagra-otp-watch \
+    files/system/usr/libexec/kushagra-otp-bridge \
+    files/system/usr/libexec/kushagra_otp_parser.py \
+    files/system/usr/libexec/kushagra-hud-cli \
     files/system/usr/libexec/k-ai-broker \
     files/system/usr/libexec/k-ai-krunner \
     files/system/usr/libexec/k-ai-ragd \
@@ -70,6 +73,7 @@ for py in \
     files/system/usr/share/kushagra-os/winrun/*.py \
     files/system/usr/share/kushagra-os/apkrun/*.py \
     files/system/usr/share/kushagra-os/kai/*.py \
+    files/system/usr/share/kushagra-os/hud/*.py \
     files/system/usr/libexec/kushagra-installer-backend \
     files/system/usr/bin/kushagra-voice-bench \
     files/system/usr/bin/kushagra-ai-bench \
@@ -83,7 +87,8 @@ for py in \
     tests/e2e_v060_f45.py \
     tests/e2e_v070_india_dpi.py \
     tests/e2e_v080_sealed_boot.py \
-    tests/e2e_v090_rc.py; do
+    tests/e2e_v090_rc.py \
+    tests/test_v130_features.py; do
     "$PY_BIN" -m py_compile "$py"
     echo "PASS py_compile: $py"
 done

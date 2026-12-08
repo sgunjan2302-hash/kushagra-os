@@ -2453,7 +2453,7 @@ try:
         'files/system/usr/share/kushagra-os/icons/squircle/systemsettings.svg',
     ]
     has_migration_v101 = (
-        'TARGET_UX_VERSION="1.2.0"' in ux_mig_src
+        'TARGET_UX_VERSION="1.3.0"' in ux_mig_src
         and 'org.kde.desktopcontainment' in ux_mig_src
         and 'Containment=org.kde.desktopcontainment' in tuning_v102
         and 'Containment=org.kde.plasma.desktop' not in tuning_v102
@@ -2904,5 +2904,54 @@ try:
         )
 except Exception as e:
     record('v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke', 'FAIL', str(e))
+
+# 36. v1.3.0 Android Continuity Bridge, Super Command HUD (Alt+Space), OSD 14px/8px SVGs & 3-Tier VRAM Governor
+try:
+    otp_parser_raw = open('files/system/usr/libexec/kushagra_otp_parser.py', 'r', encoding='utf-8').read()
+    otp_bridge_raw = open('files/system/usr/libexec/kushagra-otp-bridge', 'r', encoding='utf-8').read()
+    hud_eng_raw = open('files/system/usr/share/kushagra-os/hud/hud_engine.py', 'r', encoding='utf-8').read()
+    hud_cli_raw = open('files/system/usr/libexec/kushagra-hud-cli', 'r', encoding='utf-8').read()
+    tophud_v13 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    lpad_v13 = open('files/system/usr/share/plasma/plasmoids/org.kushagra.launchpad/contents/ui/main.qml', 'r', encoding='utf-8').read()
+    cc_qml_v13 = open('files/system/usr/share/kushagra-os/control-center/Main.qml', 'r', encoding='utf-8').read()
+    cc_py_v13 = open('files/system/usr/share/kushagra-os/control-center/main.py', 'r', encoding='utf-8').read()
+    glass_v13 = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
+    preset_dx = open('files/system/usr/lib/systemd/user-preset/85-kushagra-dx.preset', 'r', encoding='utf-8').read()
+
+    v13_continuity_ok = (
+        'parse_otp' in otp_parser_raw
+        and 'org.kushagra.OtpBridge' in otp_bridge_raw
+        and '--wait-event' in otp_bridge_raw
+        and 'otpPillWindow' in tophud_v13
+        and 'kushagra-otp-bridge' in tophud_v13
+        and 'qrencode' in cc_py_v13
+        and 'auto_clear_otp_seconds' in cc_qml_v13
+        and 'pairPhoneDevice' in cc_qml_v13
+    )
+    v13_hud_ok = (
+        'ast.parse' in hud_eng_raw
+        and 'eval(' not in hud_eng_raw
+        and 'RAGD_QUERY_URL' in hud_eng_raw
+        and 'kushagra-hud-cli' in lpad_v13
+        and os.access('files/system/usr/libexec/kushagra-hud-cli', os.X_OK)
+        and 'activate application launcher=Alt+Space' in open('files/system/etc/xdg/kglobalshortcutsrc', 'r', encoding='utf-8').read()
+        and '[services][org.kde.krunner.desktop]\n_launch=Search' in open('files/system/etc/xdg/kglobalshortcutsrc', 'r', encoding='utf-8').read()
+        and 'launchpad.globalShortcut = "Alt+Space"' in open('files/system/usr/share/kushagra-os/layouts/mac-glass.js', 'r', encoding='utf-8').read()
+    )
+    v13_vram_osd_ok = (
+        os.path.isfile('files/system/usr/share/plasma/desktoptheme/kushagra-spatial/dialogs/background.svgz')
+        and os.path.isfile('files/system/usr/share/plasma/desktoptheme/kushagra-spatial/widgets/bar_meter_horizontal.svgz')
+        and os.path.isfile('files/system/usr/lib/systemd/user/k-ai-engine.service.d/10-vram-governor.conf')
+        and os.path.isfile('files/system/usr/lib/systemd/user/kushagra-vram-governor.service')
+        and 'enable kushagra-vram-governor.service' in preset_dx
+        and 'sync-vram' in glass_v13
+        and 'power_saver_stepdown' in glass_v13
+    )
+    if v13_continuity_ok and v13_hud_ok and v13_vram_osd_ok:
+        record('v1.3.0 Android Continuity Bridge, Super Command HUD & VRAM Governor Contract', 'PASS', 'OTP Bridge/Pill/QR, Safe AST/GST/RAG HUD (Alt+Space), 14px/8px OSD SVGs & 3-tier VRAM Governor verified')
+    else:
+        record('v1.3.0 Android Continuity Bridge, Super Command HUD & VRAM Governor Contract', 'FAIL', f'continuity={v13_continuity_ok}, hud={v13_hud_ok}, vram_osd={v13_vram_osd_ok}')
+except Exception as e:
+    record('v1.3.0 Android Continuity Bridge, Super Command HUD & VRAM Governor Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)
