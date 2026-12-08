@@ -1,0 +1,72 @@
+name: Weekly KWin ABI & Qt6 Canary
+
+on:
+  schedule:
+    - cron: '00 03 * * 1' # Weekly every Monday at 03:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  kwin-abi-canary:
+    name: Weekly KWin ABI & Qt6 Build Canary (Dry-Run)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Preflight Verify KWin & QML Build Hooks
+        run: |
+          set -euo pipefail
+          RECIPE_FILE="recipes/recipe.yml"
+          test -f "${RECIPE_FILE}"
+
+          # Verify C++/KWin/QML build hooks referenced cleanly in recipes/recipe.yml
+          for hook in \
+            04-build-kwin-glass.sh \
+            12-build-kushagra-decoration.sh \
+            13-compile-qml-rcc.sh; do
+            if ! grep -Eq "^[[:space:]]*-[[:space:]]*${hook//./\\.}[[:space:]]*$" "${RECIPE_FILE}"; then
+              echo "::error::Required ABI canary hook '${hook}' is not referenced cleanly in ${RECIPE_FILE}" >&2
+              exit 1
+            fi
+            test -s "files/scripts/${hook}"
+            bash -n "files/scripts/${hook}"
+            echo "PASS recipe hook verified: ${hook}"
+          done
+
+          # Verify Hook 13 delegates cleanly to compile_qml_rcc.sh and decoration sources exist
+          if ! grep -Fq "compile_qml_rcc.sh" "files/scripts/13-compile-qml-rcc.sh"; then
+            echo "::error::files/scripts/13-compile-qml-rcc.sh does not reference compile_qml_rcc.sh" >&2
+            exit 1
+          fi
+          test -s "files/scripts/compile_qml_rcc.sh"
+          bash -n "files/scripts/compile_qml_rcc.sh"
+          echo "PASS QML/RCC compiler script verified: files/scripts/compile_qml_rcc.sh"
+
+          test -f "files/src/kushagra-decoration/CMakeLists.txt"
+          echo "PASS KDecoration3 source tree verified: files/src/kushagra-decoration/CMakeLists.txt"
+
+      # Why this works: running recipe.yml against latest upstream
+      # quay.io/fedora-ostree-desktops/kinoite:45 executes 04-build-kwin-glass.sh,
+      # 12-build-kushagra-decoration.sh, and 13-compile-qml-rcc.sh end-to-end against
+      # live Fedora 45 kwin-devel and Qt6 headers without polluting :45 tags!
+      - name: Build Base Image Dry-Run Against Live Fedora 45
+        uses: blue-build/github-action@v1.14.0
+        with:
+          recipe: recipe.yml
+          push: 'false'
+          pr_event_number: ''
+          cosign_private_key: ''
+          maximize_build_space: 'true'
+          chunkah: 'false'
+          squash: 'false'

@@ -60,7 +60,6 @@ banned_patterns = {
     'DNSOverTLS=yes': 'files/system/etc/systemd/resolved.conf.d/10-dot-opportunistic.conf',
     '9.9.9.10': 'files/system/etc/systemd/resolved.conf.d/10-dot-opportunistic.conf',
     '149.112.112.10': 'files/system/etc/systemd/resolved.conf.d/10-dot-opportunistic.conf',
-    'clamav-data': 'recipes/packages.yml',
     'clamd': 'recipes/packages.yml',
     'usbguard.service': 'recipes/recipe.yml',
 }
@@ -74,6 +73,12 @@ for pattern, path in banned_patterns.items():
                 continue
             if pattern in line:
                 anti_failures.append(f'{pattern} found in active config {path}:{idx} -> {stripped}')
+
+with open('recipes/packages.yml', 'r', encoding='utf-8') as fp:
+    pkgs_cfg_anti = yaml.safe_load(fp) or {}
+    install_pkgs_anti = pkgs_cfg_anti.get('install', {}).get('packages', []) or []
+    if 'clamav-data' in install_pkgs_anti:
+        anti_failures.append('clamav-data found in active recipes/packages.yml install.packages')
 
 with open('recipes/recipe.yml', 'r', encoding='utf-8') as fp:
     recipe_text = fp.read()
@@ -1525,7 +1530,7 @@ try:
         and 'ublue-os/packages' in pkgs_v6_cfg.get('repos', {}).get('copr', [])
         and 'https://negativo17.org/repos/fedora-multimedia.repo' in pkgs_v6_cfg.get('repos', {}).get('files', [])
         and all(p in pkgs_v6 for p in [
-            'ublue-os-just', 'kmscon', 'kmscon-pango', 'cascadia-fonts-all',
+            'ublue-os-just', 'kmscon', 'kmscon-pango', 'cascadia-code-nf-fonts',
             'google-noto-sans-devanagari-fonts', 'espeak-ng', 'pipewire-utils',
             'python3-onnxruntime', 'onnxruntime', 'sqlite', 'ffmpeg', 'libavcodec',
             'gstreamer1-plugin-libav', 'gstreamer1-plugins-bad', 'gstreamer1-plugins-ugly',
@@ -2718,5 +2723,177 @@ try:
         )
 except Exception as e:
     record('v1.2.0 Architectural Glass, Dual-Polarity Parity, KDecoration3, Fitts Law Dock & Compiled QML Contract', 'FAIL', str(e))
+
+# 35. v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke
+try:
+    import py_compile as _py_compile_v122
+    import subprocess as _subprocess_v122
+    import tempfile as _tempfile_v122
+
+    # 35a. kushagra-bug-report CLI: executable, py_compile (to temp cfile), --self-test PII redaction
+    bug_cli_path = 'files/system/usr/bin/kushagra-bug-report'
+    bug_cli_exists = os.path.isfile(bug_cli_path)
+    bug_cli_exec = bug_cli_exists and bool(os.stat(bug_cli_path).st_mode & 0o100)
+    bug_cli_compiled = False
+    if bug_cli_exists:
+        with _tempfile_v122.TemporaryDirectory() as _pyc_tmp:
+            _py_compile_v122.compile(
+                bug_cli_path,
+                cfile=os.path.join(_pyc_tmp, 'kushagra-bug-report.pyc'),
+                doraise=True,
+            )
+            bug_cli_compiled = True
+    bug_self_env = dict(os.environ)
+    bug_self_env['PYTHONDONTWRITEBYTECODE'] = '1'
+    bug_self_proc = _subprocess_v122.run(
+        [sys.executable, bug_cli_path, '--self-test'],
+        capture_output=True,
+        text=True,
+        env=bug_self_env,
+        timeout=30,
+    ) if bug_cli_exists else None
+    bug_self_ok = (
+        bug_self_proc is not None
+        and bug_self_proc.returncode == 0
+        and '0 failed' in bug_self_proc.stdout
+        and all(
+            chk in bug_self_proc.stdout
+            for chk in (
+                '[PASS] redact_username_and_home',
+                '[PASS] redact_non_loopback_ipv4',
+                '[PASS] redact_ipv6',
+                '[PASS] redact_mac_preserve_timestamps_pci_usb',
+                '[PASS] redact_wifi_ssids',
+                '[PASS] redact_tokens_and_secrets',
+                '[PASS] preserve_technical_diagnostics',
+            )
+        )
+    )
+    bug_report_ok = bug_cli_exists and bug_cli_exec and bug_cli_compiled and bug_self_ok
+
+    # 35b. .github/workflows/abi-canary.yml
+    abi_path = '.github/workflows/abi-canary.yml'
+    abi_exists = os.path.isfile(abi_path)
+    abi_raw = open(abi_path, 'r', encoding='utf-8').read() if abi_exists else ''
+    abi_wf = yaml.safe_load(abi_raw) if abi_exists else {}
+    abi_on = (abi_wf.get(True) if True in abi_wf else abi_wf.get('on', {})) if isinstance(abi_wf, dict) else {}
+    abi_schedule = abi_on.get('schedule', []) if isinstance(abi_on, dict) else []
+    abi_jobs = abi_wf.get('jobs', {}) if isinstance(abi_wf, dict) else {}
+    abi_steps = []
+    for _jcfg in abi_jobs.values():
+        if isinstance(_jcfg, dict):
+            abi_steps.extend(_jcfg.get('steps', []) or [])
+    abi_uses_bb = any(
+        isinstance(s, dict)
+        and s.get('uses') == 'blue-build/github-action@v1.14.0'
+        and str((s.get('with') or {}).get('push', '')).lower() == 'false'
+        for s in abi_steps
+    )
+    abi_canary_ok = (
+        abi_exists
+        and isinstance(abi_wf, dict)
+        and isinstance(abi_schedule, list)
+        and any(isinstance(item, dict) and 'cron' in item for item in abi_schedule)
+        and 'workflow_dispatch' in abi_on
+        and abi_uses_bb
+        and all(
+            hook in abi_raw
+            for hook in (
+                '04-build-kwin-glass.sh',
+                '12-build-kushagra-decoration.sh',
+                '13-compile-qml-rcc.sh',
+            )
+        )
+    )
+
+    # 35c. .github/workflows/iso.yml + files/scripts/publish-iso-release.sh
+    iso_wf_v122 = yaml.safe_load(open('.github/workflows/iso.yml', 'r', encoding='utf-8'))
+    iso_raw_v122 = open('.github/workflows/iso.yml', 'r', encoding='utf-8').read()
+    iso_steps_v122 = iso_wf_v122.get('jobs', {}).get('build-iso', {}).get('steps', [])
+    iso_size_step = next(
+        (s for s in iso_steps_v122 if s.get('name') == 'Report ISO Size & Enforce 6.8 GiB Ceiling'),
+        {},
+    )
+    iso_size_run = str(iso_size_step.get('run', ''))
+    iso_has_cosign = any(s.get('uses') == 'sigstore/cosign-installer@v3' for s in iso_steps_v122)
+
+    pub_path = 'files/scripts/publish-iso-release.sh'
+    pub_exists = os.path.isfile(pub_path)
+    pub_exec = pub_exists and bool(os.stat(pub_path).st_mode & 0o100)
+    pub_raw = open(pub_path, 'r', encoding='utf-8').read() if pub_exists else ''
+
+    iso_publish_ok = (
+        bool(iso_size_step)
+        and '7301444403' in iso_size_run
+        and '6500000000' in iso_size_run
+        and 'mksquashfs' in iso_raw_v122
+        and '-Xcompression-level 22 -b 1M -wildcards' in iso_raw_v122
+        and iso_has_cosign
+        and 'files/scripts/publish-iso-release.sh' in iso_raw_v122
+        and pub_exists
+        and pub_exec
+        and all(tok in pub_raw for tok in ('R2_BUCKET', 'R2_ENDPOINT', 'R2_ACCOUNT_ID', 'aws s3 cp'))
+        and all(tok in pub_raw for tok in ('split -b 1996M', '2147483648', 'SHA256SUMS', 'sha256sum -c SHA256SUMS'))
+    )
+
+    # 35d. files/scripts/14-slim-rootfs.sh + recipes/recipe.yml placement
+    slim_path = 'files/scripts/14-slim-rootfs.sh'
+    slim_exists = os.path.isfile(slim_path)
+    slim_exec = slim_exists and bool(os.stat(slim_path).st_mode & 0o100)
+    slim_raw = open(slim_path, 'r', encoding='utf-8').read() if slim_exists else ''
+
+    rec_v122 = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8'))
+    mods_v122 = rec_v122.get('modules', [])
+    init_idx_v122 = next((i for i, m in enumerate(mods_v122) if m.get('type') == 'initramfs'), -1)
+    qml_mod_idx = next((i for i, m in enumerate(mods_v122) if m.get('type') == 'script' and '13-compile-qml-rcc.sh' in (m.get('scripts') or [])), -1)
+    slim_mod_idx = next((i for i, m in enumerate(mods_v122) if m.get('type') == 'script' and '14-slim-rootfs.sh' in (m.get('scripts') or [])), -1)
+    slim_order_ok = False
+    if 0 <= qml_mod_idx <= slim_mod_idx < init_idx_v122:
+        if qml_mod_idx == slim_mod_idx:
+            sl_v122 = mods_v122[slim_mod_idx].get('scripts', [])
+            slim_order_ok = sl_v122.index('13-compile-qml-rcc.sh') < sl_v122.index('14-slim-rootfs.sh')
+        else:
+            slim_order_ok = True
+
+    slim_rootfs_ok = (
+        slim_exists
+        and slim_exec
+        and slim_order_ok
+        and 'Kushagra*' in slim_raw
+        and '/usr/libexec/bluebuild/nu/nu_plugin_*' in slim_raw
+        and 'nu binary' in slim_raw
+        and 'CANDIDATE_RPMS' in slim_raw
+        and 'plasma-workspace-wallpapers' in slim_raw
+        and 'dnf5 remove -y --no-autoremove' in slim_raw
+    )
+
+    # 35e. tests/kvm_iso_smoke.sh
+    kvm_path = 'tests/kvm_iso_smoke.sh'
+    kvm_exists = os.path.isfile(kvm_path)
+    kvm_exec = kvm_exists and bool(os.stat(kvm_path).st_mode & 0o100)
+    kvm_raw = open(kvm_path, 'r', encoding='utf-8').read() if kvm_exists else ''
+    kvm_smoke_ok = (
+        kvm_exists
+        and kvm_exec
+        and all(tok in kvm_raw for tok in ('OVMF', 'OVMF_CODE', 'OVMF_VARS', 'if=pflash'))
+        and all(tok in kvm_raw for tok in ('DISK_GB=25', '${DISK_GB}G'))
+        and all(tok in kvm_raw for tok in ('-vga virtio', 'if=virtio'))
+        and all(tok in kvm_raw for tok in ('PANIC_PATTERNS', 'Kernel panic - not syncing', 'Wayland', 'K-Installer', 'screendump'))
+    )
+
+    if bug_report_ok and abi_canary_ok and iso_publish_ok and slim_rootfs_ok and kvm_smoke_ok:
+        record(
+            'v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke',
+            'PASS',
+            'kushagra-bug-report (--self-test), abi-canary.yml, iso.yml 6.8 GiB + split release, 14-slim-rootfs.sh ordering & kvm_iso_smoke.sh verified',
+        )
+    else:
+        record(
+            'v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke',
+            'FAIL',
+            f'bug_report={bug_report_ok}, abi_canary={abi_canary_ok}, iso_publish={iso_publish_ok}, slim_rootfs={slim_rootfs_ok}, kvm_smoke={kvm_smoke_ok}',
+        )
+except Exception as e:
+    record('v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

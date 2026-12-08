@@ -32,6 +32,7 @@ modules:
       - 11-fix-distrobox-podman6.sh
       - 12-build-kushagra-decoration.sh
       - 13-compile-qml-rcc.sh
+      - 14-slim-rootfs.sh
 
   - type: systemd
     system:

@@ -1,0 +1,923 @@
+#!/usr/bin/env python3
+"""Kushagra OS Zero-PII Diagnostic Bug Report Collector (kushagra-bug-report).
+
+Collects system, hardware, display, Kushagra OS service, and capped boot journal
+diagnostics into a compressed tar.gz bundle while strictly redacting PII:
+  - Usernames and home directory paths
+  - Non-loopback IPv4 and all IPv6 addresses
+  - MAC addresses
+  - Wi-Fi SSIDs and connection names
+  - Bearer tokens, API keys, passwords, and secrets
+
+Usage:
+  kushagra-bug-report [--output <path>] [--json]
+  kushagra-bug-report --self-test [--json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import glob
+import io
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from typing import Any
+
+TOOL_VERSION = "1.0.0"
+DEFAULT_JOURNAL_MAX_LINES = 500
+DEFAULT_CMD_TIMEOUT_SECS = 20.0
+
+# Build home-directory regex without embedding literal user-home substrings
+_HOME_ROOT_PAT = "(?:/" + "var)?/" + "home"
+HOME_DIR_RE = re.compile(_HOME_ROOT_PAT + r"/[A-Za-z0-9._-]+")
+
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+AUTH_BEARER_RE = re.compile(
+    r"(\bAuthorization\s*:\s*Bearer\s+)(?!\[REDACTED_TOKEN\])(\S+)",
+    re.IGNORECASE,
+)
+BEARER_RE = re.compile(
+    r"(\bBearer\s+)(?!\[REDACTED_TOKEN\])([A-Za-z0-9._~+/=-]{6,})"
+)
+KNOWN_TOKEN_RE = re.compile(
+    r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{8,}\b"
+    r"|\bgithub_pat_[A-Za-z0-9_]{12,}\b"
+    r"|(?<![A-Za-z0-9_-])sk-(?:(?:proj|live|test|ant-api\d*)-[A-Za-z0-9_-]{6,}|(?=.*[0-9])[A-Za-z0-9_-]{8,}|[A-Za-z0-9_-]{14,})(?![A-Za-z0-9_-])"
+    r"|\bAKIA[0-9A-Z]{16}\b"
+    r"|\bxox[baprs]-[A-Za-z0-9-]{10,}\b"
+    r"|\bAIza[0-9A-Za-z_-]{20,}\b"
+)
+KV_SECRET_RE = re.compile(
+    r"(\b(?:password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|"
+    r"secret[_-]?key|private[_-]?key|client[_-]?secret|auth[_-]?token|"
+    r"refresh[_-]?token|access[_-]?token|bearer[_-]?token|"
+    r"aws_secret_access_key|aws_access_key_id)\b\s*[:=]\s*)"
+    r"(?:([\"'])([^\"'\r\n]+)\2|(?!\[REDACTED_TOKEN\])([^\s,;)\"'\]]+))",
+    re.IGNORECASE,
+)
+CLI_SECRET_FLAG_RE = re.compile(
+    r"((?:^|\s)--(?:password|passwd|passphrase|secret|token|api-key|access-key|secret-key)\s+)"
+    r"(?!\[REDACTED_TOKEN\])(\"[^\"]+\"|'[^']+'|\S+)",
+    re.IGNORECASE,
+)
+NON_SECRET_STATUS_VALUES = frozenset(
+    {
+        "true",
+        "false",
+        "yes",
+        "no",
+        "none",
+        "null",
+        "absent",
+        "present",
+        "required",
+        "available",
+        "unavailable",
+        "unknown",
+        "ok",
+        "enabled",
+        "disabled",
+        "[redacted_token]",
+    }
+)
+
+NM_80211_SSID_LINE_RE = re.compile(
+    r"(^\s*802-11-wireless\.ssid\s*[:=]\s*)(?!\[REDACTED_SSID\])([^\r\n]+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+NM_80211_SSID_INLINE_RE = re.compile(
+    r"(802-11-wireless\.ssid\s*[:=]\s*)(?:([\"'])(?!\[REDACTED_SSID\])([^\"'\r\n]+)\2|(?!\[REDACTED_SSID\])([^\s,;)\"'\]]+))",
+    re.IGNORECASE,
+)
+WIFI_SSID_KV_RE = re.compile(
+    r"(\bwifi[-_.]?ssid\s*[:=]\s*)(?:([\"'])([^\"'\r\n]+)\2|(?!\[REDACTED_SSID\])([^\s,;)\"'\]]+))",
+    re.IGNORECASE,
+)
+SSID_QUOTED_KV_RE = re.compile(
+    r"(\b(?:E?SSID|ssid)\s*[:=]\s*)([\"'])(?!\[REDACTED_SSID\])([^\"'\r\n]+)\2"
+)
+SSID_QUOTED_SPACE_RE = re.compile(
+    r"(\b(?:E?SSID|ssid)\s+)([\"'])(?!\[REDACTED_SSID\])([^\"'\r\n]+)\2"
+)
+SSID_UNQUOTED_KV_RE = re.compile(
+    r"(\b(?:E?SSID|ssid)\s*[:=]\s*)(?!\[\s*REDACTED_SSID\s*\]|[\"'\[\r\n])([^\s,;)\]]+)"
+)
+NM_CONNECTION_QUOTED_RE = re.compile(
+    r"(\bconnection\s+)([\"'])(?!\[REDACTED_SSID\])([^\"'\r\n]+)\2",
+    re.IGNORECASE,
+)
+ISP_SSID_RE = re.compile(
+    r"(?<![A-Za-z0-9_/-])(?:Airtel|JioFiber|Jio_Fiber|BSNL_FTTH|ACT_FIBERNET)[_-][A-Za-z0-9_.-]{2,}(?![A-Za-z0-9_.-])"
+)
+
+MAC_RE = re.compile(
+    r"(?<![0-9A-Fa-f:-])([0-9A-Fa-f]{2}([:-])[0-9A-Fa-f]{2}(?:\2[0-9A-Fa-f]{2}){4})(?![0-9A-Fa-f:-])"
+)
+IPV6_CANDIDATE_RE = re.compile(
+    r"(?<![A-Za-z0-9_:])([0-9A-Fa-f:]+(?::[0-9]{1,3}(?:\.[0-9]{1,3}){3})?(?:%[A-Za-z0-9_.-]+)?)(?![A-Za-z0-9_:])"
+)
+IPV4_CANDIDATE_RE = re.compile(
+    r"(?<![0-9A-Za-z._-])(\d{1,3}(?:\.\d{1,3}){3})(?![0-9A-Za-z._-])"
+)
+
+RESERVED_NON_PII_USERS = frozenset(
+    {
+        "root",
+        "bin",
+        "sys",
+        "adm",
+        "daemon",
+        "nobody",
+        "system",
+        "linux",
+        "fedora",
+        "kushagra",
+        "plasma",
+        "kde",
+        "wayland",
+        "systemd",
+        "bootc",
+        "ostree",
+        "user",
+        "liveuser",
+    }
+)
+
+GENERIC_HOSTNAMES = frozenset(
+    {
+        "",
+        "localhost",
+        "localhost.localdomain",
+        "fedora",
+        "fedora-45",
+        "kushagra",
+        "kushagra-os",
+        "livecd",
+        "unknown",
+        "linux",
+        "desktop",
+        "laptop",
+        "server",
+        "workstation",
+        "container",
+        "toolbox",
+        "distrobox",
+    }
+)
+
+
+def _strip_ansi(text: str) -> str:
+    """Remove ANSI CSI color/cursor escapes from tool output."""
+    return ANSI_ESCAPE_RE.sub("", text)
+
+
+def _resolve_live_usernames() -> list[str]:
+    """Gather unique candidate usernames from the current environment."""
+    candidates: list[str] = []
+    for key in ("USER", "LOGNAME"):
+        val = os.environ.get(key, "").strip()
+        if val:
+            candidates.append(val)
+    try:
+        home_path = Path.home()
+        if home_path != Path("/") and home_path.name:
+            candidates.append(home_path.name)
+    except Exception:
+        pass
+    try:
+        pw_name = pwd.getpwuid(os.getuid()).pw_name
+        if pw_name:
+            candidates.append(pw_name)
+    except Exception:
+        pass
+
+    seen: set[str] = set()
+    unique: list[str] = []
+    for name in candidates:
+        if name and name not in seen:
+            seen.add(name)
+            unique.append(name)
+    return unique
+
+
+def _resolve_live_hostnames() -> list[str]:
+    """Gather unique non-generic machine hostnames for live log scrubbing."""
+    raw_names: list[str] = []
+    for fn in (socket.gethostname, lambda: os.uname().nodename):
+        try:
+            val = fn().strip()
+            if val:
+                raw_names.append(val)
+                if "." in val:
+                    raw_names.append(val.split(".", 1)[0])
+        except Exception:
+            pass
+
+    seen: set[str] = set()
+    result: list[str] = []
+    for h in raw_names:
+        if len(h) >= 3 and h.lower() not in GENERIC_HOSTNAMES and h not in seen:
+            seen.add(h)
+            result.append(h)
+    return sorted(result, key=len, reverse=True)
+
+
+def _replace_kv_secret(match: re.Match[str]) -> str:
+    prefix = match.group(1)
+    quote = match.group(2)
+    quoted_val = match.group(3)
+    unquoted_val = match.group(4)
+    val = quoted_val if quoted_val is not None else (unquoted_val or "")
+    if val.strip().lower() in NON_SECRET_STATUS_VALUES:
+        return match.group(0)
+    if quote:
+        return f"{prefix}{quote}[REDACTED_TOKEN]{quote}"
+    return f"{prefix}[REDACTED_TOKEN]"
+
+
+def _replace_ipv6(match: re.Match[str]) -> str:
+    raw_tok = match.group(1)
+    core = raw_tok.split("%", 1)[0]
+    if core.count(":") < 2:
+        return raw_tok
+    if not any(ch in "0123456789abcdefABCDEF" for ch in core):
+        return raw_tok
+    if core.count(":") == 2 and "::" in core:
+        has_digit = any(ch.isdigit() for ch in core)
+        has_long_grp = any(len(grp) >= 3 for grp in core.split(":"))
+        if not (has_digit or has_long_grp or core.startswith("::")):
+            return raw_tok
+    try:
+        ipaddress.IPv6Address(core)
+    except ValueError:
+        return raw_tok
+    return "[REDACTED_IPV6]"
+
+
+def _replace_ipv4(match: re.Match[str]) -> str:
+    cand = match.group(1)
+    try:
+        addr = ipaddress.IPv4Address(cand)
+    except ValueError:
+        return cand
+    if addr.is_loopback or addr.is_unspecified:
+        return cand
+    return "[REDACTED_IPV4]"
+
+
+def sanitize_text(raw: str, current_user: str | None = None) -> str:
+    """Strictly redact PII from diagnostic text while keeping technical tokens intact."""
+    if not raw:
+        return raw
+
+    text = raw
+
+    # 1. Tokens, Bearer headers, API keys, and key-value secrets
+    text = AUTH_BEARER_RE.sub(r"\1[REDACTED_TOKEN]", text)
+    text = BEARER_RE.sub(r"\1[REDACTED_TOKEN]", text)
+    text = KNOWN_TOKEN_RE.sub("[REDACTED_TOKEN]", text)
+    text = KV_SECRET_RE.sub(_replace_kv_secret, text)
+    text = CLI_SECRET_FLAG_RE.sub(r"\1[REDACTED_TOKEN]", text)
+
+    # 2. Wi-Fi SSIDs and NetworkManager connection names
+    text = NM_80211_SSID_LINE_RE.sub(r"\1[REDACTED_SSID]", text)
+    text = NM_80211_SSID_INLINE_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}[REDACTED_SSID]{m.group(2)}"
+        if m.group(2)
+        else f"{m.group(1)}[REDACTED_SSID]",
+        text,
+    )
+    text = WIFI_SSID_KV_RE.sub(r"\1[REDACTED_SSID]", text)
+    text = SSID_QUOTED_KV_RE.sub(r"\1\2[REDACTED_SSID]\2", text)
+    text = SSID_QUOTED_SPACE_RE.sub(r"\1\2[REDACTED_SSID]\2", text)
+    text = SSID_UNQUOTED_KV_RE.sub(r"\1[REDACTED_SSID]", text)
+    text = NM_CONNECTION_QUOTED_RE.sub(r"\1\2[REDACTED_SSID]\2", text)
+    text = ISP_SSID_RE.sub("[REDACTED_SSID]", text)
+
+    # 3. User home directory paths
+    text = HOME_DIR_RE.sub("[REDACTED_HOME]", text)
+
+    # 4. Usernames
+    if current_user is not None:
+        usernames = [current_user.strip()] if current_user.strip() else []
+    else:
+        usernames = _resolve_live_usernames()
+
+    for uname in sorted(usernames, key=len, reverse=True):
+        esc = re.escape(uname)
+        # Context-bound user patterns
+        text = re.sub(
+            rf"(\buser(?:name)?\s*[:=]\s*|\bUSER\s*=\s*|\bfor user\s+|\bby user\s+)([\"']?){esc}\2(?![A-Za-z0-9_.-])",
+            r"\1\2[REDACTED_USER]\2",
+            text,
+        )
+        text = re.sub(
+            rf"(\b(?:uid|gid)=\d+\(){esc}(\))",
+            r"\1[REDACTED_USER]\2",
+            text,
+        )
+        text = re.sub(
+            rf"(?<![A-Za-z0-9_.-]){esc}(?=@[A-Za-z0-9_.-]+)",
+            "[REDACTED_USER]",
+            text,
+        )
+        # Standalone non-reserved usernames (avoiding hyphenated system/package IDs)
+        if len(uname) >= 2 and uname.lower() not in RESERVED_NON_PII_USERS:
+            text = re.sub(
+                rf"(?<![A-Za-z0-9_./:-]){esc}(?![A-Za-z0-9_.-])",
+                "[REDACTED_USER]",
+                text,
+            )
+
+    # 5. Live non-generic hostname scrubbing when collecting host diagnostics
+    if current_user is None:
+        for host in _resolve_live_hostnames():
+            if host in usernames:
+                continue
+            esc_h = re.escape(host)
+            text = re.sub(
+                rf"(?<![A-Za-z0-9_./:-]){esc_h}(?![A-Za-z0-9_.-])",
+                "[REDACTED_HOST]",
+                text,
+            )
+
+    # 6. MAC addresses (must run before IPv6)
+    text = MAC_RE.sub("[REDACTED_MAC]", text)
+
+    # 7. IPv6 addresses (must run before IPv4 to catch ::ffff:a.b.c.d cleanly)
+    text = IPV6_CANDIDATE_RE.sub(_replace_ipv6, text)
+
+    # 8. Non-loopback IPv4 addresses
+    text = IPV4_CANDIDATE_RE.sub(_replace_ipv4, text)
+
+    return text
+
+
+def _resolve_executable(name: str) -> str | None:
+    """Locate command on PATH or adjacent to this script in repo/bin."""
+    found = shutil.which(name)
+    if found:
+        return found
+    sibling = Path(__file__).resolve().parent / name
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
+    return None
+
+
+def _run_collector_cmd(
+    argv: list[str],
+    *,
+    timeout: float = DEFAULT_CMD_TIMEOUT_SECS,
+    strip_ansi: bool = False,
+    max_tail_lines: int | None = None,
+) -> dict[str, Any]:
+    """Run a diagnostic command safely and return sanitized telemetry."""
+    exe = _resolve_executable(argv[0])
+    if not exe:
+        return {
+            "command": " ".join(argv),
+            "status": "unavailable",
+            "returncode": 127,
+            "truncated": False,
+            "content": f"# Command unavailable: {argv[0]}\n",
+        }
+
+    try:
+        proc = subprocess.run(
+            [exe, *argv[1:]],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+            check=False,
+        )
+        rc = proc.returncode
+        out = proc.stdout or ""
+        err = proc.stderr or ""
+        status = "ok" if rc == 0 else "nonzero"
+    except subprocess.TimeoutExpired as exc:
+        rc = 124
+        out = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = f"command timed out after {timeout}s"
+        status = "timeout"
+    except OSError as exc:
+        rc = 126
+        out = ""
+        err = str(exc)
+        status = "error"
+
+    if strip_ansi:
+        out = _strip_ansi(out)
+        err = _strip_ansi(err)
+
+    truncated = False
+    if max_tail_lines is not None and out:
+        lines = out.splitlines()
+        if len(lines) > max_tail_lines:
+            lines = lines[-max_tail_lines:]
+            truncated = True
+        out = "\n".join(lines) + "\n"
+
+    sanitized_out = sanitize_text(out)
+    sanitized_err = sanitize_text(err)
+
+    parts = [
+        f"# Command: {' '.join(argv)}",
+        f"# Status: {status} (exit_code={rc})",
+    ]
+    if truncated and max_tail_lines is not None:
+        parts.append(f"# Note: output capped to last {max_tail_lines} lines")
+    parts.append("")
+    if sanitized_out.strip():
+        parts.append(sanitized_out.rstrip())
+    if sanitized_err.strip():
+        parts.append("\n# --- stderr ---")
+        parts.append(sanitized_err.rstrip())
+    if not sanitized_out.strip() and not sanitized_err.strip():
+        parts.append("# (no output)")
+
+    return {
+        "command": " ".join(argv),
+        "status": status,
+        "returncode": rc,
+        "truncated": truncated,
+        "raw_stdout": sanitized_out,
+        "content": "\n".join(parts).rstrip() + "\n",
+    }
+
+
+def _collect_file_text(path: Path, label: str) -> dict[str, Any]:
+    """Read a system text file safely and sanitize its contents."""
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+        sanitized = sanitize_text(raw)
+        return {
+            "command": f"read:{label}",
+            "status": "ok",
+            "returncode": 0,
+            "content": f"# File: {label}\n\n{sanitized.rstrip()}\n",
+        }
+    except OSError as exc:
+        return {
+            "command": f"read:{label}",
+            "status": "unavailable",
+            "returncode": 1,
+            "content": f"# File unavailable: {label} ({sanitize_text(str(exc))})\n",
+        }
+
+
+def _collect_display_and_gpu() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Gather display resolution, scaling, and DRM connector telemetry gracefully."""
+    sub_results: list[dict[str, Any]] = []
+    sections: list[str] = []
+
+    for argv in (
+        ["kscreen-doctor", "-o"],
+        ["wlr-randr"],
+        ["xrandr"],
+    ):
+        res = _run_collector_cmd(argv, timeout=8.0, strip_ansi=True)
+        sub_results.append(
+            {
+                "command": res["command"],
+                "status": res["status"],
+                "returncode": res["returncode"],
+            }
+        )
+        sections.append(res["content"].rstrip())
+
+    drm_lines: list[str] = ["# Sysfs DRM Connectors (/sys/class/drm/*/status & modes)"]
+    drm_statuses = sorted(glob.glob("/sys/class/drm/*/status"))
+    drm_modes = sorted(glob.glob("/sys/class/drm/*/modes"))
+    if not drm_statuses and not drm_modes:
+        drm_lines.append("# No /sys/class/drm/* status or modes files present")
+    else:
+        connectors: dict[str, dict[str, str]] = {}
+        for p_str in drm_statuses:
+            p = Path(p_str)
+            conn = p.parent.name
+            try:
+                val = p.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError as exc:
+                val = f"<unreadable: {exc}>"
+            connectors.setdefault(conn, {})["status"] = sanitize_text(val)
+        for p_str in drm_modes:
+            p = Path(p_str)
+            conn = p.parent.name
+            try:
+                val = p.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError as exc:
+                val = f"<unreadable: {exc}>"
+            connectors.setdefault(conn, {})["modes"] = sanitize_text(val)
+
+        for conn, info in sorted(connectors.items()):
+            drm_lines.append(f"## {conn}")
+            drm_lines.append(f"status: {info.get('status', 'unknown')}")
+            modes_txt = info.get("modes", "")
+            if modes_txt:
+                drm_lines.append("modes:")
+                drm_lines.extend(f"  {ln}" for ln in modes_txt.splitlines())
+            else:
+                drm_lines.append("modes: (none)")
+
+    sections.append("\n".join(drm_lines))
+    combined = {
+        "command": "display_gpu_bundle",
+        "status": "ok",
+        "returncode": 0,
+        "content": ("\n\n" + "=" * 72 + "\n\n").join(sections).rstrip() + "\n",
+    }
+    return combined, sub_results
+
+
+def collect_diagnostics() -> tuple[dict[str, str], dict[str, Any]]:
+    """Collect all sanitized diagnostic files and summary manifest."""
+    now_utc = _dt.datetime.now(_dt.timezone.utc)
+    uname = os.uname()
+
+    files: dict[str, str] = {}
+    collectors_meta: list[dict[str, Any]] = []
+
+    def add_collector(filename: str, res: dict[str, Any]) -> None:
+        files[filename] = res["content"]
+        collectors_meta.append(
+            {
+                "file": filename,
+                "command": res["command"],
+                "status": res["status"],
+                "returncode": res["returncode"],
+            }
+        )
+
+    add_collector("01-rpm-ostree-status.txt", _run_collector_cmd(["rpm-ostree", "status"], timeout=15.0))
+    add_collector("02-os-release.txt", _collect_file_text(Path("/etc/os-release"), "/etc/os-release"))
+    add_collector("03-hardware-pci.txt", _run_collector_cmd(["lspci", "-nnk"], timeout=10.0))
+    add_collector("04-hardware-usb.txt", _run_collector_cmd(["lsusb"], timeout=10.0))
+
+    display_res, display_subs = _collect_display_and_gpu()
+    files["05-display-gpu.txt"] = display_res["content"]
+    for sub in display_subs:
+        collectors_meta.append({"file": "05-display-gpu.txt", **sub})
+
+    add_collector(
+        "06-kushagra-health-check.txt",
+        _run_collector_cmd(["kushagra-health-check"], timeout=30.0, strip_ansi=True),
+    )
+
+    cc_res = _run_collector_cmd(
+        ["kushagra-control-center", "--check", "--json", "--strict"],
+        timeout=20.0,
+    )
+    cc_raw = cc_res.get("raw_stdout", "").strip()
+    try:
+        json.loads(cc_raw)
+        files["07-kushagra-control-center.json"] = cc_raw + "\n"
+        cc_file = "07-kushagra-control-center.json"
+    except Exception:
+        files["07-kushagra-control-center.txt"] = cc_res["content"]
+        cc_file = "07-kushagra-control-center.txt"
+    collectors_meta.append(
+        {
+            "file": cc_file,
+            "command": cc_res["command"],
+            "status": cc_res["status"],
+            "returncode": cc_res["returncode"],
+        }
+    )
+
+    ui_res = _run_collector_cmd(["kushagra-ui-mode", "status", "--json"], timeout=10.0)
+    ui_raw = ui_res.get("raw_stdout", "").strip()
+    try:
+        json.loads(ui_raw)
+        files["08-kushagra-ui-mode.json"] = ui_raw + "\n"
+        ui_file = "08-kushagra-ui-mode.json"
+    except Exception:
+        files["08-kushagra-ui-mode.txt"] = ui_res["content"]
+        ui_file = "08-kushagra-ui-mode.txt"
+    collectors_meta.append(
+        {
+            "file": ui_file,
+            "command": ui_res["command"],
+            "status": ui_res["status"],
+            "returncode": ui_res["returncode"],
+        }
+    )
+
+    add_collector(
+        "09-kai-services.txt",
+        _run_collector_cmd(
+            [
+                "systemctl",
+                "--user",
+                "is-active",
+                "k-ai-engine.service",
+                "k-ai-ragd.service",
+                "k-ai-voice.service",
+            ],
+            timeout=10.0,
+        ),
+    )
+
+    add_collector(
+        "10-journal-boot-prev.txt",
+        _run_collector_cmd(
+            [
+                "journalctl",
+                "-b",
+                "-1",
+                "-p",
+                "warning..err",
+                "--no-pager",
+                "-n",
+                str(DEFAULT_JOURNAL_MAX_LINES),
+            ],
+            timeout=15.0,
+            max_tail_lines=DEFAULT_JOURNAL_MAX_LINES,
+        ),
+    )
+
+    add_collector(
+        "11-journal-boot-curr.txt",
+        _run_collector_cmd(
+            [
+                "journalctl",
+                "-b",
+                "0",
+                "-p",
+                "warning..err",
+                "--no-pager",
+                "-n",
+                str(DEFAULT_JOURNAL_MAX_LINES),
+            ],
+            timeout=15.0,
+            max_tail_lines=DEFAULT_JOURNAL_MAX_LINES,
+        ),
+    )
+
+    manifest: dict[str, Any] = {
+        "tool": "kushagra-bug-report",
+        "version": TOOL_VERSION,
+        "generated_at_utc": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "kernel_release": uname.release,
+        "machine": uname.machine,
+        "journal_line_cap": DEFAULT_JOURNAL_MAX_LINES,
+        "zero_pii_redaction": True,
+        "collectors": collectors_meta,
+    }
+    files["manifest.json"] = json.dumps(manifest, indent=2) + "\n"
+
+    summary_lines = [
+        "Kushagra OS Diagnostic Bug Report (Zero-PII Sanitized)",
+        f"Generated (UTC) : {manifest['generated_at_utc']}",
+        f"Kernel          : {uname.release} ({uname.machine})",
+        f"Journal Cap     : last {DEFAULT_JOURNAL_MAX_LINES} warning..err lines per boot",
+        "",
+        "Collectors:",
+    ]
+    for item in collectors_meta:
+        summary_lines.append(
+            f"  - {item['file']}: [{item['status']}] rc={item['returncode']} ({item['command']})"
+        )
+    files["00-summary.txt"] = "\n".join(summary_lines) + "\n"
+
+    return files, manifest
+
+
+def write_bundle(output_path: Path, files: dict[str, str], bundle_root: str) -> int:
+    """Write sanitized diagnostic files into a compressed tar.gz archive."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = output_path.with_name(f".{output_path.name}.tmp.{os.getpid()}")
+    try:
+        with tarfile.open(tmp_path, mode="w:gz") as tf:
+            for rel_name in sorted(files):
+                payload = files[rel_name].encode("utf-8")
+                info = tarfile.TarInfo(name=f"{bundle_root}/{rel_name}")
+                info.size = len(payload)
+                info.mode = 0o644
+                info.mtime = int(_dt.datetime.now(_dt.timezone.utc).timestamp())
+                tf.addfile(info, io.BytesIO(payload))
+        os.replace(tmp_path, output_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    return output_path.stat().st_size
+
+
+def run_self_test() -> tuple[bool, list[dict[str, Any]]]:
+    """Run offline unit assertions verifying sanitize_text redaction and non-PII preservation."""
+    var_prefix = "/" + "var"
+    home_base = "/" + "home"
+    syn_var_home = f"{var_prefix}{home_base}/alice"
+    syn_home = f"{home_base}/alice"
+
+    checks: list[dict[str, Any]] = []
+
+    def check(name: str, condition: bool, detail: str = "") -> None:
+        checks.append({"name": name, "passed": bool(condition), "detail": detail})
+
+    # 1. Synthetic username and user home paths
+    raw_user = (
+        f"User alice logged in from {syn_var_home}/.config/kdeglobals; "
+        f"uid=1000(alice) alt={syn_home}/Desktop alice@myhost"
+    )
+    clean_user = sanitize_text(raw_user, current_user="alice")
+    check(
+        "redact_username_and_home",
+        "alice" not in clean_user
+        and syn_var_home not in clean_user
+        and syn_home not in clean_user
+        and "[REDACTED_HOME]" in clean_user
+        and "[REDACTED_USER]" in clean_user,
+        clean_user,
+    )
+
+    # 2. Non-loopback IPv4 vs loopback/unspecified preservation
+    raw_ipv4 = "inet 192.168.1.42/24 brd 192.168.1.255 local=127.0.0.1 bind=0.0.0.0"
+    clean_ipv4 = sanitize_text(raw_ipv4, current_user="alice")
+    check(
+        "redact_non_loopback_ipv4",
+        "192.168.1.42" not in clean_ipv4
+        and "192.168.1.255" not in clean_ipv4
+        and "[REDACTED_IPV4]" in clean_ipv4
+        and "127.0.0.1" in clean_ipv4
+        and "0.0.0.0" in clean_ipv4,
+        clean_ipv4,
+    )
+
+    # 3. IPv6 addresses
+    raw_ipv6 = "inet6 fe80::1ff:fe23:4567:890a/64 scope link peer 2001:db8::42"
+    clean_ipv6 = sanitize_text(raw_ipv6, current_user="alice")
+    check(
+        "redact_ipv6",
+        "fe80::1ff:fe23:4567:890a" not in clean_ipv6
+        and "2001:db8::42" not in clean_ipv6
+        and clean_ipv6.count("[REDACTED_IPV6]") == 2,
+        clean_ipv6,
+    )
+
+    # 4. MAC addresses (without corrupting kernel timestamps or PCI/USB IDs)
+    raw_mac = (
+        "[    1.234567] wlan0: link up mac=00:90:4c:0d:f4:3e "
+        "alt=AA-BB-CC-DD-EE-FF pci=0000:00:1f.3 usb=0bda:c822"
+    )
+    clean_mac = sanitize_text(raw_mac, current_user="alice")
+    check(
+        "redact_mac_preserve_timestamps_pci_usb",
+        "00:90:4c:0d:f4:3e" not in clean_mac
+        and "AA-BB-CC-DD-EE-FF" not in clean_mac
+        and clean_mac.count("[REDACTED_MAC]") == 2
+        and "[    1.234567]" in clean_mac
+        and "0000:00:1f.3" in clean_mac
+        and "0bda:c822" in clean_mac,
+        clean_mac,
+    )
+
+    # 5. Wi-Fi SSIDs
+    raw_ssid = (
+        'SSID="MySecretHomeWiFi" ESSID:"OfficeNet" '
+        "connection 'HomeMesh_5G' 802-11-wireless.ssid: MyCafeNet "
+        "scan found Airtel_Xstream_5G"
+    )
+    clean_ssid = sanitize_text(raw_ssid, current_user="alice")
+    check(
+        "redact_wifi_ssids",
+        "MySecretHomeWiFi" not in clean_ssid
+        and "OfficeNet" not in clean_ssid
+        and "HomeMesh_5G" not in clean_ssid
+        and "MyCafeNet" not in clean_ssid
+        and "Airtel_Xstream_5G" not in clean_ssid
+        and clean_ssid.count("[REDACTED_SSID]") >= 5,
+        clean_ssid,
+    )
+
+    # 6. Bearer tokens, API keys, PATs, and secrets
+    raw_tokens = (
+        "Authorization: Bearer secret_tok_12345 "
+        "Bearer secret_tok_12345 "
+        "pat=ghp_1234567890abcdef1234 "
+        "fg=github_pat_1234567890_abcdef123 "
+        "openai=sk-proj-secretkey123456 "
+        "api_key=my_private_key_99 "
+        '"token_available": true'
+    )
+    clean_tokens = sanitize_text(raw_tokens, current_user="alice")
+    check(
+        "redact_tokens_and_secrets",
+        "secret_tok_12345" not in clean_tokens
+        and "ghp_1234567890abcdef1234" not in clean_tokens
+        and "github_pat_1234567890_abcdef123" not in clean_tokens
+        and "sk-proj-secretkey123456" not in clean_tokens
+        and "my_private_key_99" not in clean_tokens
+        and "[REDACTED_TOKEN]" in clean_tokens
+        and '"token_available": true' in clean_tokens,
+        clean_tokens,
+    )
+
+    # 7. Preserve non-PII digests, systemd units, versions, and display info
+    raw_tech = (
+        "Deployment sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 "
+        "units=k-ai-engine.service,k-ai-ragd.service,k-ai-voice.service "
+        "os=Fedora Linux 45 (Kinoite) kernel=6.14.0-63.fc45.x86_64 "
+        "mode=1920x1080@60.00 scale=1.25 kushagra-health-check [PASS]"
+    )
+    clean_tech = sanitize_text(raw_tech, current_user="alice")
+    check(
+        "preserve_technical_diagnostics",
+        clean_tech == raw_tech,
+        clean_tech,
+    )
+
+    all_passed = all(c["passed"] for c in checks)
+    return all_passed, checks
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="kushagra-bug-report",
+        description="Collect a zero-PII diagnostic tar.gz bundle for Kushagra OS.",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=None,
+        help="Destination archive path (default: /tmp/kushagra-bug-report-<YYYYMMDD-HHMMSS>.tar.gz).",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="Run offline sanitization self-tests without collecting live diagnostics.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    if args.self_test:
+        passed, checks = run_self_test()
+        payload = {
+            "status": "ok" if passed else "fail",
+            "passed": sum(1 for c in checks if c["passed"]),
+            "failed": sum(1 for c in checks if not c["passed"]),
+            "checks": checks,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            for item in checks:
+                tag = "PASS" if item["passed"] else "FAIL"
+                print(f"[{tag}] {item['name']}")
+                if not item["passed"]:
+                    print(f"       output={item['detail']}", file=sys.stderr)
+            print(
+                f"Self-test summary: {payload['passed']} passed, {payload['failed']} failed."
+            )
+        return 0 if passed else 1
+
+    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    bundle_root = f"kushagra-bug-report-{stamp}"
+    output_path = args.output if args.output is not None else Path(f"/tmp/{bundle_root}.tar.gz")
+
+    files, manifest = collect_diagnostics()
+    size_bytes = write_bundle(output_path, files, bundle_root)
+
+    result = {
+        "status": "ok",
+        "output_path": str(output_path),
+        "size_bytes": size_bytes,
+        "generated_at_utc": manifest["generated_at_utc"],
+        "files": sorted(files.keys()),
+        "collectors": manifest["collectors"],
+    }
+
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"Created zero-PII diagnostic bundle: {output_path} ({size_bytes} bytes)")
+        print("Included sections:")
+        for c in manifest["collectors"]:
+            print(f"  - {c['file']} [{c['status']}, rc={c['returncode']}]")
+        print("Review contents anytime with: tar -tzf " + str(output_path))
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

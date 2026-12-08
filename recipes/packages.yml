@@ -6,6 +6,10 @@ repos:
     - https://negativo17.org/repos/fedora-multimedia.repo
 install:
   skip-unavailable: true
+  exclude:
+    - clamav-data
+    - plasma-workspace-wallpapers
+    - firefox-langpacks
   packages:
     # --- Low-RAM System Survival ---
     - earlyoom
@@ -17,7 +21,7 @@ install:
     - lohit-devanagari-fonts
     - google-noto-sans-devanagari-fonts
     - rsms-inter-fonts
-    - cascadia-fonts-all
+    - cascadia-code-nf-fonts
     - kmscon
     - kmscon-pango
     - fcitx5

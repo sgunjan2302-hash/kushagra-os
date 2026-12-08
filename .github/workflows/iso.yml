@@ -249,6 +249,24 @@ jobs:
               if n_xor != 1:
                   raise SystemExit("ERROR: Could not find 'xorriso -as mkisofs' in Titanoboa build_iso.sh")
 
+          # 5. Maximize SquashFS compression (-Xcompression-level 22 -b 1M) and exclude LiveOS-only redundant trees
+          if "-Xcompression-level 22" not in text:
+              text, n_mksq = re.subn(
+                  r"^([ \t]*[^\n#]*\bmksquashfs\b[^\n]*?)-comp[ \t]+zstd[ \t]+-Xcompression-level[ \t]+19([^\n]*)$",
+                  (
+                      r"\1-comp zstd -Xcompression-level 22 -b 1M -wildcards "
+                      r"-e 'usr/lib/modules/*/initramfs.img' "
+                      r"-e usr/lib/sysimage/rpm-ostree-base-db "
+                      r"-e usr/libexec/bluebuild "
+                      r"-e usr/lib/.build-id\2"
+                  ),
+                  text,
+                  count=1,
+                  flags=re.MULTILINE,
+              )
+              if n_mksq == 0:
+                  raise SystemExit("ERROR: Could not find 'mksquashfs ... -comp zstd -Xcompression-level 19' in Titanoboa build_iso.sh")
+
           with open(build_path, "w", encoding="utf-8", newline="\n") as f:
               f.write(text)
           PY
@@ -258,11 +276,18 @@ jobs:
           grep -q 'timeout_style=hidden' "$TITANOBOA_SCRIPT"
           grep -q '/work/EFI/BOOT/grubx64.efi' "$TITANOBOA_SCRIPT"
           grep -q 'kushagra-oci' "$TITANOBOA_SCRIPT"
+          grep -q -- '-Xcompression-level 22 -b 1M -wildcards' "$TITANOBOA_SCRIPT"
+          grep -q -- 'usr/lib/modules/\*/initramfs.img' "$TITANOBOA_SCRIPT"
+          grep -q -- 'usr/lib/sysimage/rpm-ostree-base-db' "$TITANOBOA_SCRIPT"
+          grep -q -- 'usr/libexec/bluebuild' "$TITANOBOA_SCRIPT"
+          grep -q -- 'usr/lib/.build-id' "$TITANOBOA_SCRIPT"
+          grep -q -- '-e sysroot -e ostree' "$TITANOBOA_SCRIPT"
           echo "Verification of patched Titanoboa main.sh:"
           grep -n -C 3 "/tmp/kushagra-oci:/oci-payload:ro" "$TITANOBOA_MAIN"
           echo "Verification of patched Titanoboa build_iso.sh:"
           grep -n -C 5 "rmmod tpm" "$TITANOBOA_SCRIPT"
           grep -n -C 5 "timeout_style=hidden" "$TITANOBOA_SCRIPT"
+          grep -n -C 2 "mksquashfs" "$TITANOBOA_SCRIPT"
           grep -n -C 3 "kushagra-oci" "$TITANOBOA_SCRIPT"
 
       - name: Generate LiveCD ISO with Titanoboa
@@ -298,6 +323,32 @@ jobs:
           sudo rm -rf /tmp/kushagra-oci
           ls -lh "$DEST_ISO"
 
+      - name: Report ISO Size & Enforce 6.8 GiB Ceiling
+        run: |
+          set -euo pipefail
+          DEST_ISO="${{ github.workspace }}/KushagraOS-45.iso"
+          ISO_BYTES="$(stat -c%s "$DEST_ISO")"
+          BASELINE_BYTES=8526190592
+          WARN_BYTES=6500000000
+          MAX_BYTES=7301444403
+          python3 - "$ISO_BYTES" "$BASELINE_BYTES" <<'PY'
+          import sys
+          b = int(sys.argv[1])
+          base = int(sys.argv[2])
+          delta = b - base
+          pct = (delta / base) * 100.0
+          print(f"Final ISO size : {b} bytes ({b / 1048576:.2f} MiB | {b / 1073741824:.2f} GiB | {b / 1000000000:.2f} GB)")
+          print(f"v1.2.1 baseline: {base} bytes ({base / 1048576:.2f} MiB | {base / 1073741824:.2f} GiB | {base / 1000000000:.2f} GB)")
+          print(f"Delta vs v1.2.1: {delta:+} bytes ({delta / 1048576:+.2f} MiB | {pct:+.2f}%)")
+          PY
+          if [ "$ISO_BYTES" -gt "$WARN_BYTES" ]; then
+            echo "::warning::ISO size ${ISO_BYTES} bytes exceeds 6.5 GB target ceiling (${WARN_BYTES} bytes)."
+          fi
+          if [ "$ISO_BYTES" -gt "$MAX_BYTES" ]; then
+            echo "::error::ISO size ${ISO_BYTES} bytes exceeds hard 6.8 GiB ceiling (${MAX_BYTES} bytes)!" >&2
+            exit 1
+          fi
+
       - name: Generate SHA256 Checksum
         run: |
           cd "${{ github.workspace }}"
@@ -315,19 +366,24 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      - name: Upload ISO to Cloudflare R2 ($0 Egress Storage)
-        # Cleanly skipped when R2 credentials are not configured in repository secrets
+      - name: Install Cosign CLI
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+        uses: sigstore/cosign-installer@v3
+
+      - name: Publish ISO Release (Cloudflare R2 + Split GitHub Release)
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ISO_FILE: ${{ github.workspace }}/KushagraOS-45.iso
+          CHECKSUM_FILE: ${{ github.workspace }}/KushagraOS-45.iso-CHECKSUM
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          IMAGE_REF: ghcr.io/${{ github.repository_owner }}/kushagra-os:${{ github.event.inputs.image_tag || '45' }}
+          COSIGN_PUB: ${{ github.workspace }}/cosign.pub
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-        run: |
-          set -euo pipefail
-          if [ -z "${R2_ACCOUNT_ID:-}" ] || [ -z "${R2_BUCKET:-}" ] || [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-            echo "[SKIP] Cloudflare R2 secrets not configured; skipping ISO upload."
-            exit 0
-          fi
-          aws s3 cp KushagraOS-45.iso "s3://${R2_BUCKET}/KushagraOS-45.iso" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          aws s3 cp KushagraOS-45.iso-CHECKSUM "s3://${R2_BUCKET}/KushagraOS-45.iso-CHECKSUM" --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+        run: bash files/scripts/publish-iso-release.sh
