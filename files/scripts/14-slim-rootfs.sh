@@ -3,8 +3,19 @@ set -euo pipefail
 
 echo "==> [Hook 14] Slimming container rootfs for LiveCD ISO footprint..."
 
-# 1. Remove bloat RPMs present in the upstream Fedora Kinoite base image without
-#    cascading into Plasma/KWin/Anaconda/Wayland/Kushagra runtime dependencies.
+# 1a. Remove akonadi-server{,-mysql} before dnf5 remove: Fedora 45 containers lack
+#     /var/lib/alternatives entries so update-alternatives --remove in %postun exits 2.
+if command -v rpm >/dev/null 2>&1; then
+    for pkg in akonadi-server-mysql akonadi-server; do
+        if rpm -q "${pkg}" >/dev/null 2>&1; then
+            rpm -e --noscripts --nodeps "${pkg}"
+        fi
+    done
+    rm -f -- /etc/alternatives/akonadiserverrc /etc/xdg/akonadi/akonadiserverrc
+fi
+
+# 1b. Remove remaining bloat RPMs present in the upstream Fedora Kinoite base image without
+#     cascading into Plasma/KWin/Anaconda/Wayland/Kushagra runtime dependencies.
 CANDIDATE_RPMS=(
     plasma-workspace-wallpapers
     mariadb
@@ -14,8 +25,6 @@ CANDIDATE_RPMS=(
     mariadb-common
     mariadb-cracklib-password-check
     mariadb-gssapi-server
-    akonadi-server
-    akonadi-server-mysql
     python3-botocore
     python3-boto3
     python3-s3transfer
@@ -106,16 +115,25 @@ if [ -d /usr/share/wallpapers ]; then
     done
 fi
 
-# 4. Trim glibc locale-archive to English + Hindi + C locales and hardlink locale-archive.real.
-if [ -f /usr/lib/locale/locale-archive ] && command -v localedef >/dev/null 2>&1; then
-    mapfile -t DROP_LOCALES < <(
-        localedef --list-archive | { grep -Ev '^(C\.utf8|C\.UTF-8|en_US|en_GB|en_IN|hi_IN)' || true; }
-    )
-    if [ "${#DROP_LOCALES[@]}" -gt 0 ]; then
-        printf '%s\n' "${DROP_LOCALES[@]}" | xargs -r localedef --delete-from-archive
+# 4. Replace 227 MiB glibc-all-langpacks (445 MiB raw locale-archive + .real)
+#    with lightweight glibc-langpack-en + glibc-langpack-hi (~7 MiB total) so
+#    anaconda-core's (glibc-langpack-en or glibc-all-langpacks) dep stays satisfied
+#    and dead 223 MiB locale-archive pages are genuinely eliminated.
+if command -v rpm >/dev/null 2>&1 && command -v dnf5 >/dev/null 2>&1 && rpm -q glibc-all-langpacks >/dev/null 2>&1; then
+    if ! dnf5 install -y --setopt=install_weak_deps=False glibc-langpack-en glibc-langpack-hi; then
+        echo "Direct langpack install hit base glibc skew; retrying via dnf5 swap..."
+        dnf5 swap -y --setopt=install_weak_deps=False glibc-all-langpacks glibc-langpack-en || true
+        dnf5 install -y --setopt=install_weak_deps=False glibc-langpack-hi || true
     fi
-    if [ -f /usr/lib/locale/locale-archive.real ]; then
-        ln -f /usr/lib/locale/locale-archive /usr/lib/locale/locale-archive.real
+    if rpm -q glibc-langpack-en >/dev/null 2>&1 && rpm -q glibc-langpack-hi >/dev/null 2>&1; then
+        if rpm -q glibc-all-langpacks >/dev/null 2>&1; then
+            dnf5 remove -y --no-autoremove glibc-all-langpacks
+        fi
+        if ! rpm -q glibc-all-langpacks >/dev/null 2>&1; then
+            rm -f -- /usr/lib/locale/locale-archive /usr/lib/locale/locale-archive.real
+        fi
+    else
+        echo "[WARN] glibc-langpack-en/hi unavailable; retaining glibc-all-langpacks."
     fi
 fi
 
