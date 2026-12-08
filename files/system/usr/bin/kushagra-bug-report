@@ -128,7 +128,7 @@ IPV6_CANDIDATE_RE = re.compile(
     r"(?<![A-Za-z0-9_:])([0-9A-Fa-f:]+(?::[0-9]{1,3}(?:\.[0-9]{1,3}){3})?(?:%[A-Za-z0-9_.-]+)?)(?![A-Za-z0-9_:])"
 )
 IPV4_CANDIDATE_RE = re.compile(
-    r"(?<![0-9A-Za-z._-])(\d{1,3}(?:\.\d{1,3}){3})(?![0-9A-Za-z._-])"
+    r"(?<![0-9A-Za-z._-])(\d{1,3}(?:\.\d{1,3}){3})(?!(?:\.\d|[0-9A-Za-z_-]))"
 )
 
 RESERVED_NON_PII_USERS = frozenset(
@@ -742,14 +742,30 @@ def run_self_test() -> tuple[bool, list[dict[str, Any]]]:
         clean_user,
     )
 
-    # 2. Non-loopback IPv4 vs loopback/unspecified preservation
-    raw_ipv4 = "inet 192.168.1.42/24 brd 192.168.1.255 local=127.0.0.1 bind=0.0.0.0"
+    # 2. Non-loopback IPv4 (including sentence-ending/punctuated IPs) vs loopback/unspecified preservation
+    raw_ipv4 = (
+        "inet 192.168.1.42/24 brd 192.168.1.255 local=127.0.0.1 bind=0.0.0.0 "
+        "for DNS server 192.168.1.1. fallback DNS server 10.157.220.84. "
+        "peer=(172.16.0.5), [192.168.10.2]; gw:198.51.100.7:443"
+    )
     clean_ipv4 = sanitize_text(raw_ipv4, current_user="alice")
     check(
         "redact_non_loopback_ipv4",
-        "192.168.1.42" not in clean_ipv4
-        and "192.168.1.255" not in clean_ipv4
-        and "[REDACTED_IPV4]" in clean_ipv4
+        all(
+            ip not in clean_ipv4
+            for ip in (
+                "192.168.1.42",
+                "192.168.1.255",
+                "192.168.1.1",
+                "10.157.220.84",
+                "172.16.0.5",
+                "192.168.10.2",
+                "198.51.100.7",
+            )
+        )
+        and "DNS server [REDACTED_IPV4]." in clean_ipv4
+        and "([REDACTED_IPV4])" in clean_ipv4
+        and "[[REDACTED_IPV4]]" in clean_ipv4
         and "127.0.0.1" in clean_ipv4
         and "0.0.0.0" in clean_ipv4,
         clean_ipv4,
@@ -828,8 +844,8 @@ def run_self_test() -> tuple[bool, list[dict[str, Any]]]:
     raw_tech = (
         "Deployment sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 "
         "units=k-ai-engine.service,k-ai-ragd.service,k-ai-voice.service "
-        "os=Fedora Linux 45 (Kinoite) kernel=6.14.0-63.fc45.x86_64 "
-        "mode=1920x1080@60.00 scale=1.25 kushagra-health-check [PASS]"
+        "os=Fedora Linux 45 (Kinoite) plasma=6.8.4 image=45.20261208.0 kernel=6.14.0-63.fc45.x86_64 "
+        "lib=libQt6WebEngineCore.so.6.11.2 mode=1920x1080@60.00 scale=1.25 kushagra-health-check [PASS]"
     )
     clean_tech = sanitize_text(raw_tech, current_user="alice")
     check(

@@ -2828,12 +2828,21 @@ try:
         and '6500000000' in iso_size_run
         and 'mksquashfs' in iso_raw_v122
         and '-Xcompression-level 22 -b 1M -wildcards' in iso_raw_v122
+        and '-e sysroot ostree' in iso_raw_v122
         and iso_has_cosign
         and 'files/scripts/publish-iso-release.sh' in iso_raw_v122
         and pub_exists
         and pub_exec
         and all(tok in pub_raw for tok in ('R2_BUCKET', 'R2_ENDPOINT', 'R2_ACCOUNT_ID', 'aws s3 cp'))
         and all(tok in pub_raw for tok in ('split -b 1996M', '2147483648', 'SHA256SUMS', 'sha256sum -c SHA256SUMS'))
+    )
+
+    ux_mig_v122 = open('files/system/usr/libexec/kushagra-ux-migrate', 'r', encoding='utf-8').read()
+    ux_wp_heal_ok = (
+        'heal_missing_wallpapers' in ux_mig_v122
+        and 'kushagra-spatial-deep.png' in ux_mig_v122
+        and 'kushagra-spatial-light.png' in ux_mig_v122
+        and ux_mig_v122.index('heal_missing_wallpapers') < ux_mig_v122.index('if [ "${PREV_UX_VERSION}" = "${TARGET_UX_VERSION}" ]')
     )
 
     # 35d. files/scripts/14-slim-rootfs.sh + recipes/recipe.yml placement
@@ -2881,17 +2890,17 @@ try:
         and all(tok in kvm_raw for tok in ('PANIC_PATTERNS', 'Kernel panic - not syncing', 'Wayland', 'K-Installer', 'screendump'))
     )
 
-    if bug_report_ok and abi_canary_ok and iso_publish_ok and slim_rootfs_ok and kvm_smoke_ok:
+    if bug_report_ok and abi_canary_ok and iso_publish_ok and ux_wp_heal_ok and slim_rootfs_ok and kvm_smoke_ok:
         record(
             'v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke',
             'PASS',
-            'kushagra-bug-report (--self-test), abi-canary.yml, iso.yml 6.8 GiB + split release, 14-slim-rootfs.sh ordering & kvm_iso_smoke.sh verified',
+            'kushagra-bug-report (--self-test), abi-canary.yml, iso.yml 6.8 GiB + split release, ux wallpaper auto-heal, 14-slim-rootfs.sh ordering & kvm_iso_smoke.sh verified',
         )
     else:
         record(
             'v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke',
             'FAIL',
-            f'bug_report={bug_report_ok}, abi_canary={abi_canary_ok}, iso_publish={iso_publish_ok}, slim_rootfs={slim_rootfs_ok}, kvm_smoke={kvm_smoke_ok}',
+            f'bug_report={bug_report_ok}, abi_canary={abi_canary_ok}, iso_publish={iso_publish_ok}, ux_wp_heal={ux_wp_heal_ok}, slim_rootfs={slim_rootfs_ok}, kvm_smoke={kvm_smoke_ok}',
         )
 except Exception as e:
     record('v1.2.2 ISO Slimming, Public Split Release, Bug-Report CLI, ABI Canary & KVM Smoke', 'FAIL', str(e))

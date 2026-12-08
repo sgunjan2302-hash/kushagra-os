@@ -249,23 +249,26 @@ jobs:
               if n_xor != 1:
                   raise SystemExit("ERROR: Could not find 'xorriso -as mkisofs' in Titanoboa build_iso.sh")
 
-          # 5. Maximize SquashFS compression (-Xcompression-level 22 -b 1M) and exclude LiveOS-only redundant trees
+          # 5. Maximize SquashFS compression (-Xcompression-level 22 -b 1M) and exclude LiveOS-only redundant trees.
+          # Place all mksquashfs options BEFORE -e, and keep -e at the end so -b 1M, -Xcompression-level 22,
+          # and -wildcards exclusions are honored instead of treated as exclude arguments.
           if "-Xcompression-level 22" not in text:
               text, n_mksq = re.subn(
-                  r"^([ \t]*[^\n#]*\bmksquashfs\b[^\n]*?)-comp[ \t]+zstd[ \t]+-Xcompression-level[ \t]+19([^\n]*)$",
+                  r"^([ \t]*[^\n#]*\bmksquashfs\b[^\n]*?)[ \t]+-e[ \t]+sysroot[ \t]+-e[ \t]+ostree[ \t]+-comp[ \t]+zstd[ \t]+-Xcompression-level[ \t]+19([^\n]*)$",
                   (
-                      r"\1-comp zstd -Xcompression-level 22 -b 1M -wildcards "
-                      r"-e 'usr/lib/modules/*/initramfs.img' "
-                      r"-e usr/lib/sysimage/rpm-ostree-base-db "
-                      r"-e usr/libexec/bluebuild "
-                      r"-e usr/lib/.build-id\2"
+                      r"\1 -comp zstd -Xcompression-level 22 -b 1M -wildcards "
+                      r"-e sysroot ostree "
+                      r"'usr/lib/modules/*/initramfs.img' "
+                      r"usr/lib/sysimage/rpm-ostree-base-db "
+                      r"usr/libexec/bluebuild "
+                      r"usr/lib/.build-id\2"
                   ),
                   text,
                   count=1,
                   flags=re.MULTILINE,
               )
               if n_mksq == 0:
-                  raise SystemExit("ERROR: Could not find 'mksquashfs ... -comp zstd -Xcompression-level 19' in Titanoboa build_iso.sh")
+                  raise SystemExit("ERROR: Could not find 'mksquashfs ... -e sysroot -e ostree -comp zstd -Xcompression-level 19' in Titanoboa build_iso.sh")
 
           with open(build_path, "w", encoding="utf-8", newline="\n") as f:
               f.write(text)
@@ -281,7 +284,7 @@ jobs:
           grep -q -- 'usr/lib/sysimage/rpm-ostree-base-db' "$TITANOBOA_SCRIPT"
           grep -q -- 'usr/libexec/bluebuild' "$TITANOBOA_SCRIPT"
           grep -q -- 'usr/lib/.build-id' "$TITANOBOA_SCRIPT"
-          grep -q -- '-e sysroot -e ostree' "$TITANOBOA_SCRIPT"
+          grep -q -- '-e sysroot ostree' "$TITANOBOA_SCRIPT"
           echo "Verification of patched Titanoboa main.sh:"
           grep -n -C 3 "/tmp/kushagra-oci:/oci-payload:ro" "$TITANOBOA_MAIN"
           echo "Verification of patched Titanoboa build_iso.sh:"

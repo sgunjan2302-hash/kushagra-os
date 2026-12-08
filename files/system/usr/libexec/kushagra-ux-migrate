@@ -34,6 +34,118 @@ if [ -f "${OOBE_PENDING_FILE}" ] || [ -f "${CONFIG_DIR}/autostart/kushagra-first
     exit 0
 fi
 
+heal_missing_wallpapers() {
+    local wp_base="${KUSHAGRA_WALLPAPER_DIR:-/usr/share/wallpapers}"
+    local appletsrc="${CONFIG_DIR}/plasma-org.kde.plasma.desktop-appletsrc"
+    local locker="${CONFIG_DIR}/kscreenlockerrc"
+    [ -f "${appletsrc}" ] || [ -f "${locker}" ] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+
+    python3 - "${CONFIG_DIR}" "${wp_base}" <<'PYEOF'
+import configparser
+import json
+import os
+from pathlib import Path
+import sys
+from urllib.parse import unquote, urlparse
+
+cfg = Path(sys.argv[1])
+wp_base = Path(sys.argv[2])
+
+def detect_is_deep() -> bool:
+    for p in (cfg / "kushagra/ui-appearance.conf", cfg / "kushagra/ui-appearance"):
+        if p.is_file():
+            cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
+            cp.optionxform = str
+            try:
+                cp.read_string(p.read_text(encoding="utf-8", errors="replace"))
+                val = cp.get("Appearance", "MicaTheme", fallback="").strip().lower()
+                if val in ("dark", "deep"):
+                    return True
+                if val == "light":
+                    return False
+            except Exception:
+                pass
+    st = cfg / "kushagra-ui-mode.json"
+    if st.is_file():
+        try:
+            mica = str(json.loads(st.read_text(encoding="utf-8", errors="replace")).get("mica", "")).strip().lower()
+            if mica in ("dark", "deep"):
+                return True
+            if mica == "light":
+                return False
+        except Exception:
+            pass
+    kg = cfg / "kdeglobals"
+    if kg.is_file():
+        cp = configparser.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
+        cp.optionxform = str
+        try:
+            cp.read_string(kg.read_text(encoding="utf-8", errors="replace"))
+            scheme = cp.get("General", "ColorScheme", fallback="").strip().lower()
+            if "deep" in scheme or "dark" in scheme:
+                return True
+        except Exception:
+            pass
+    return False
+
+is_deep = detect_is_deep()
+img_name = "kushagra-spatial-deep.png" if is_deep else "kushagra-spatial-light.png"
+cand_img = wp_base / "KushagraSpatial" / "contents" / "images" / img_name
+cand_dir = wp_base / "KushagraSpatial"
+if cand_img.is_file():
+    fallback = str(cand_img)
+elif cand_dir.is_dir():
+    fallback = str(cand_dir)
+else:
+    sys.exit(0)
+
+def resolve_local_path(val: str) -> str | None:
+    s = val.strip()
+    if not s:
+        return None
+    if s.startswith("file://"):
+        parsed = urlparse(s)
+        return unquote(parsed.path or "")
+    if s.startswith("/"):
+        return s
+    return None
+
+def heal_file(path: Path, use_file_uri: bool, section_marker: str) -> None:
+    if not path.is_file():
+        return
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    out_lines: list[str] = []
+    cur_section = ""
+    changed = False
+    for line in raw.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            cur_section = stripped
+            out_lines.append(line)
+            continue
+        if section_marker in cur_section and line.startswith("Image="):
+            eol = "\n" if line.endswith("\n") else ""
+            raw_val = line[len("Image="):].rstrip("\r\n")
+            local_p = resolve_local_path(raw_val)
+            if local_p is not None and not os.path.exists(local_p):
+                new_val = f"file://{fallback}" if use_file_uri else fallback
+                out_lines.append(f"Image={new_val}{eol}")
+                changed = True
+                continue
+        out_lines.append(line)
+    if changed:
+        path.write_text("".join(out_lines), encoding="utf-8")
+
+heal_file(cfg / "plasma-org.kde.plasma.desktop-appletsrc", use_file_uri=True, section_marker="][Wallpaper]")
+heal_file(cfg / "kscreenlockerrc", use_file_uri=False, section_marker="Wallpaper]")
+PYEOF
+}
+
+if [ "${PRE_SHELL}" -eq 1 ]; then
+    heal_missing_wallpapers || true
+fi
+
 # Already migrated to target UX version
 PREV_UX_VERSION=""
 if [ -f "${STAMP_FILE}" ]; then

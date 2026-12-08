@@ -743,6 +743,49 @@ class V090OfflineUnitTests(unittest.TestCase):
             state_upg = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
             self.assertEqual(state_upg["wallpaper"], "spatial")
 
+            # 5) Simulate v1.2.1 -> v1.2.2 upgrade when ux-version is ALREADY 1.2.0:
+            #    stale deleted Orionids/Next wallpaper paths in desktop-appletsrc and kscreenlockerrc
+            #    must heal automatically to polarity-matched KushagraSpatial without clobbering existing custom wallpapers.
+            wp_root = tmp / "wallpapers"
+            sp_imgs = wp_root / "KushagraSpatial/contents/images"
+            sp_imgs.mkdir(parents=True, exist_ok=True)
+            deep_png = sp_imgs / "kushagra-spatial-deep.png"
+            light_png = sp_imgs / "kushagra-spatial-light.png"
+            deep_png.write_bytes(b"PNGDEEP")
+            light_png.write_bytes(b"PNGLIGHT")
+            custom_wp = home / "Pictures/my_custom_wall.png"
+            custom_wp.parent.mkdir(parents=True, exist_ok=True)
+            custom_wp.write_bytes(b"CUSTOM")
+
+            env_wp = dict(env)
+            env_wp["KUSHAGRA_WALLPAPER_DIR"] = str(wp_root)
+            applets_f.write_text(
+                "[Containments][1]\nplugin=org.kde.desktopcontainment\nwallpaperplugin=org.kde.image\n\n"
+                "[Containments][1][Wallpaper][org.kde.image][General]\n"
+                "Image=file:///usr/share/wallpapers/Orionids/\n"
+                "SlidePaths=/usr/share/wallpapers/\n\n"
+                "[Containments][2][Wallpaper][org.kde.image][General]\n"
+                f"Image=file://{custom_wp}\n",
+                encoding="utf-8",
+            )
+            (cfg / "kscreenlockerrc").write_text(
+                "[Greeter][Wallpaper][org.kde.image][General]\n"
+                "Image=/usr/share/wallpapers/Next/contents/images/1920x1080.png\n",
+                encoding="utf-8",
+            )
+            (kcfg_dir / "ux-version").write_text("1.2.0\n", encoding="utf-8")
+            (kcfg_dir / "ui-appearance.conf").write_text("[Appearance]\nUiMode=mac-glass\nWallpaper=spatial\nMicaTheme=dark\nGlassTint=tinted\n", encoding="utf-8")
+
+            r_wp = subprocess.run([migrate_bin, "--pre-shell"], env=env_wp, capture_output=True, text=True, check=False)
+            self.assertEqual(r_wp.returncode, 0, r_wp.stderr + r_wp.stdout)
+            healed_wp_ap = applets_f.read_text(encoding="utf-8")
+            self.assertIn(f"Image=file://{deep_png}", healed_wp_ap)
+            self.assertNotIn("Orionids", healed_wp_ap)
+            self.assertIn(f"Image=file://{custom_wp}", healed_wp_ap)
+            healed_lock = (cfg / "kscreenlockerrc").read_text(encoding="utf-8")
+            self.assertIn(f"Image={deep_png}", healed_lock)
+            self.assertNotIn("Next/contents", healed_lock)
+
         apply_txt = (LIBEXEC_DIR / "kushagra-apply-user-layout").read_text(encoding="utf-8")
         self.assertIn("--mica light --tint tinted --wallpaper spatial --seed-desktop", apply_txt)
         self.assertIn("1.2.0", apply_txt)
