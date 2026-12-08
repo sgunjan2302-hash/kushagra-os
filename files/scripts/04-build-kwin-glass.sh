@@ -262,7 +262,8 @@ for cfg in \
     /etc/kushagra-glass-backend \
     /usr/share/color-schemes/KushagraGlassDark.colors \
     /usr/share/color-schemes/KushagraGlassLight.colors \
-    /usr/lib/systemd/user/kushagra-glass-guard.service; do
+    /usr/lib/systemd/user/kushagra-glass-guard.service \
+    /usr/lib/systemd/user/kushagra-vram-governor.service; do
     if [ -f "${cfg}" ]; then
         chmod 0644 "${cfg}"
     fi
@@ -270,6 +271,9 @@ done
 
 if command -v systemctl >/dev/null 2>&1 && [ -f /usr/lib/systemd/user/kushagra-glass-guard.service ]; then
     systemctl --global enable kushagra-glass-guard.service || true
+fi
+if command -v systemctl >/dev/null 2>&1 && [ -f /usr/lib/systemd/user/kushagra-vram-governor.service ]; then
+    systemctl --global enable kushagra-vram-governor.service || true
 fi
 
 echo "==> [Hook 04] Safe Liquid Glass UI configuration complete."

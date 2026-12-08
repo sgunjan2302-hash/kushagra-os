@@ -43,12 +43,25 @@ try:
     gi.require_version("Gio", "2.0")
     gi.require_version("GLib", "2.0")
     from gi.repository import Gio, GLib  # type: ignore[import-not-found]
+    try:
+        gi.require_version("GLibUnix", "2.0")
+        from gi.repository import GLibUnix  # type: ignore[import-not-found]
+    except Exception:
+        GLibUnix = None  # type: ignore[assignment]
 
     HAS_GI = True
 except Exception:
     Gio = None  # type: ignore[assignment]
     GLib = None  # type: ignore[assignment]
+    GLibUnix = None  # type: ignore[assignment]
     HAS_GI = False
+
+
+def _add_unix_signal(signum: int, callback: Any) -> int:
+    """Register a POSIX signal handler using GLibUnix when available (zero deprecation warnings)."""
+    if GLibUnix is not None and hasattr(GLibUnix, "signal_add"):
+        return int(GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signum, callback))
+    return int(GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, callback))
 
 APP_NAME = "Kushagra OTP"
 KDECONNECT_BUS = "org.kde.kdeconnect"
@@ -899,7 +912,7 @@ class OtpWatchDaemon:
         )
 
         self._setup_config_monitors()
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGHUP, lambda *_a: self._reload_config("sighup"))
+        _add_unix_signal(signal.SIGHUP, lambda *_a: self._reload_config("sighup"))
 
         def handle_stop(*_args: Any) -> bool:
             self._cancel_clipboard_timer()
@@ -910,8 +923,8 @@ class OtpWatchDaemon:
             self.loop.quit()
             return False
 
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, handle_stop)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, handle_stop)
+        _add_unix_signal(signal.SIGINT, handle_stop)
+        _add_unix_signal(signal.SIGTERM, handle_stop)
 
         log_metric(
             "otp_watch_started",

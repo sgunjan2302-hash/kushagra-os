@@ -2916,6 +2916,7 @@ try:
     cc_qml_v13 = open('files/system/usr/share/kushagra-os/control-center/Main.qml', 'r', encoding='utf-8').read()
     cc_py_v13 = open('files/system/usr/share/kushagra-os/control-center/main.py', 'r', encoding='utf-8').read()
     glass_v13 = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
+    hook04_v13 = open('files/scripts/04-build-kwin-glass.sh', 'r', encoding='utf-8').read()
     preset_dx = open('files/system/usr/lib/systemd/user-preset/85-kushagra-dx.preset', 'r', encoding='utf-8').read()
 
     v13_continuity_ok = (
@@ -2943,6 +2944,7 @@ try:
         and os.path.isfile('files/system/usr/share/plasma/desktoptheme/kushagra-spatial/widgets/bar_meter_horizontal.svgz')
         and os.path.isfile('files/system/usr/lib/systemd/user/k-ai-engine.service.d/10-vram-governor.conf')
         and os.path.isfile('files/system/usr/lib/systemd/user/kushagra-vram-governor.service')
+        and 'systemctl --global enable kushagra-vram-governor.service' in hook04_v13
         and 'enable kushagra-vram-governor.service' in preset_dx
         and 'sync-vram' in glass_v13
         and 'power_saver_stepdown' in glass_v13
