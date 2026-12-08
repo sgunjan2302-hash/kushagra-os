@@ -88,8 +88,16 @@ Window {
         Layout.fillWidth: true
         Layout.fillHeight: true
         asynchronous: true
-        active: everActivated || root.currentStep === stepIndex
-        onActiveChanged: if (active) everActivated = true
+        active: everActivated
+        Component.onCompleted: if (root.currentStep === stepIndex) everActivated = true
+        Connections {
+            target: root
+            function onCurrentStepChanged() {
+                if (!everActivated && root.currentStep === stepIndex) {
+                    everActivated = true
+                }
+            }
+        }
     }
 
     component GlassCheckBox: CheckBox {
@@ -250,9 +258,10 @@ Window {
     // Center Frosted Dark-Glass Card (Item wrapper avoids 3-level nested card Rectangles)
     Item {
         id: glassCard
+        objectName: "glassCard"
         anchors.centerIn: parent
-        width: Math.min(parent.width - 96, 860)
-        height: Math.min(parent.height - 64, 660)
+        width: Math.min(parent.width - 64, 900)
+        height: Math.min(parent.height - 48, 700)
 
         Rectangle {
             anchors.fill: parent
@@ -265,8 +274,8 @@ Window {
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: KushagraTokens.space8
-            spacing: KushagraTokens.space4
+            anchors.margins: KushagraTokens.space6
+            spacing: KushagraTokens.space3
 
             // Top Brand Header + Step Indicator Pills
             RowLayout {
@@ -333,125 +342,147 @@ Window {
                 // =============================================================
                 // SCREEN 1: Welcome & Language
                 // =============================================================
-                ColumnLayout {
-                    spacing: 18
+                ScrollView {
+                    id: oobeWelcomeScroll
+                    objectName: "oobeWelcomeScroll"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                    Text {
-                        text: isHindi ? "कुशाग्र ओएस में आपका स्वागत है" : "Welcome to Kushagra OS"
-                        color: "#FFFFFF"
-                        font.pixelSize: 30
-                        font.weight: Font.Bold
-                    }
+                    ColumnLayout {
+                        width: Math.max(200, oobeWelcomeScroll.availableWidth)
+                        height: Math.max(oobeWelcomeScroll.availableHeight, implicitHeight)
+                        spacing: 18
 
-                    Text {
-                        text: isHindi
-                              ? "अपनी पसंदीदा भाषा चुनें। Fcitx5 हिंदी टाइपिंग और स्मार्ट कीबोर्ड पहले से तैयार हैं।"
-                              : "Choose your primary language. Native Indic typing via Fcitx5 (Wayland) is built in."
-                        color: "#CBD5E1"
-                        font.pixelSize: 14
-                        wrapMode: Text.WordWrap
-                        Layout.fillWidth: true
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 10
-                        spacing: 16
-
-                        // English (India) Card
-                        Rectangle {
+                        Text {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 150
-                            radius: KushagraTokens.radiusLg
-                            color: root.selectedLanguage === "en_IN" ? Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.18) : "#12FFFFFF"
-                            border.color: root.selectedLanguage === "en_IN" ? root.accentIndigo : "#26FFFFFF"
-                            border.width: root.selectedLanguage === "en_IN" ? 2 : 1
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: KushagraTokens.space5
-                                spacing: KushagraTokens.space2
-                                Text { text: "EN (IN)"; color: root.accentIndigo; font.family: "Inter"; font.pixelSize: 13; font.weight: Font.Bold }
-                                Text { text: "English (India)"; color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 20; font.weight: Font.Bold }
-                                Text {
-                                    text: "Default system UI in English with Rupee, IST timezone & optional Hindi phonetic typing."
-                                    color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                                }
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                Accessible.role: Accessible.Button
-                                Accessible.name: "Select English (India) language"
-                                onClicked: root.selectedLanguage = "en_IN"
-                            }
+                            wrapMode: Text.WordWrap
+                            text: isHindi ? "कुशाग्र ओएस में आपका स्वागत है" : "Welcome to Kushagra OS"
+                            color: "#FFFFFF"
+                            font.pixelSize: 30
+                            font.weight: Font.Bold
                         }
 
-                        // Hindi (India) Card
-                        Rectangle {
+                        Text {
+                            text: isHindi
+                                  ? "अपनी पसंदीदा भाषा चुनें। Fcitx5 हिंदी टाइपिंग और स्मार्ट कीबोर्ड पहले से तैयार हैं।"
+                                  : "Choose your primary language. Native Indic typing via Fcitx5 (Wayland) is built in."
+                            color: "#CBD5E1"
+                            font.pixelSize: 14
+                            wrapMode: Text.WordWrap
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 150
-                            radius: KushagraTokens.radiusLg
-                            color: root.selectedLanguage === "hi_IN" ? Qt.rgba(root.accentSaffron.r, root.accentSaffron.g, root.accentSaffron.b, 0.18) : "#12FFFFFF"
-                            border.color: root.selectedLanguage === "hi_IN" ? root.accentSaffron : "#26FFFFFF"
-                            border.width: root.selectedLanguage === "hi_IN" ? 2 : 1
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: KushagraTokens.space5
-                                spacing: KushagraTokens.space2
-                                Text { text: "हिन्दी (भारत)"; color: root.accentSaffron; font.family: "Inter"; font.pixelSize: 13; font.weight: Font.Bold }
-                                Text { text: "हिन्दी · Fcitx5 Inscript / ITRANS"; color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 20; font.weight: Font.Bold }
-                                Text {
-                                    text: "हिंदी सिस्टम लोकल (hi_IN.UTF-8) और Fcitx5 Devanagari इनपुट सक्रिय।"
-                                    color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                                }
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                Accessible.role: Accessible.Button
-                                Accessible.name: "Select Hindi (India) language"
-                                onClicked: root.selectedLanguage = "hi_IN"
-                            }
                         }
-                    }
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(54, oobeBannerTxt.implicitHeight + 22)
-                        radius: KushagraTokens.radiusMd
-                        color: "#12138808"
-                        border.color: "#4422C55E"
                         RowLayout {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.leftMargin: KushagraTokens.space4
-                            anchors.rightMargin: KushagraTokens.space4
-                            spacing: KushagraTokens.space2
-                            Kirigami.Icon {
-                                Layout.preferredWidth: 16
-                                Layout.preferredHeight: 16
-                                source: "dialog-ok-apply"
-                                isMask: true
-                                color: "#86EFAC"
-                            }
-                            Text {
-                                id: oobeBannerTxt
+                            Layout.fillWidth: true
+                            Layout.topMargin: 10
+                            spacing: 16
+
+                            // English (India) Card
+                            Rectangle {
+                                objectName: "enLangCard"
                                 Layout.fillWidth: true
-                                wrapMode: Text.WordWrap
-                                text: isHindi
-                                      ? "Fcitx5 Wayland + ZRAM (zstd) + Atomic Rollback सुरक्षा सक्रिय"
-                                      : "Fcitx5 Wayland Indic IME + ZRAM (zstd) + Atomic Rollback protection ready"
-                                color: "#86EFAC"
-                                font.family: "Inter"
-                                font.pixelSize: 13
+                                Layout.minimumHeight: 150
+                                Layout.preferredHeight: Math.max(150, enLangCol.implicitHeight + 40, hiLangCol.implicitHeight + 40)
+                                radius: KushagraTokens.radiusLg
+                                color: root.selectedLanguage === "en_IN" ? Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.18) : "#12FFFFFF"
+                                border.color: root.selectedLanguage === "en_IN" ? root.accentIndigo : "#26FFFFFF"
+                                border.width: root.selectedLanguage === "en_IN" ? 2 : 1
+
+                                ColumnLayout {
+                                    id: enLangCol
+                                    anchors.fill: parent
+                                    anchors.margins: KushagraTokens.space5
+                                    spacing: KushagraTokens.space2
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "EN (IN)"; color: root.accentIndigo; font.family: "Inter"; font.pixelSize: 13; font.weight: Font.Bold }
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "English (India)"; color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 20; font.weight: Font.Bold }
+                                    Text {
+                                        text: "Default system UI in English with Rupee, IST timezone & optional Hindi phonetic typing."
+                                        color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                    }
+                                    Item { Layout.fillHeight: true }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Select English (India) language"
+                                    onClicked: root.selectedLanguage = "en_IN"
+                                }
+                            }
+
+                            // Hindi (India) Card
+                            Rectangle {
+                                objectName: "hiLangCard"
+                                Layout.fillWidth: true
+                                Layout.minimumHeight: 150
+                                Layout.preferredHeight: Math.max(150, enLangCol.implicitHeight + 40, hiLangCol.implicitHeight + 40)
+                                radius: KushagraTokens.radiusLg
+                                color: root.selectedLanguage === "hi_IN" ? Qt.rgba(root.accentSaffron.r, root.accentSaffron.g, root.accentSaffron.b, 0.18) : "#12FFFFFF"
+                                border.color: root.selectedLanguage === "hi_IN" ? root.accentSaffron : "#26FFFFFF"
+                                border.width: root.selectedLanguage === "hi_IN" ? 2 : 1
+
+                                ColumnLayout {
+                                    id: hiLangCol
+                                    anchors.fill: parent
+                                    anchors.margins: KushagraTokens.space5
+                                    spacing: KushagraTokens.space2
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "हिन्दी (भारत)"; color: root.accentSaffron; font.family: "Inter"; font.pixelSize: 13; font.weight: Font.Bold }
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "हिन्दी · Fcitx5 Inscript / ITRANS"; color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 20; font.weight: Font.Bold }
+                                    Text {
+                                        text: "हिंदी सिस्टम लोकल (hi_IN.UTF-8) और Fcitx5 Devanagari इनपुट सक्रिय।"
+                                        color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                    }
+                                    Item { Layout.fillHeight: true }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: "Select Hindi (India) language"
+                                    onClicked: root.selectedLanguage = "hi_IN"
+                                }
                             }
                         }
-                    }
 
-                    Item { Layout.fillHeight: true }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.max(54, oobeBannerTxt.implicitHeight + 22)
+                            radius: KushagraTokens.radiusMd
+                            color: "#12138808"
+                            border.color: "#4422C55E"
+                            RowLayout {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.leftMargin: KushagraTokens.space4
+                                anchors.rightMargin: KushagraTokens.space4
+                                spacing: KushagraTokens.space2
+                                Kirigami.Icon {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    source: "dialog-ok-apply"
+                                    isMask: true
+                                    color: "#86EFAC"
+                                }
+                                Text {
+                                    id: oobeBannerTxt
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: isHindi
+                                          ? "Fcitx5 Wayland + ZRAM (zstd) + Atomic Rollback सुरक्षा सक्रिय"
+                                          : "Fcitx5 Wayland Indic IME + ZRAM (zstd) + Atomic Rollback protection ready"
+                                    color: "#86EFAC"
+                                    font.family: "Inter"
+                                    font.pixelSize: 13
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
+                    }
                 }
 
                 // =============================================================
@@ -492,8 +523,10 @@ Window {
                     }
 
                     Rectangle {
+                        objectName: "wifiListCard"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        Layout.minimumHeight: 160
                         radius: 14
                         color: "#10FFFFFF"
                         border.color: "#22FFFFFF"
@@ -602,207 +635,229 @@ Window {
                 AsyncStepLoader {
                     stepIndex: 2
                     sourceComponent: Component {
-                        ColumnLayout {
-                            spacing: KushagraTokens.space4
-
-                    Text {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: isHindi ? "अपना डेस्कटॉप स्टाइल चुनें" : "Choose Your Workspace Style"
-                        color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 28; font.weight: Font.Bold
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: isHindi
-                              ? "बाद में आप कभी भी 'ujust switch-layout' से इसे बदल सकते हैं।"
-                              : "Pick the desktop layout you feel most at home in. You can switch anytime via 'ujust switch-layout'."
-                        color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 14
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        spacing: KushagraTokens.space5
-
-                        // Familiar Mode (Windows 11 Centered Bottom Taskbar)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: KushagraTokens.radiusLg
-                            color: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.16) : "#10FFFFFF"
-                            border.color: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? root.accentIndigo : "#28FFFFFF"
-                            border.width: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? 2 : 1
+                        ScrollView {
+                            id: oobeStyleScroll
+                            objectName: "oobeStyleScroll"
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
                             ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: KushagraTokens.space5
-                                spacing: KushagraTokens.space3
+                                width: Math.max(200, oobeStyleScroll.availableWidth)
+                                height: Math.max(oobeStyleScroll.availableHeight, implicitHeight)
+                                spacing: KushagraTokens.space4
 
-                                // Visual Mock Desktop Preview (Windows 11 Centered Taskbar)
-                                Item {
+                                Text {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 150
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: KushagraTokens.radiusMd
-                                        color: "#0A1224"
-                                        border.color: "#33FFFFFF"
-                                    }
-
-                                    Item {
-                                        anchors.centerIn: parent
-                                        anchors.verticalCenterOffset: -12
-                                        width: 140; height: 82
-                                        Rectangle {
-                                            anchors.fill: parent; radius: 8
-                                            color: "#1E293B"; border.color: "#475569"
-                                        }
-                                    }
-                                    Item {
-                                        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-                                        height: 24
-                                        Rectangle {
-                                            anchors.fill: parent; radius: 4
-                                            color: "#E61E293B"
-                                        }
-                                        Row {
-                                            anchors.centerIn: parent; spacing: 6
-                                            Kirigami.Icon { width: 12; height: 12; source: "start-here-kde"; isMask: true; color: root.accentSaffron }
-                                            Kirigami.Icon { width: 12; height: 12; source: "system-file-manager"; isMask: true; color: root.accentIndigo }
-                                            Kirigami.Icon { width: 12; height: 12; source: "utilities-terminal"; isMask: true; color: "#94A3B8" }
-                                            Kirigami.Icon { width: 12; height: 12; source: "preferences-system"; isMask: true; color: "#64748B" }
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    text: isHindi ? "फ़ैमिलियर मोड (Familiar Mode · Windows 11)" : "Familiar Mode (Windows 11)"
-                                    color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 19; font.weight: Font.Bold
+                                    wrapMode: Text.WordWrap
+                                    text: isHindi ? "अपना डेस्कटॉप स्टाइल चुनें" : "Choose Your Workspace Style"
+                                    color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 28; font.weight: Font.Bold
                                 }
                                 Text {
-                                    text: isHindi
-                                          ? "Windows 11 जैसा सेंटर्ड बॉटम टास्कबार, स्टार्ट मेन्यू और सिस्टम ट्रे।"
-                                          : "Centered bottom taskbar, clean launcher, and familiar system tray workflows."
-                                    color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                                }
-                                Item { Layout.fillHeight: true }
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                Accessible.role: Accessible.Button
-                                Accessible.name: "Select Familiar Mode (Windows 11 layout)"
-                                onClicked: root.selectedWorkspace = "windows-11"
-                            }
-                        }
-
-                        // Studio Mode (Mac-Glass Top Bar + Floating Dock - Default)
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: KushagraTokens.radiusLg
-                            color: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.16) : "#10FFFFFF"
-                            border.color: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? root.accentIndigo : "#28FFFFFF"
-                            border.width: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? 2 : 1
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: KushagraTokens.space5
-                                spacing: KushagraTokens.space3
-
-                                // Visual Mock Desktop Preview (Kushagra Spatial 28px Top Bar + Floating Liquid Glass Dock)
-                                Item {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 150
-
-                                    Rectangle {
-                                        anchors.fill: parent
-                                        radius: KushagraTokens.radiusMd
-                                        color: KushagraTokens.deepViewBg
-                                        border.color: "#33FFFFFF"
-                                    }
-
-                                    Item {
-                                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                                        height: 16
-                                        Rectangle {
-                                            anchors.fill: parent; radius: 4
-                                            color: "#CC161A24"
-                                        }
-                                        Row {
-                                            anchors.left: parent.left; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 5
-                                            Kirigami.Icon { width: 10; height: 10; source: "start-here-kde"; isMask: true; color: "#F8FAFC" }
-                                            Text { text: "Finder"; color: "#CBD5E1"; font.pixelSize: 8; font.weight: Font.DemiBold }
-                                        }
-                                        Row {
-                                            anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
-                                            spacing: 4
-                                            Kirigami.Icon { width: 9; height: 9; source: "network-wireless"; isMask: true; color: root.accentIndigo }
-                                            Text { text: "10:08"; color: "#E2E8F0"; font.pixelSize: 8 }
-                                        }
-                                    }
-                                    Item {
-                                        anchors.centerIn: parent
-                                        anchors.verticalCenterOffset: -4
-                                        width: 144; height: 74
-                                        Rectangle {
-                                            anchors.fill: parent; radius: 10
-                                            color: "#1A1E2A"; border.color: "#33FFFFFF"
-                                        }
-                                        Row {
-                                            anchors.left: parent.left; anchors.leftMargin: 8
-                                            anchors.top: parent.top; anchors.topMargin: 7
-                                            spacing: 4
-                                            Kirigami.Icon { width: 8; height: 8; source: "window-close"; isMask: true; color: "#FF5F57" }
-                                            Kirigami.Icon { width: 8; height: 8; source: "window-minimize"; isMask: true; color: "#FEBC2E" }
-                                            Kirigami.Icon { width: 8; height: 8; source: "window-maximize"; isMask: true; color: "#28C840" }
-                                        }
-                                    }
-                                    Item {
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        anchors.bottom: parent.bottom; anchors.bottomMargin: 8
-                                        width: 136; height: 24
-                                        Rectangle {
-                                            anchors.fill: parent; radius: 12
-                                            color: "#991A1E2A"; border.color: "#44FFFFFF"
-                                        }
-                                        Row {
-                                            anchors.centerIn: parent; spacing: 6
-                                            Kirigami.Icon { width: 13; height: 13; source: "system-file-manager"; isMask: true; color: root.accentSaffron }
-                                            Kirigami.Icon { width: 13; height: 13; source: "internet-web-browser"; isMask: true; color: root.accentIndigo }
-                                            Kirigami.Icon { width: 13; height: 13; source: "utilities-terminal"; isMask: true; color: "#93C5FD" }
-                                            Kirigami.Icon { width: 13; height: 13; source: "system-software-install"; isMask: true; color: "#22C55E" }
-                                            Kirigami.Icon { width: 13; height: 13; source: "user-trash"; isMask: true; color: "#94A3B8" }
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    text: isHindi ? "स्टूडियो मोड (Mac Glass)" : "Studio Mode (Mac Glass)"
-                                    color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 19; font.weight: Font.Bold
-                                }
-                                Text {
+                                    wrapMode: Text.WordWrap
                                     text: isHindi
-                                          ? "स्लिम 28px ग्लोबल टॉप मेनू बार, लिक्विड ग्लास ब्लर और कस्टम G2 फ़्लोटिंग डॉक।"
-                                          : "Slim 28px global top menu bar, Liquid Glass blur, and G2 squircle floating dock."
-                                    color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                          ? "बाद में आप कभी भी 'ujust switch-layout' से इसे बदल सकते हैं।"
+                                          : "Pick the desktop layout you feel most at home in. You can switch anytime via 'ujust switch-layout'."
+                                    color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 14
                                 }
-                                Item { Layout.fillHeight: true }
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                Accessible.role: Accessible.Button
-                                Accessible.name: "Select Studio Mode (Mac-Glass layout)"
-                                onClicked: root.selectedWorkspace = "mac-glass"
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    spacing: KushagraTokens.space5
+
+                                    // Familiar Mode (Windows 11 Centered Bottom Taskbar)
+                                    Rectangle {
+                                        objectName: "familiarModeCard"
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.minimumHeight: Math.max(familiarCol.implicitHeight + 36, studioCol.implicitHeight + 36)
+                                        implicitHeight: Math.max(familiarCol.implicitHeight + 36, studioCol.implicitHeight + 36)
+                                        radius: KushagraTokens.radiusLg
+                                        color: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.16) : "#10FFFFFF"
+                                        border.color: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? root.accentIndigo : "#28FFFFFF"
+                                        border.width: (root.selectedWorkspace === "windows-11" || root.selectedWorkspace === "classic") ? 2 : 1
+
+                                        ColumnLayout {
+                                            id: familiarCol
+                                            anchors.fill: parent
+                                            anchors.margins: KushagraTokens.space5
+                                            spacing: KushagraTokens.space3
+
+                                            // Visual Mock Desktop Preview (Windows 11 Centered Taskbar)
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 150
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    radius: KushagraTokens.radiusMd
+                                                    color: "#0A1224"
+                                                    border.color: "#33FFFFFF"
+                                                }
+
+                                                Item {
+                                                    anchors.centerIn: parent
+                                                    anchors.verticalCenterOffset: -12
+                                                    width: 140; height: 82
+                                                    Rectangle {
+                                                        anchors.fill: parent; radius: 8
+                                                        color: "#1E293B"; border.color: "#475569"
+                                                    }
+                                                }
+                                                Item {
+                                                    anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                                                    height: 24
+                                                    Rectangle {
+                                                        anchors.fill: parent; radius: 4
+                                                        color: "#E61E293B"
+                                                    }
+                                                    Row {
+                                                        anchors.centerIn: parent; spacing: 6
+                                                        Kirigami.Icon { width: 12; height: 12; source: "start-here-kde"; isMask: true; color: root.accentSaffron }
+                                                        Kirigami.Icon { width: 12; height: 12; source: "system-file-manager"; isMask: true; color: root.accentIndigo }
+                                                        Kirigami.Icon { width: 12; height: 12; source: "utilities-terminal"; isMask: true; color: "#94A3B8" }
+                                                        Kirigami.Icon { width: 12; height: 12; source: "preferences-system"; isMask: true; color: "#64748B" }
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                text: isHindi ? "फ़ैमिलियर मोड (Familiar Mode · Windows 11)" : "Familiar Mode (Windows 11)"
+                                                color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 19; font.weight: Font.Bold
+                                            }
+                                            Text {
+                                                text: isHindi
+                                                      ? "Windows 11 जैसा सेंटर्ड बॉटम टास्कबार, स्टार्ट मेन्यू और सिस्टम ट्रे।"
+                                                      : "Centered bottom taskbar, clean launcher, and familiar system tray workflows."
+                                                color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                            }
+                                            Item { Layout.fillHeight: true }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: "Select Familiar Mode (Windows 11 layout)"
+                                            onClicked: root.selectedWorkspace = "windows-11"
+                                        }
+                                    }
+
+                                    // Studio Mode (Mac-Glass Top Bar + Floating Dock - Default)
+                                    Rectangle {
+                                        objectName: "studioModeCard"
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        Layout.minimumHeight: Math.max(familiarCol.implicitHeight + 36, studioCol.implicitHeight + 36)
+                                        implicitHeight: Math.max(familiarCol.implicitHeight + 36, studioCol.implicitHeight + 36)
+                                        radius: KushagraTokens.radiusLg
+                                        color: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.16) : "#10FFFFFF"
+                                        border.color: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? root.accentIndigo : "#28FFFFFF"
+                                        border.width: (root.selectedWorkspace === "mac-glass" || root.selectedWorkspace === "floating") ? 2 : 1
+
+                                        ColumnLayout {
+                                            id: studioCol
+                                            anchors.fill: parent
+                                            anchors.margins: KushagraTokens.space5
+                                            spacing: KushagraTokens.space3
+
+                                            // Visual Mock Desktop Preview (Kushagra Spatial 28px Top Bar + Floating Liquid Glass Dock)
+                                            Item {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 150
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    radius: KushagraTokens.radiusMd
+                                                    color: KushagraTokens.deepViewBg
+                                                    border.color: "#33FFFFFF"
+                                                }
+
+                                                Item {
+                                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                                    height: 16
+                                                    Rectangle {
+                                                        anchors.fill: parent; radius: 4
+                                                        color: "#CC161A24"
+                                                    }
+                                                    Row {
+                                                        anchors.left: parent.left; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 5
+                                                        Kirigami.Icon { width: 10; height: 10; source: "start-here-kde"; isMask: true; color: "#F8FAFC" }
+                                                        Text { text: "क"; color: "#CBD5E1"; font.pixelSize: 8; font.weight: Font.DemiBold }
+                                                    }
+                                                    Row {
+                                                        anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                                                        spacing: 4
+                                                        Kirigami.Icon { width: 9; height: 9; source: "network-wireless"; isMask: true; color: root.accentIndigo }
+                                                        Text { text: "10:08"; color: "#E2E8F0"; font.pixelSize: 8 }
+                                                    }
+                                                }
+                                                Item {
+                                                    anchors.centerIn: parent
+                                                    anchors.verticalCenterOffset: -4
+                                                    width: 144; height: 74
+                                                    Rectangle {
+                                                        anchors.fill: parent; radius: 10
+                                                        color: "#1A1E2A"; border.color: "#33FFFFFF"
+                                                    }
+                                                    Row {
+                                                        anchors.left: parent.left; anchors.leftMargin: 8
+                                                        anchors.top: parent.top; anchors.topMargin: 7
+                                                        spacing: 4
+                                                        Kirigami.Icon { width: 8; height: 8; source: "window-close"; isMask: true; color: "#FF5F57" }
+                                                        Kirigami.Icon { width: 8; height: 8; source: "window-minimize"; isMask: true; color: "#FEBC2E" }
+                                                        Kirigami.Icon { width: 8; height: 8; source: "window-maximize"; isMask: true; color: "#28C840" }
+                                                    }
+                                                }
+                                                Item {
+                                                    anchors.horizontalCenter: parent.horizontalCenter
+                                                    anchors.bottom: parent.bottom; anchors.bottomMargin: 8
+                                                    width: 136; height: 24
+                                                    Rectangle {
+                                                        anchors.fill: parent; radius: 12
+                                                        color: "#991A1E2A"; border.color: "#44FFFFFF"
+                                                    }
+                                                    Row {
+                                                        anchors.centerIn: parent; spacing: 6
+                                                        Kirigami.Icon { width: 13; height: 13; source: "system-file-manager"; isMask: true; color: root.accentSaffron }
+                                                        Kirigami.Icon { width: 13; height: 13; source: "internet-web-browser"; isMask: true; color: root.accentIndigo }
+                                                        Kirigami.Icon { width: 13; height: 13; source: "utilities-terminal"; isMask: true; color: "#93C5FD" }
+                                                        Kirigami.Icon { width: 13; height: 13; source: "system-software-install"; isMask: true; color: "#22C55E" }
+                                                        Kirigami.Icon { width: 13; height: 13; source: "user-trash"; isMask: true; color: "#94A3B8" }
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                text: isHindi ? "स्टूडियो मोड (Mac Glass)" : "Studio Mode (Mac Glass)"
+                                                color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 19; font.weight: Font.Bold
+                                            }
+                                            Text {
+                                                text: isHindi
+                                                      ? "स्लिम 28px ग्लोबल टॉप मेनू बार, लिक्विड ग्लास ब्लर और कस्टम G2 फ़्लोटिंग डॉक।"
+                                                      : "Slim 28px global top menu bar, Liquid Glass blur, and G2 squircle floating dock."
+                                                color: "#94A3B8"; font.family: "Inter"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                            }
+                                            Item { Layout.fillHeight: true }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            Accessible.role: Accessible.Button
+                                            Accessible.name: "Select Studio Mode (Mac-Glass layout)"
+                                            onClicked: root.selectedWorkspace = "mac-glass"
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
-                }
-                }
                 }
 
                 // =============================================================
@@ -811,310 +866,324 @@ Window {
                 AsyncStepLoader {
                     stepIndex: 3
                     sourceComponent: Component {
-                        ColumnLayout {
-                            spacing: KushagraTokens.space3
+                        ScrollView {
+                            id: oobeAccountScroll
+                            objectName: "oobeAccountScroll"
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                    Text {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: isHindi ? "अपना अकाउंट बनाएं" : "Create Your Account"
-                        color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 28; font.weight: Font.Bold
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        text: isHindi
-                              ? "यह सिस्टम एडमिनिस्ट्रेटर (wheel) अकाउंट होगा। सेटअप के बाद कोई असुरक्षित डिफ़ॉल्ट पासवर्ड नहीं बचेगा।"
-                              : "Creates your primary administrator (wheel) account and seals first-boot setup."
-                        color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 13
-                    }
-
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: KushagraTokens.space4
-                        rowSpacing: KushagraTokens.space3
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Text { text: isHindi ? "पूरा नाम (Full Name)" : "Full Name"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
-                            TextField {
-                                id: fullNameField
-                                Layout.fillWidth: true
-                                Accessible.name: isHindi ? "पूरा नाम" : "Full Name"
-                                text: root.accountFullName
-                                placeholderText: "e.g. Kushagra Sharma"
-                                placeholderTextColor: "#94A3B8"
-                                color: "#FFFFFF"
-                                Component.onCompleted: if (root.currentStep === 3) forceActiveFocus()
-                                background: Rectangle {
-                                    radius: 8
-                                    color: "#1AFFFFFF"
-                                    border.color: fullNameField.activeFocus ? root.accentIndigo : "#33FFFFFF"
-                                    border.width: 1
-                                }
-                                onTextEdited: {
-                                    root.accountFullName = text
-                                    if (!root.usernameManuallyEdited && oobeBackend) {
-                                        root.accountUsername = oobeBackend.suggestUsername(text)
-                                    }
-                                }
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Text { text: isHindi ? "यूज़रनेम (Username)" : "Username"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
-                            TextField {
-                                id: usernameField
-                                Layout.fillWidth: true
-                                Accessible.name: isHindi ? "यूज़रनेम" : "Username"
-                                text: root.accountUsername
-                                placeholderText: "e.g. kushagra"
-                                placeholderTextColor: "#94A3B8"
-                                color: "#FFFFFF"
-                                background: Rectangle {
-                                    radius: 8
-                                    color: "#1AFFFFFF"
-                                    border.color: root.currentUsernameError.length > 0 ? "#EF4444" : (usernameField.activeFocus ? root.accentIndigo : "#33FFFFFF")
-                                    border.width: 1
-                                }
-                                onTextEdited: {
-                                    root.usernameManuallyEdited = true
-                                    root.accountUsername = text
-                                    if (oobeBackend) oobeBackend.clearSetupError()
-                                }
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Text { text: isHindi ? "पासवर्ड (कम से कम 8 अक्षर)" : "Password (min 8 chars)"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
-                            TextField {
-                                id: passwordField
-                                Layout.fillWidth: true
-                                Accessible.name: isHindi ? "पासवर्ड" : "Password"
-                                text: root.accountPassword
-                                echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
-                                color: "#FFFFFF"
-                                background: Rectangle {
-                                    radius: 8
-                                    color: "#1AFFFFFF"
-                                    border.color: (root.accountPassword.length > 0 && !root.passwordStatus.valid)
-                                        ? "#EF4444"
-                                        : (passwordField.activeFocus ? root.accentIndigo : "#33FFFFFF")
-                                    border.width: 1
-                                }
-                                onTextEdited: {
-                                    root.accountPassword = text
-                                    if (oobeBackend) oobeBackend.clearSetupError()
-                                }
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Text { text: isHindi ? "पासवर्ड दोहराएं" : "Confirm Password"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
-                            TextField {
-                                id: confirmField
-                                Layout.fillWidth: true
-                                Accessible.name: isHindi ? "पासवर्ड दोहराएं" : "Confirm Password"
-                                text: root.accountConfirmPassword
-                                echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
-                                color: "#FFFFFF"
-                                background: Rectangle {
-                                    radius: 8
-                                    color: "#1AFFFFFF"
-                                    border.color: (root.accountConfirmPassword.length > 0 && root.accountConfirmPassword !== root.accountPassword)
-                                        ? "#EF4444"
-                                        : (confirmField.activeFocus ? root.accentIndigo : "#33FFFFFF")
-                                    border.width: 1
-                                }
-                                onTextEdited: {
-                                    root.accountConfirmPassword = text
-                                    if (oobeBackend) oobeBackend.clearSetupError()
-                                }
-                            }
-                        }
-                    }
-
-                    // Live Password Strength & Policy Indicator (FESCo #3589 PAM Compliance)
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: strengthCol.implicitHeight + 16
-
-                        Rectangle {
-                            anchors.fill: parent
-                            z: -1
-                            radius: 10
-                            color: "#14FFFFFF"
-                            border.color: root.accountPassword.length === 0 ? "#22FFFFFF" : root.strengthColor(root.passwordStatus.level)
-                            border.width: 1
-                        }
-
-                        ColumnLayout {
-                            id: strengthCol
-                            anchors.fill: parent
-                            anchors.margins: 8
-                            spacing: 6
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 10
+                            ColumnLayout {
+                                width: Math.max(200, oobeAccountScroll.availableWidth)
+                                height: Math.max(oobeAccountScroll.availableHeight, implicitHeight)
+                                spacing: KushagraTokens.space3
 
                                 Text {
-                                    text: isHindi ? "पासवर्ड मज़बूती:" : "Password strength:"
-                                    color: "#94A3B8"
-                                    font.family: "Inter"
-                                    font.pixelSize: 11
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: isHindi ? "अपना अकाउंट बनाएं" : "Create Your Account"
+                                    color: "#FFFFFF"; font.family: "Inter"; font.pixelSize: 28; font.weight: Font.Bold
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: isHindi
+                                          ? "यह सिस्टम एडमिनिस्ट्रेटर (wheel) अकाउंट होगा। सेटअप के बाद कोई असुरक्षित डिफ़ॉल्ट पासवर्ड नहीं बचेगा।"
+                                          : "Creates your primary administrator (wheel) account and seals first-boot setup."
+                                    color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 13
                                 }
 
-                                Rectangle {
+                                GridLayout {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 6
-                                    radius: 3
-                                    color: "#22FFFFFF"
-                                    clip: true
+                                    columns: 2
+                                    columnSpacing: KushagraTokens.space4
+                                    rowSpacing: KushagraTokens.space3
 
-                                    Rectangle {
-                                        height: parent.height
-                                        radius: 3
-                                        width: root.accountPassword.length === 0
-                                               ? 0
-                                               : parent.width * Math.max(0.12, Math.min(1.0, (root.passwordStatus.score || 0) / 100.0))
-                                        color: root.strengthColor(root.passwordStatus.level)
-                                        Behavior on width {
-                                            enabled: !KushagraMotion.reducedMotion
-                                            SpringAnimation {
-                                                spring: KushagraMotion.criticallyDampedSpring
-                                                damping: KushagraMotion.criticallyDampedDamping
-                                                epsilon: KushagraMotion.pixelEpsilon
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "पूरा नाम (Full Name)" : "Full Name"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
+                                        TextField {
+                                            id: fullNameField
+                                            Layout.fillWidth: true
+                                            Accessible.name: isHindi ? "पूरा नाम" : "Full Name"
+                                            text: root.accountFullName
+                                            placeholderText: "e.g. Kushagra Sharma"
+                                            placeholderTextColor: "#94A3B8"
+                                            color: "#FFFFFF"
+                                            Component.onCompleted: if (root.currentStep === 3) forceActiveFocus()
+                                            background: Rectangle {
+                                                radius: 8
+                                                color: "#1AFFFFFF"
+                                                border.color: fullNameField.activeFocus ? root.accentIndigo : "#33FFFFFF"
+                                                border.width: 1
+                                            }
+                                            onTextEdited: {
+                                                root.accountFullName = text
+                                                if (!root.usernameManuallyEdited && oobeBackend) {
+                                                    root.accountUsername = oobeBackend.suggestUsername(text)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "यूज़रनेम (Username)" : "Username"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
+                                        TextField {
+                                            id: usernameField
+                                            Layout.fillWidth: true
+                                            Accessible.name: isHindi ? "यूज़रनेम" : "Username"
+                                            text: root.accountUsername
+                                            placeholderText: "e.g. kushagra"
+                                            placeholderTextColor: "#94A3B8"
+                                            color: "#FFFFFF"
+                                            background: Rectangle {
+                                                radius: 8
+                                                color: "#1AFFFFFF"
+                                                border.color: root.currentUsernameError.length > 0 ? "#EF4444" : (usernameField.activeFocus ? root.accentIndigo : "#33FFFFFF")
+                                                border.width: 1
+                                            }
+                                            onTextEdited: {
+                                                root.usernameManuallyEdited = true
+                                                root.accountUsername = text
+                                                if (oobeBackend) oobeBackend.clearSetupError()
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "पासवर्ड (कम से कम 8 अक्षर)" : "Password (min 8 chars)"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
+                                        TextField {
+                                            id: passwordField
+                                            Layout.fillWidth: true
+                                            Accessible.name: isHindi ? "पासवर्ड" : "Password"
+                                            text: root.accountPassword
+                                            echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
+                                            color: "#FFFFFF"
+                                            background: Rectangle {
+                                                radius: 8
+                                                color: "#1AFFFFFF"
+                                                border.color: (root.accountPassword.length > 0 && !root.passwordStatus.valid)
+                                                    ? "#EF4444"
+                                                    : (passwordField.activeFocus ? root.accentIndigo : "#33FFFFFF")
+                                                border.width: 1
+                                            }
+                                            onTextEdited: {
+                                                root.accountPassword = text
+                                                if (oobeBackend) oobeBackend.clearSetupError()
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "पासवर्ड दोहराएं" : "Confirm Password"; color: "#CBD5E1"; font.family: "Inter"; font.pixelSize: 12 }
+                                        TextField {
+                                            id: confirmField
+                                            Layout.fillWidth: true
+                                            Accessible.name: isHindi ? "पासवर्ड दोहराएं" : "Confirm Password"
+                                            text: root.accountConfirmPassword
+                                            echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
+                                            color: "#FFFFFF"
+                                            background: Rectangle {
+                                                radius: 8
+                                                color: "#1AFFFFFF"
+                                                border.color: (root.accountConfirmPassword.length > 0 && root.accountConfirmPassword !== root.accountPassword)
+                                                    ? "#EF4444"
+                                                    : (confirmField.activeFocus ? root.accentIndigo : "#33FFFFFF")
+                                                border.width: 1
+                                            }
+                                            onTextEdited: {
+                                                root.accountConfirmPassword = text
+                                                if (oobeBackend) oobeBackend.clearSetupError()
                                             }
                                         }
                                     }
                                 }
 
-                                Text {
-                                    text: root.accountPassword.length === 0
-                                          ? (isHindi ? "8+ अक्षर दर्ज करें" : "Enter 8+ chars")
-                                          : (isHindi ? (root.passwordStatus.labelHi || "") : (root.passwordStatus.label || ""))
-                                    color: root.accountPassword.length === 0 ? "#94A3B8" : root.strengthColor(root.passwordStatus.level)
-                                    font.family: "Inter"
-                                    font.pixelSize: 11
-                                    font.weight: Font.Bold
+                                // Live Password Strength & Policy Indicator (FESCo #3589 PAM Compliance)
+                                Item {
+                                    objectName: "passwordStrengthCard"
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: strengthCol.implicitHeight + 16
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        z: -1
+                                        radius: 10
+                                        color: "#14FFFFFF"
+                                        border.color: root.accountPassword.length === 0 ? "#22FFFFFF" : root.strengthColor(root.passwordStatus.level)
+                                        border.width: 1
+                                    }
+
+                                    ColumnLayout {
+                                        id: strengthCol
+                                        anchors.fill: parent
+                                        anchors.margins: 8
+                                        spacing: 6
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 10
+
+                                            Text {
+                                                text: isHindi ? "पासवर्ड मज़बूती:" : "Password strength:"
+                                                color: "#94A3B8"
+                                                font.family: "Inter"
+                                                font.pixelSize: 11
+                                            }
+
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                Layout.preferredHeight: 6
+                                                radius: 3
+                                                color: "#22FFFFFF"
+                                                clip: true
+
+                                                Rectangle {
+                                                    height: parent.height
+                                                    radius: 3
+                                                    width: root.accountPassword.length === 0
+                                                           ? 0
+                                                           : parent.width * Math.max(0.12, Math.min(1.0, (root.passwordStatus.score || 0) / 100.0))
+                                                    color: root.strengthColor(root.passwordStatus.level)
+                                                    Behavior on width {
+                                                        enabled: !KushagraMotion.reducedMotion
+                                                        SpringAnimation {
+                                                            spring: KushagraMotion.criticallyDampedSpring
+                                                            damping: KushagraMotion.criticallyDampedDamping
+                                                            epsilon: KushagraMotion.pixelEpsilon
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            Text {
+                                                text: root.accountPassword.length === 0
+                                                      ? (isHindi ? "8+ अक्षर दर्ज करें" : "Enter 8+ chars")
+                                                      : (isHindi ? (root.passwordStatus.labelHi || "") : (root.passwordStatus.label || ""))
+                                                color: root.accountPassword.length === 0 ? "#94A3B8" : root.strengthColor(root.passwordStatus.level)
+                                                font.family: "Inter"
+                                                font.pixelSize: 11
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 14
+
+                                            Text {
+                                                property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.minLength)
+                                                text: (ok ? "[OK] " : "- ") + (isHindi ? "8+ अक्षर" : "8+ chars")
+                                                color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
+                                                font.family: "Inter"
+                                                font.pixelSize: 11
+                                            }
+                                            Text {
+                                                property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.mixedClasses)
+                                                text: (ok ? "[OK] " : "- ") + (isHindi ? "मिश्रित श्रेणियाँ (अक्षर/अंक/प्रतीक)" : "Mixed classes")
+                                                color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
+                                                font.family: "Inter"
+                                                font.pixelSize: 11
+                                            }
+                                            Text {
+                                                property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.noForbiddenChars)
+                                                text: (ok ? "[OK] " : "[!] ") + (isHindi ? "':' या कंट्रोल अक्षर नहीं" : "No ':' / control chars")
+                                                color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
+                                                font.family: "Inter"
+                                                font.pixelSize: 11
+                                            }
+                                            Text {
+                                                property bool ok: Boolean(
+                                                    root.passwordStatus.checks
+                                                    && root.passwordStatus.checks.notUsername
+                                                    && root.passwordStatus.checks.notDictionary
+                                                )
+                                                text: (ok ? "[OK] " : "- ") + (isHindi ? "यूज़रनेम/सामान्य शब्द नहीं" : "Not username / common word")
+                                                color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
+                                                font.family: "Inter"
+                                                font.pixelSize: 11
+                                            }
+                                        }
+                                    }
                                 }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 24
+                                    GlassCheckBox {
+                                        checked: root.showPassword
+                                        text: isHindi ? "पासवर्ड दिखाएं" : "Show password"
+                                        onToggled: root.showPassword = checked
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    GlassSwitch {
+                                        id: autoLoginSwitch
+                                        checked: root.autoLoginEnabled
+                                        text: isHindi ? "बूट पर ऑटो-लॉगिन चालू रखें" : "Auto-login on boot"
+                                        onToggled: root.autoLoginEnabled = checked
+                                    }
+                                }
+
+                                Rectangle {
+                                    objectName: "accountErrorBanner"
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.max(38, accountErrorLabel.implicitHeight + 14)
+                                    radius: 10
+                                    visible: Boolean(oobeBackend && oobeBackend.setupError.length > 0)
+                                          || root.currentUsernameError.length > 0
+                                          || (root.accountPassword.length > 0 && !root.passwordStatus.valid)
+                                          || (root.accountConfirmPassword.length > 0 && root.accountConfirmPassword !== root.accountPassword)
+                                    color: "#33EF4444"
+                                    border.color: "#EF4444"
+                                    Text {
+                                        id: accountErrorLabel
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left; anchors.right: parent.right
+                                        anchors.leftMargin: 12; anchors.rightMargin: 12
+                                        wrapMode: Text.WordWrap
+                                        color: "#FCA5A5"; font.family: "Inter"; font.pixelSize: 12
+                                        text: {
+                                            if (oobeBackend && oobeBackend.setupError.length > 0) {
+                                                return oobeBackend.setupError
+                                            }
+                                            if (root.currentUsernameError.length > 0) {
+                                                return root.currentUsernameError
+                                            }
+                                            if (root.accountPassword.length > 0 && !root.passwordStatus.valid) {
+                                                return isHindi ? (root.passwordStatus.errorHi || root.passwordStatus.error || "") : (root.passwordStatus.error || "")
+                                            }
+                                            if (root.accountConfirmPassword.length > 0 && root.accountConfirmPassword !== root.accountPassword) {
+                                                return isHindi ? "दोनों पासवर्ड मेल नहीं खा रहे हैं।" : "Passwords do not match."
+                                            }
+                                            return ""
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: Boolean(oobeBackend && oobeBackend.applyBusy) || root.setupDoneBanner
+                                    spacing: 12
+                                    BusyIndicator { running: true; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: root.setupDoneBanner
+                                              ? (isHindi ? "सेटअप पूरा हुआ! आपका Kushagra OS डेस्कटॉप शुरू हो रहा है..." : "Setup complete! Transitioning into your Kushagra OS desktop...")
+                                              : (isHindi ? "आपका अकाउंट और डेस्कटॉप तैयार किया जा रहा है..." : "Creating account & preparing your Plasma 6 desktop...")
+                                        color: root.setupDoneBanner ? "#4ADE80" : root.accentIndigo
+                                        font.family: "Inter"
+                                        font.pixelSize: 14
+                                    }
+                                }
+
+                                Item { Layout.fillHeight: true }
                             }
-
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: 14
-
-                                Text {
-                                    property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.minLength)
-                                    text: (ok ? "[OK] " : "- ") + (isHindi ? "8+ अक्षर" : "8+ chars")
-                                    color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
-                                    font.family: "Inter"
-                                    font.pixelSize: 11
-                                }
-                                Text {
-                                    property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.mixedClasses)
-                                    text: (ok ? "[OK] " : "- ") + (isHindi ? "मिश्रित श्रेणियाँ (अक्षर/अंक/प्रतीक)" : "Mixed classes")
-                                    color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
-                                    font.family: "Inter"
-                                    font.pixelSize: 11
-                                }
-                                Text {
-                                    property bool ok: Boolean(root.passwordStatus.checks && root.passwordStatus.checks.noForbiddenChars)
-                                    text: (ok ? "[OK] " : "[!] ") + (isHindi ? "':' या कंट्रोल अक्षर नहीं" : "No ':' / control chars")
-                                    color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
-                                    font.family: "Inter"
-                                    font.pixelSize: 11
-                                }
-                                Text {
-                                    property bool ok: Boolean(
-                                        root.passwordStatus.checks
-                                        && root.passwordStatus.checks.notUsername
-                                        && root.passwordStatus.checks.notDictionary
-                                    )
-                                    text: (ok ? "[OK] " : "- ") + (isHindi ? "यूज़रनेम/सामान्य शब्द नहीं" : "Not username / common word")
-                                    color: root.accountPassword.length === 0 ? "#94A3B8" : (ok ? "#4ADE80" : "#FCA5A5")
-                                    font.family: "Inter"
-                                    font.pixelSize: 11
-                                }
-                            }
                         }
                     }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 24
-                        GlassCheckBox {
-                            checked: root.showPassword
-                            text: isHindi ? "पासवर्ड दिखाएं" : "Show password"
-                            onToggled: root.showPassword = checked
-                        }
-                        Item { Layout.fillWidth: true }
-                        GlassSwitch {
-                            id: autoLoginSwitch
-                            checked: root.autoLoginEnabled
-                            text: isHindi ? "बूट पर ऑटो-लॉगिन चालू रखें" : "Auto-login on boot"
-                            onToggled: root.autoLoginEnabled = checked
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(38, accountErrorLabel.implicitHeight + 14)
-                        radius: 10
-                        visible: Boolean(oobeBackend && oobeBackend.setupError.length > 0)
-                              || root.currentUsernameError.length > 0
-                              || (root.accountPassword.length > 0 && !root.passwordStatus.valid)
-                              || (root.accountConfirmPassword.length > 0 && root.accountConfirmPassword !== root.accountPassword)
-                        color: "#33EF4444"
-                        border.color: "#EF4444"
-                        Text {
-                            id: accountErrorLabel
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left; anchors.right: parent.right
-                            anchors.leftMargin: 12; anchors.rightMargin: 12
-                            wrapMode: Text.WordWrap
-                            color: "#FCA5A5"; font.family: "Inter"; font.pixelSize: 12
-                            text: {
-                                if (oobeBackend && oobeBackend.setupError.length > 0) {
-                                    return oobeBackend.setupError
-                                }
-                                if (root.currentUsernameError.length > 0) {
-                                    return root.currentUsernameError
-                                }
-                                if (root.accountPassword.length > 0 && !root.passwordStatus.valid) {
-                                    return isHindi ? (root.passwordStatus.errorHi || root.passwordStatus.error || "") : (root.passwordStatus.error || "")
-                                }
-                                if (root.accountConfirmPassword.length > 0 && root.accountConfirmPassword !== root.accountPassword) {
-                                    return isHindi ? "दोनों पासवर्ड मेल नहीं खा रहे हैं।" : "Passwords do not match."
-                                }
-                                return ""
-                            }
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: Boolean(oobeBackend && oobeBackend.applyBusy) || root.setupDoneBanner
-                        spacing: 12
-                        BusyIndicator { running: true; Layout.preferredWidth: 28; Layout.preferredHeight: 28 }
-                        Text {
-                            text: root.setupDoneBanner
-                                  ? (isHindi ? "सेटअप पूरा हुआ! आपका Kushagra OS डेस्कटॉप शुरू हो रहा है..." : "Setup complete! Transitioning into your Kushagra OS desktop...")
-                                  : (isHindi ? "आपका अकाउंट और डेस्कटॉप तैयार किया जा रहा है..." : "Creating account & preparing your Plasma 6 desktop...")
-                            color: root.setupDoneBanner ? "#4ADE80" : root.accentIndigo
-                            font.family: "Inter"
-                            font.pixelSize: 14
-                        }
-                    }
-
-                    Item { Layout.fillHeight: true }
-                }
-                }
                 }
             }
 

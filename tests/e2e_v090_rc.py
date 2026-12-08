@@ -935,6 +935,409 @@ class V090OfflineUnitTests(unittest.TestCase):
                 else:
                     os.environ.pop("XDG_STATE_HOME", None)
 
+    def test_08_installer_and_oobe_responsive_layout_bounds(self) -> None:
+        """Verify K-Installer and OOBE responsive layout bounds at 1280x800 and 1280x720 in EN/HI."""
+        inst_qml = SYSTEM_DIR / "usr/share/kushagra-os/installer/Main.qml"
+        oobe_qml = SYSTEM_DIR / "usr/share/kushagra-os/oobe/Main.qml"
+        logo_svg = SYSTEM_DIR / "usr/share/kushagra-os/branding/logo-symbol.svg"
+        ui_dir = SYSTEM_DIR / "usr/share/kushagra-os/ui"
+        share_dir = SYSTEM_DIR / "usr/share/kushagra-os"
+
+        helper_src = """
+import os
+import sys
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["QT_QUICK_CONTROLS_STYLE"] = "Basic"
+
+from PyQt6.QtCore import (
+    QEventLoop,
+    QObject,
+    QPointF,
+    QTimer,
+    QUrl,
+    QtMsgType,
+    pyqtProperty,
+    pyqtSignal,
+    pyqtSlot,
+    qInstallMessageHandler,
+)
+from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtQml import QQmlApplicationEngine
+from PyQt6.QtQuick import QQuickItem, QQuickWindow
+
+inst_qml, oobe_qml, logo_svg, ui_dir, share_dir = sys.argv[1:6]
+
+qt_errors = []
+
+
+def _msg_handler(mode, _ctx, text):
+    if mode in (QtMsgType.QtWarningMsg, QtMsgType.QtCriticalMsg, QtMsgType.QtFatalMsg):
+        qt_errors.append(f"{mode}: {text}")
+
+
+qInstallMessageHandler(_msg_handler)
+
+
+class MockInstallerBackend(QObject):
+    disksChanged = pyqtSignal()
+    scanningChanged = pyqtSignal()
+    scanErrorChanged = pyqtSignal()
+    recommendedTargetIdChanged = pyqtSignal()
+    installingChanged = pyqtSignal()
+    installPercentChanged = pyqtSignal()
+    installStageChanged = pyqtSignal()
+    installLogsChanged = pyqtSignal()
+    installErrorChanged = pyqtSignal()
+    installSucceededChanged = pyqtSignal()
+    launchingDesktopChanged = pyqtSignal()
+    ramGibChanged = pyqtSignal()
+    legacyRamAdvisoryChanged = pyqtSignal()
+
+    @pyqtProperty(list, notify=disksChanged)
+    def disks(self):
+        return []
+
+    @pyqtProperty(bool, notify=scanningChanged)
+    def scanning(self):
+        return False
+
+    @pyqtProperty(str, notify=scanErrorChanged)
+    def scanError(self):
+        return ""
+
+    @pyqtProperty(str, notify=recommendedTargetIdChanged)
+    def recommendedTargetId(self):
+        return ""
+
+    @pyqtProperty(bool, notify=installingChanged)
+    def installing(self):
+        return False
+
+    @pyqtProperty(int, notify=installPercentChanged)
+    def installPercent(self):
+        return 0
+
+    @pyqtProperty(str, notify=installStageChanged)
+    def installStage(self):
+        return ""
+
+    @pyqtProperty(str, notify=installLogsChanged)
+    def installLogsText(self):
+        return ""
+
+    @pyqtProperty(str, notify=installErrorChanged)
+    def installError(self):
+        return ""
+
+    @pyqtProperty(bool, notify=installSucceededChanged)
+    def installSucceeded(self):
+        return False
+
+    @pyqtProperty(bool, notify=launchingDesktopChanged)
+    def launchingDesktop(self):
+        return False
+
+    @pyqtProperty(float, notify=ramGibChanged)
+    def ramGib(self):
+        return 3.8
+
+    @pyqtProperty(bool, notify=legacyRamAdvisoryChanged)
+    def legacyRamAdvisory(self):
+        return True
+
+    @pyqtSlot()
+    def scanDrives(self):
+        pass
+
+    @pyqtSlot()
+    def tryLiveDesktop(self):
+        pass
+
+    @pyqtSlot()
+    def launchClassicAnaconda(self):
+        pass
+
+    @pyqtSlot(str, bool)
+    def startInstall(self, _target_id, _sealed):
+        pass
+
+    @pyqtSlot()
+    def rebootNow(self):
+        pass
+
+
+class MockOobeBackend(QObject):
+    wifiListChanged = pyqtSignal()
+    wifiBusyChanged = pyqtSignal()
+    wifiStatusChanged = pyqtSignal()
+    applyBusyChanged = pyqtSignal()
+    setupErrorChanged = pyqtSignal()
+    setupCompleted = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._apply_busy = False
+        self._setup_error = ""
+
+    @pyqtProperty(list, notify=wifiListChanged)
+    def wifiList(self):
+        return []
+
+    @pyqtProperty(bool, notify=wifiBusyChanged)
+    def wifiBusy(self):
+        return False
+
+    @pyqtProperty(str, notify=wifiStatusChanged)
+    def wifiStatus(self):
+        return ""
+
+    @pyqtProperty(bool, notify=applyBusyChanged)
+    def applyBusy(self):
+        return self._apply_busy
+
+    @pyqtProperty(str, notify=setupErrorChanged)
+    def setupError(self):
+        return self._setup_error
+
+    @pyqtSlot(str, result=str)
+    def suggestUsername(self, _name):
+        return "kushagra"
+
+    @pyqtSlot(str, result=str)
+    def validateUsername(self, _name):
+        return ""
+
+    @pyqtSlot(str, result="QVariantMap")
+    @pyqtSlot(str, str, result="QVariantMap")
+    def validatePassword(self, _password, _username=""):
+        return {
+            "valid": False,
+            "score": 35,
+            "level": "weak",
+            "label": "Weak",
+            "labelHi": "कमज़ोर",
+            "error": "Password does not meet security requirements.",
+            "errorHi": "पासवर्ड सुरक्षा मानकों पर खरा नहीं उतरता।",
+            "checks": {
+                "minLength": False,
+                "mixedClasses": False,
+                "noForbiddenChars": True,
+                "notUsername": True,
+                "notDictionary": True,
+            },
+        }
+
+    @pyqtSlot()
+    def clearSetupError(self):
+        pass
+
+    @pyqtSlot()
+    def scanWifi(self):
+        pass
+
+    @pyqtSlot(str, str)
+    def connectWifi(self, _ssid, _password):
+        pass
+
+    @pyqtSlot(str, str, str, bool, str, str)
+    def finishSetup(self, *_args):
+        pass
+
+
+def pump_qt(app, ms=50):
+    app.processEvents()
+    loop = QEventLoop()
+    QTimer.singleShot(ms, loop.quit)
+    loop.exec()
+    app.processEvents()
+
+
+def find_item(node, target_name):
+    if node is None:
+        return None
+    if isinstance(node, QQuickItem) and node.objectName() == target_name:
+        return node
+    candidates = []
+    if isinstance(node, QQuickWindow):
+        candidates.append(node.contentItem())
+    if isinstance(node, QQuickItem):
+        candidates.extend(node.childItems())
+    candidates.extend(node.children())
+    for prop in ("item", "contentItem"):
+        try:
+            val = node.property(prop)
+            if isinstance(val, QObject):
+                candidates.append(val)
+        except Exception:
+            pass
+    seen = set()
+    for ch in candidates:
+        if ch is not None and id(ch) not in seen:
+            seen.add(id(ch))
+            found = find_item(ch, target_name)
+            if found is not None:
+                return found
+    return None
+
+
+def make_engine(app):
+    eng = QQmlApplicationEngine(app)
+    for imp in ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml", ui_dir, share_dir):
+        if os.path.isdir(imp):
+            eng.addImportPath(imp)
+    return eng
+
+
+app = QGuiApplication(["kushagra-layout-bounds-test"])
+
+# 1. K-Installer responsive layout bounds at 1280x800 and 1280x720 in en_IN and hi_IN
+inst_warnings = []
+inst_eng = make_engine(app)
+inst_eng.warnings.connect(lambda ws: inst_warnings.extend([w.toString() for w in ws]))
+inst_backend = MockInstallerBackend(inst_eng)
+inst_eng.rootContext().setContextProperty("installerBackend", inst_backend)
+inst_eng.rootContext().setContextProperty("kushagraLogoUrl", QUrl.fromLocalFile(logo_svg))
+inst_eng.rootContext().setContextProperty("isPreviewMode", True)
+inst_eng.load(QUrl.fromLocalFile(inst_qml))
+assert inst_eng.rootObjects(), f"Failed to load installer/Main.qml: {inst_warnings}"
+inst_root = inst_eng.rootObjects()[0]
+assert isinstance(inst_root, QQuickWindow), type(inst_root)
+
+for w, h in ((1280, 800), (1280, 720)):
+    for lang in ("en_IN", "hi_IN"):
+        inst_root.setProperty("width", w)
+        inst_root.setProperty("height", h)
+        inst_root.setProperty("visible", True)
+        inst_root.setProperty("uiLang", lang)
+        pump_qt(app, 50)
+
+        welcome_scroll = find_item(inst_root, "welcomeScroll")
+        install_card = find_item(inst_root, "installCard")
+        install_btn = find_item(inst_root, "installCardBtn")
+        trylive_card = find_item(inst_root, "tryLiveCard")
+        trylive_btn = find_item(inst_root, "tryLiveCardBtn")
+        hint_row = find_item(inst_root, "anacondaHintRow")
+
+        for name, item in (
+            ("welcomeScroll", welcome_scroll),
+            ("installCard", install_card),
+            ("installCardBtn", install_btn),
+            ("tryLiveCard", trylive_card),
+            ("tryLiveCardBtn", trylive_btn),
+            ("anacondaHintRow", hint_row),
+        ):
+            assert item is not None, f"Missing objectName='{name}' in installer/Main.qml ({w}x{h}, {lang})"
+
+        assert install_card.height() > 0, f"installCard.height={install_card.height()} ({w}x{h}, {lang})"
+        assert trylive_card.height() > 0, f"tryLiveCard.height={trylive_card.height()} ({w}x{h}, {lang})"
+
+        for label, btn, card in (
+            ("installCardBtn", install_btn, install_card),
+            ("tryLiveCardBtn", trylive_btn, trylive_card),
+        ):
+            pos = btn.mapToItem(card, QPointF(0, 0))
+            assert pos.y() >= 0, f"{label} y={pos.y()} < 0 inside card ({w}x{h}, {lang})"
+            assert pos.y() + btn.height() <= card.height() + 0.5, (
+                f"{label} overflows card: bottom={pos.y() + btn.height()} > card.height={card.height()} ({w}x{h}, {lang})"
+            )
+
+        install_bottom = install_card.mapToItem(welcome_scroll, QPointF(0, 0)).y() + install_card.height()
+        trylive_bottom = trylive_card.mapToItem(welcome_scroll, QPointF(0, 0)).y() + trylive_card.height()
+        cards_bottom_in_scroll = max(install_bottom, trylive_bottom)
+        hint_top_in_scroll = hint_row.mapToItem(welcome_scroll, QPointF(0, 0)).y()
+        assert cards_bottom_in_scroll <= hint_top_in_scroll + 0.5, (
+            f"Cards overlap anacondaHintRow: cards_bottom={cards_bottom_in_scroll} > hint_top={hint_top_in_scroll} ({w}x{h}, {lang})"
+        )
+
+for step in (1, 2, 3):
+    inst_root.setProperty("currentStep", step)
+    pump_qt(app, 80)
+
+assert not inst_warnings, f"installer QML warnings across steps 0..3: {inst_warnings}"
+inst_root.close()
+del inst_eng
+pump_qt(app, 20)
+
+# 2. OOBE responsive layout bounds across currentStep 0..3 at 1280x800 in en_IN and hi_IN
+oobe_warnings = []
+oobe_eng = make_engine(app)
+oobe_eng.warnings.connect(lambda ws: oobe_warnings.extend([w.toString() for w in ws]))
+oobe_backend = MockOobeBackend(oobe_eng)
+oobe_eng.rootContext().setContextProperty("oobeBackend", oobe_backend)
+oobe_eng.rootContext().setContextProperty("kushagraLogoUrl", QUrl.fromLocalFile(logo_svg))
+oobe_eng.rootContext().setContextProperty("isPreviewMode", True)
+oobe_eng.load(QUrl.fromLocalFile(oobe_qml))
+assert oobe_eng.rootObjects(), f"Failed to load oobe/Main.qml: {oobe_warnings}"
+oobe_root = oobe_eng.rootObjects()[0]
+assert isinstance(oobe_root, QQuickWindow), type(oobe_root)
+
+step_card_names = {
+    0: ("enLangCard", "hiLangCard"),
+    1: ("wifiListCard",),
+    2: ("familiarModeCard", "studioModeCard"),
+    3: ("passwordStrengthCard", "accountErrorBanner"),
+}
+
+for w, h in ((1280, 800), (1280, 720)):
+    for lang in ("en_IN", "hi_IN"):
+        oobe_root.setProperty("width", w)
+        oobe_root.setProperty("height", h)
+        oobe_root.setProperty("visible", True)
+        oobe_root.setProperty("selectedLanguage", lang)
+        for step in (0, 1, 2, 3):
+            oobe_root.setProperty("currentStep", step)
+            if step == 3:
+                oobe_backend._apply_busy = True
+                oobe_backend.applyBusyChanged.emit()
+                oobe_backend._setup_error = "Simulated PAM validation error"
+                oobe_backend.setupErrorChanged.emit()
+            for _ in range(20):
+                pump_qt(app, 20)
+                if all(find_item(oobe_root, nm) is not None for nm in step_card_names[step]):
+                    break
+            glass_card = find_item(oobe_root, "glassCard")
+            assert glass_card is not None and glass_card.height() > 0, (
+                f"Invalid glassCard on OOBE step={step} ({w}x{h}, {lang})"
+            )
+            for nm in step_card_names[step]:
+                card = find_item(oobe_root, nm)
+                assert card is not None, f"Missing objectName='{nm}' on OOBE step={step} ({w}x{h}, {lang})"
+                assert card.height() > 0, f"Non-positive height {card.height()} for {nm} on OOBE step={step} ({w}x{h}, {lang})"
+            if step == 3:
+                oobe_backend._apply_busy = False
+                oobe_backend.applyBusyChanged.emit()
+                oobe_backend._setup_error = ""
+                oobe_backend.setupErrorChanged.emit()
+
+oobe_root.close()
+del oobe_eng
+pump_qt(app, 20)
+
+assert not inst_warnings, f"Installer QML warnings/errors: {inst_warnings}"
+assert not oobe_warnings, f"OOBE QML warnings/errors: {oobe_warnings}"
+assert not qt_errors, f"Qt console warnings/errors: {qt_errors}"
+print("LAYOUT_BOUNDS_OK")
+"""
+        res = subprocess.run(
+            [
+                sys.executable,
+                "-",
+                str(inst_qml),
+                str(oobe_qml),
+                str(logo_svg),
+                str(ui_dir),
+                str(share_dir),
+            ],
+            input=helper_src,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+        self.assertIn("LAYOUT_BOUNDS_OK", res.stdout)
+
 
 def _build_v090_guest_script(oobe_user: str, oobe_pass: str = "Kushagra@2026!") -> str:
     """Build guest VT verification script for v0.9.0 runtime UX, Control Center, AI, Distrobox & bootc."""

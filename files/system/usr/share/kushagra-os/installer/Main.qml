@@ -40,8 +40,16 @@ Window {
         Layout.fillWidth: true
         Layout.fillHeight: true
         asynchronous: true
-        active: everActivated || root.currentStep === stepIndex
-        onActiveChanged: if (active) everActivated = true
+        active: everActivated
+        Component.onCompleted: if (root.currentStep === stepIndex) everActivated = true
+        Connections {
+            target: root
+            function onCurrentStepChanged() {
+                if (!everActivated && root.currentStep === stepIndex) {
+                    everActivated = true
+                }
+            }
+        }
     }
 
     component GlassButton: Button {
@@ -186,8 +194,8 @@ Window {
     Item {
         id: glassCard
         anchors.centerIn: parent
-        width: Math.min(parent.width - 80, 980)
-        height: Math.min(parent.height - 72, 680)
+        width: Math.min(parent.width - 64, 980)
+        height: Math.min(parent.height - 48, 720)
 
         Rectangle {
             anchors.fill: parent
@@ -200,8 +208,8 @@ Window {
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: KushagraTokens.space8
-            spacing: KushagraTokens.space4
+            anchors.margins: KushagraTokens.space6
+            spacing: KushagraTokens.space3
 
             // Top Header
             RowLayout {
@@ -284,127 +292,152 @@ Window {
                 // =============================================================
                 // SCREEN 0: LiveCD Welcome (Install vs Try Live Desktop)
                 // =============================================================
-                ColumnLayout {
-                    spacing: 20
+                ScrollView {
+                    id: welcomeScroll
+                    objectName: "welcomeScroll"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: availableWidth
+                    ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                    Text {
-                        text: isHindi ? "कुशाग्र ओएस (Live Environment)" : "Welcome to Kushagra OS"
-                        color: "#FFFFFF"; font.pixelSize: 32; font.weight: Font.Bold
-                    }
-                    Text {
-                        text: isHindi
-                              ? "आप अभी लाइव USB से चल रहे हैं। हार्ड ड्राइव पर सुरक्षित ऑफ़लाइन bootc इंस्टॉल शुरू करें, या पहले लाइव डेस्कटॉप आज़माएं।"
-                              : "You are running the live USB environment. Deploy Kushagra OS offline via bootc safely alongside Windows, or explore the desktop first."
-                        color: "#CBD5E1"; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                    }
+                    ColumnLayout {
+                        width: Math.max(200, welcomeScroll.availableWidth)
+                        height: Math.max(welcomeScroll.availableHeight, implicitHeight)
+                        spacing: 14
 
-                    // Non-blocking Legacy RAM Advisory (< ~7.2 GiB / under 8 GB baseline)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(40, legacyBanner0Lbl.implicitHeight + 16)
-                        radius: 10
-                        visible: installerBackend.legacyRamAdvisory
-                        color: "#33F59E0B"
-                        border.color: "#F59E0B"
                         Text {
-                            id: legacyBanner0Lbl
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
+                            Layout.fillWidth: true
                             wrapMode: Text.WordWrap
-                            color: "#FDE68A"; font.pixelSize: 12
-                            text: isHindi
-                                  ? ("लेगेसी हार्डवेयर सलाह (" + installerBackend.ramGib.toFixed(1) + " GiB RAM मिली): बेहतर मल्टीटास्किंग और लोकल AI के लिए 8 GB+ RAM की सलाह दी जाती है। ZRAM और लो-रैम मोड के साथ इंस्टॉलेशन पूरी तरह अनुमत है।")
-                                  : ("Legacy Advisory (" + installerBackend.ramGib.toFixed(1) + " GiB RAM detected): Kushagra OS recommends 8 GB+ RAM for full multitasking & local AI. Installation remains fully allowed with ZRAM + Low-RAM optimizations.")
+                            text: isHindi ? "कुशाग्र ओएस (Live Environment)" : "Welcome to Kushagra OS"
+                            color: "#FFFFFF"; font.pixelSize: 28; font.weight: Font.Bold
                         }
-                    }
+                        Text {
+                            text: isHindi
+                                  ? "आप अभी लाइव USB से चल रहे हैं। हार्ड ड्राइव पर सुरक्षित ऑफ़लाइन bootc इंस्टॉल शुरू करें, या पहले लाइव डेस्कटॉप आज़माएं।"
+                                  : "You are running the live USB environment. Deploy Kushagra OS offline via bootc safely alongside Windows, or explore the desktop first."
+                            color: "#CBD5E1"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                        }
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.topMargin: 8
-                        spacing: 20
-
-                        // Install Card
+                        // Non-blocking Legacy RAM Advisory (< ~7.2 GiB / under 8 GB baseline)
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: KushagraTokens.radiusLg
-                            color: Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.14)
-                            border.color: root.accentIndigo
-                            border.width: 2
+                            Layout.preferredHeight: Math.max(40, legacyBanner0Lbl.implicitHeight + 16)
+                            radius: 10
+                            visible: installerBackend.legacyRamAdvisory
+                            color: "#33F59E0B"
+                            border.color: "#F59E0B"
+                            Text {
+                                id: legacyBanner0Lbl
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 12
+                                wrapMode: Text.WordWrap
+                                color: "#FDE68A"; font.pixelSize: 12
+                                text: isHindi
+                                      ? ("लेगेसी हार्डवेयर सलाह (" + installerBackend.ramGib.toFixed(1) + " GiB RAM मिली): बेहतर मल्टीटास्किंग और लोकल AI के लिए 8 GB+ RAM की सलाह दी जाती है। ZRAM और लो-रैम मोड के साथ इंस्टॉलेशन पूरी तरह अनुमत है।")
+                                      : ("Legacy Advisory (" + installerBackend.ramGib.toFixed(1) + " GiB RAM detected): Kushagra OS recommends 8 GB+ RAM for full multitasking & local AI. Installation remains fully allowed with ZRAM + Low-RAM optimizations.")
+                            }
+                        }
 
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: KushagraTokens.space6
-                                spacing: KushagraTokens.space3
-                                Text { text: isHindi ? "सुझाया गया · चरण 1" : "RECOMMENDED · STAGE 1"; color: root.accentSaffron; font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Bold }
-                                Text { text: isHindi ? "Install Kushagra OS (इंस्टॉल करें)" : "Install Kushagra OS"; color: "#FFFFFF"; font.pixelSize: 24; font.weight: Font.Bold }
-                                Text {
-                                    text: isHindi
-                                          ? "• खाली जगह (Unallocated Space) या चुने हुए गैर-Windows पार्टीशन में इंस्टॉल करें।\n• मौजूदा Windows NTFS और EFI पार्टीशन लॉक व सुरक्षित रहते हैं।\n• इंस्टॉल के बाद रीस्टार्ट पर आपका Setup Wizard (kushagra-setup) खुलेगा।"
-                                          : "• Installs into Unallocated free space or a single chosen non-Windows partition.\n• Windows NTFS, BitLocker, Live USB & EFI partitions are automatically protected.\n• Reboots straight into Kushagra Setup Wizard (kushagra-setup) to create your account."
-                                    color: "#E2E8F0"; font.pixelSize: 13; lineHeight: 1.4; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.topMargin: 2
+                            spacing: 20
+
+                            // Install Card
+                            Rectangle {
+                                id: installCard
+                                objectName: "installCard"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.minimumHeight: Math.max(installCardCol.implicitHeight + 40, tryLiveCardCol.implicitHeight + 40)
+                                radius: KushagraTokens.radiusLg
+                                color: Qt.rgba(root.accentIndigo.r, root.accentIndigo.g, root.accentIndigo.b, 0.14)
+                                border.color: root.accentIndigo
+                                border.width: 2
+
+                                ColumnLayout {
+                                    id: installCardCol
+                                    anchors.fill: parent
+                                    anchors.margins: KushagraTokens.space5
+                                    spacing: KushagraTokens.space2
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "सुझाया गया · चरण 1" : "RECOMMENDED · STAGE 1"; color: root.accentSaffron; font.family: "Inter"; font.pixelSize: 12; font.weight: Font.Bold }
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "Install Kushagra OS (इंस्टॉल करें)" : "Install Kushagra OS"; color: "#FFFFFF"; font.pixelSize: 24; font.weight: Font.Bold }
+                                    Text {
+                                        text: isHindi
+                                              ? "• खाली जगह (Unallocated Space) या चुने हुए गैर-Windows पार्टीशन में इंस्टॉल करें।\n• मौजूदा Windows NTFS और EFI पार्टीशन लॉक व सुरक्षित रहते हैं।\n• इंस्टॉल के बाद रीस्टार्ट पर आपका Setup Wizard (kushagra-setup) खुलेगा।"
+                                              : "• Installs into Unallocated free space or a single chosen non-Windows partition.\n• Windows NTFS, BitLocker, Live USB & EFI partitions are automatically protected.\n• Reboots straight into Kushagra Setup Wizard (kushagra-setup) to create your account."
+                                        color: "#E2E8F0"; font.pixelSize: 13; lineHeight: 1.32; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                    }
+                                    Item { Layout.fillHeight: true }
+                                    GlassButton {
+                                        objectName: "installCardBtn"
+                                        text: isHindi ? "ड्राइव चयन पर जाएं →" : "Install Kushagra OS →"
+                                        highlighted: true
+                                        enabled: !installerBackend.launchingDesktop
+                                        Layout.fillWidth: true
+                                        onClicked: {
+                                            root.currentStep = 1
+                                            installerBackend.scanDrives()
+                                        }
+                                    }
                                 }
-                                Item { Layout.fillHeight: true }
-                                GlassButton {
-                                    text: isHindi ? "ड्राइव चयन पर जाएं →" : "Install Kushagra OS →"
-                                    highlighted: true
-                                    enabled: !installerBackend.launchingDesktop
-                                    Layout.fillWidth: true
-                                    onClicked: {
-                                        root.currentStep = 1
-                                        installerBackend.scanDrives()
+                            }
+
+                            // Try Live Card
+                            Rectangle {
+                                id: tryLiveCard
+                                objectName: "tryLiveCard"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.minimumHeight: installCard.Layout.minimumHeight
+                                radius: KushagraTokens.radiusLg
+                                color: "#12FFFFFF"
+                                border.color: "#2EFFFFFF"
+                                border.width: 1
+
+                                ColumnLayout {
+                                    id: tryLiveCardCol
+                                    anchors.fill: parent
+                                    anchors.margins: KushagraTokens.space5
+                                    spacing: KushagraTokens.space2
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "लाइव टेस्टिंग" : "EXPLORE LIVE"; color: "#38BDF8"; font.pixelSize: 12; font.weight: Font.Bold }
+                                    Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: isHindi ? "Try Live Desktop (डेस्कटॉप आज़माएं)" : "Try Live Desktop"; color: "#FFFFFF"; font.pixelSize: 24; font.weight: Font.Bold }
+                                    Text {
+                                        text: isHindi
+                                              ? "• बिना हार्ड डिस्क बदले KDE Plasma 6 (Wayland), Wi-Fi, और हार्डवेयर टेस्ट करें।\n• आप बाद में डेस्कटॉप पर मौजूद 'Install Kushagra OS' आइकन से कभी भी इंस्टॉल शुरू कर सकते हैं।"
+                                              : "• Test KDE Plasma 6 Wayland, Wi-Fi, Fcitx5 Hindi typing & hardware without touching your drive.\n• Launch the installer anytime using the desktop icon."
+                                        color: "#CBD5E1"; font.pixelSize: 13; lineHeight: 1.32; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                    }
+                                    Item { Layout.fillHeight: true }
+                                    GlassButton {
+                                        objectName: "tryLiveCardBtn"
+                                        text: isHindi ? "लाइव डेस्कटॉप पर जाएं" : "Try Live Desktop"
+                                        enabled: !installerBackend.launchingDesktop
+                                        Layout.fillWidth: true
+                                        onClicked: installerBackend.tryLiveDesktop()
                                     }
                                 }
                             }
                         }
 
-                        // Try Live Card
-                        Rectangle {
+                        RowLayout {
+                            objectName: "anacondaHintRow"
                             Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            radius: 18
-                            color: "#12FFFFFF"
-                            border.color: "#2EFFFFFF"
-                            border.width: 1
-
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 24
-                                spacing: 12
-                                Text { text: isHindi ? "लाइव टेस्टिंग" : "EXPLORE LIVE"; color: "#38BDF8"; font.pixelSize: 12; font.weight: Font.Bold }
-                                Text { text: isHindi ? "Try Live Desktop (डेस्कटॉप आज़माएं)" : "Try Live Desktop"; color: "#FFFFFF"; font.pixelSize: 24; font.weight: Font.Bold }
-                                Text {
-                                    text: isHindi
-                                          ? "• बिना हार्ड डिस्क बदले KDE Plasma 6 (Wayland), Wi-Fi, और हार्डवेयर टेस्ट करें।\n• आप बाद में डेस्कटॉप पर मौजूद 'Install Kushagra OS' आइकन से कभी भी इंस्टॉल शुरू कर सकते हैं।"
-                                          : "• Test KDE Plasma 6 Wayland, Wi-Fi, Fcitx5 Hindi typing & hardware without touching your drive.\n• Launch the installer anytime using the desktop icon."
-                                    color: "#CBD5E1"; font.pixelSize: 13; lineHeight: 1.4; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                                }
-                                Item { Layout.fillHeight: true }
-                                GlassButton {
-                                    text: isHindi ? "लाइव डेस्कटॉप पर जाएं" : "Try Live Desktop"
-                                    enabled: !installerBackend.launchingDesktop
-                                    Layout.fillWidth: true
-                                    onClicked: installerBackend.tryLiveDesktop()
-                                }
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: isHindi
+                                      ? "नोट: यदि आप कस्टम LVM/LUKS एन्क्रिप्शन चाहते हैं, तो क्लासिक Fedora Anaconda खोलें।"
+                                      : "Need custom LVM/LUKS layout? Use Classic Fedora Anaconda."
+                                color: "#94A3B8"; font.pixelSize: 12
                             }
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            text: isHindi
-                                  ? "नोट: यदि आप कस्टम LVM/LUKS एन्क्रिप्शन चाहते हैं, तो क्लासिक Fedora Anaconda खोलें।"
-                                  : "Need custom LVM/LUKS layout? Use Classic Fedora Anaconda."
-                            color: "#94A3B8"; font.pixelSize: 12
-                        }
-                        GlassButton {
-                            text: isHindi ? "क्लासिक Anaconda खोलें (liveinst)" : "Classic Anaconda (liveinst)"
-                            enabled: !installerBackend.launchingDesktop
-                            onClicked: installerBackend.launchClassicAnaconda()
+                            GlassButton {
+                                text: isHindi ? "क्लासिक Anaconda खोलें (liveinst)" : "Classic Anaconda (liveinst)"
+                                enabled: !installerBackend.launchingDesktop
+                                onClicked: installerBackend.launchClassicAnaconda()
+                            }
                         }
                     }
                 }
@@ -723,115 +756,130 @@ Window {
                 AsyncStepLoader {
                     stepIndex: 2
                     sourceComponent: Component {
-                        ColumnLayout {
-                            spacing: KushagraTokens.space4
+                        ScrollView {
+                            id: confirmScroll
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            contentWidth: availableWidth
+                            ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                    Text {
-                        text: isHindi ? "इंस्टॉलेशन सारांश व पुष्टि" : "Review & Confirm Installation"
-                        color: "#FFFFFF"; font.pixelSize: 28; font.weight: Font.Bold
-                    }
+                            ColumnLayout {
+                                width: Math.max(200, confirmScroll.availableWidth)
+                                height: Math.max(confirmScroll.availableHeight, implicitHeight)
+                                spacing: KushagraTokens.space3
 
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(210, summaryCol.implicitHeight + 44)
-                        radius: 16
-                        color: "#14FFFFFF"
-                        border.color: "#2EFFFFFF"
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: isHindi ? "इंस्टॉलेशन सारांश व पुष्टि" : "Review & Confirm Installation"
+                                    color: "#FFFFFF"; font.pixelSize: 28; font.weight: Font.Bold
+                                }
 
-                        ColumnLayout {
-                            id: summaryCol
-                            anchors.fill: parent
-                            anchors.margins: 22
-                            spacing: 10
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.max(210, summaryCol.implicitHeight + 44)
+                                    radius: 16
+                                    color: "#14FFFFFF"
+                                    border.color: "#2EFFFFFF"
 
-                            Text {
-                                text: isHindi ? "लक्ष्य स्थान (Install Target):" : "Target Storage Slot:"
-                                color: "#94A3B8"; font.pixelSize: 12
-                            }
-                            Text {
-                                text: root.selectedTarget ? (root.selectedTarget.displayName + " (" + root.selectedTarget.sizeLabel + ")") : "-"
-                                color: "#FFFFFF"; font.pixelSize: 18; font.weight: Font.Bold
-                            }
-                            Text {
-                                text: root.selectedTarget && root.selectedTarget.kind === "partition"
-                                      ? (isHindi ? "• मोड: केवल चुना हुआ सिंगल पार्टीशन Btrfs (var/home सबवॉल्यूम) में फॉर्मेट होगा और ऑफ़लाइन bootc इमेज डिप्लॉय होगी। अन्य सभी पार्टीशन सुरक्षित रहेंगे।" : "• Mode: Reclaim ONLY this single partition as Btrfs (var/home subvolume) with offline native bootc deployment. All neighboring partitions untouched.")
-                                      : (isHindi ? "• मोड: खाली जगह (Unallocated) में 1 GiB ext4 /boot + Btrfs (var/home सबवॉल्यूम) बनेगा और ऑफ़लाइन bootc इमेज डिप्लॉय होगी। Windows व अन्य डेटा सुरक्षित रहेंगे।" : "• Mode: Automatic 1 GiB ext4 /boot + Btrfs (var/home subvolume) inside Unallocated space with offline native bootc deployment. Existing OS partitions preserved.")
-                                color: "#CBD5E1"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                            }
-                            Text {
-                                text: root.selectedTarget && root.selectedTarget.espPath
-                                      ? (isHindi
-                                         ? ("• EFI सिस्टम पार्टीशन: " + root.selectedTarget.espPath + " (फॉर्मेट नहीं होगा · Windows Boot Manager SHA256 सत्यापन के साथ सुरक्षित)")
-                                         : ("• EFI System Partition: " + root.selectedTarget.espPath + " (preserved · Windows Boot Manager SHA256-verified + GRUB2 custom.cfg)"))
-                                      : (isHindi
-                                         ? "• EFI सिस्टम पार्टीशन: नया 512 MiB FAT32 EFI पार्टीशन बनेगा"
-                                         : "• EFI System Partition: New 512 MiB FAT32 EFI partition will be created")
-                                color: "#38BDF8"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
-                            }
-                            Text {
-                                text: isHindi
-                                      ? "• रीबूट के बाद: Stage 2 Kushagra Setup Wizard (kushagra-setup) आपका यूज़र अकाउंट बनाएगा।"
-                                      : "• Post-Install Handoff: System boots directly into kushagra-setup (OOBE) to create your admin user."
-                                color: "#4ADE80"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                    ColumnLayout {
+                                        id: summaryCol
+                                        anchors.fill: parent
+                                        anchors.margins: 22
+                                        spacing: 10
+
+                                        Text {
+                                            text: isHindi ? "लक्ष्य स्थान (Install Target):" : "Target Storage Slot:"
+                                            color: "#94A3B8"; font.pixelSize: 12
+                                        }
+                                        Text {
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            text: root.selectedTarget ? (root.selectedTarget.displayName + " (" + root.selectedTarget.sizeLabel + ")") : "-"
+                                            color: "#FFFFFF"; font.pixelSize: 18; font.weight: Font.Bold
+                                        }
+                                        Text {
+                                            text: root.selectedTarget && root.selectedTarget.kind === "partition"
+                                                  ? (isHindi ? "• मोड: केवल चुना हुआ सिंगल पार्टीशन Btrfs (var/home सबवॉल्यूम) में फॉर्मेट होगा और ऑफ़लाइन bootc इमेज डिप्लॉय होगी। अन्य सभी पार्टीशन सुरक्षित रहेंगे।" : "• Mode: Reclaim ONLY this single partition as Btrfs (var/home subvolume) with offline native bootc deployment. All neighboring partitions untouched.")
+                                                  : (isHindi ? "• मोड: खाली जगह (Unallocated) में 1 GiB ext4 /boot + Btrfs (var/home सबवॉल्यूम) बनेगा और ऑफ़लाइन bootc इमेज डिप्लॉय होगी। Windows व अन्य डेटा सुरक्षित रहेंगे।" : "• Mode: Automatic 1 GiB ext4 /boot + Btrfs (var/home subvolume) inside Unallocated space with offline native bootc deployment. Existing OS partitions preserved.")
+                                            color: "#CBD5E1"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: root.selectedTarget && root.selectedTarget.espPath
+                                                  ? (isHindi
+                                                     ? ("• EFI सिस्टम पार्टीशन: " + root.selectedTarget.espPath + " (फॉर्मेट नहीं होगा · Windows Boot Manager SHA256 सत्यापन के साथ सुरक्षित)")
+                                                     : ("• EFI System Partition: " + root.selectedTarget.espPath + " (preserved · Windows Boot Manager SHA256-verified + GRUB2 custom.cfg)"))
+                                                  : (isHindi
+                                                     ? "• EFI सिस्टम पार्टीशन: नया 512 MiB FAT32 EFI पार्टीशन बनेगा"
+                                                     : "• EFI System Partition: New 512 MiB FAT32 EFI partition will be created")
+                                            color: "#38BDF8"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: isHindi
+                                                  ? "• रीबूट के बाद: Stage 2 Kushagra Setup Wizard (kushagra-setup) आपका यूज़र अकाउंट बनाएगा।"
+                                                  : "• Post-Install Handoff: System boots directly into kushagra-setup (OOBE) to create your admin user."
+                                            color: "#4ADE80"; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Math.max(52, cautionLbl.implicitHeight + 18)
+                                    radius: 12
+                                    visible: root.selectedTarget !== null && root.selectedTarget.kind === "partition"
+                                    color: "#28EF4444"
+                                    border.color: "#EF4444"
+                                    Text {
+                                        id: cautionLbl
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 14
+                                        color: "#FCA5A5"; font.pixelSize: 12; wrapMode: Text.WordWrap
+                                        text: root.selectedTarget
+                                              ? (isHindi
+                                                 ? ("चेतावनी: केवल " + (root.selectedTarget.partPath || "") + " पर मौजूद डेटा मिटाकर Btrfs बनाया जाएगा। Windows NTFS व EFI नहीं छेड़े जाएंगे।")
+                                                 : ("Caution: Only " + (root.selectedTarget.partPath || "") + " will be formatted for Kushagra OS. Windows NTFS and EFI remain untouched."))
+                                              : ""
+                                    }
+                                }
+
+                                GlassCheckBox {
+                                    id: sealedBootBox
+                                    Layout.fillWidth: true
+                                    visible: root.selectedTarget !== null && root.selectedTarget.kind === "unallocated"
+                                    checked: root.sealedBootEnabled
+                                    text: isHindi
+                                          ? "Sealed Verified Boot चुनें (v0.8.0 प्रीव्यू: composefs + XBOOTLDR 1.5 GiB /boot + systemd-boot)"
+                                          : "Enable Sealed Verified Boot (v0.8.0 opt-in: composefs + XBOOTLDR 1.5 GiB /boot + systemd-boot)"
+                                    onToggled: root.sealedBootEnabled = checked
+                                }
+
+                                Text {
+                                    visible: sealedBootBox.visible && root.sealedBootEnabled
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    color: "#FDE68A"
+                                    font.pixelSize: 12
+                                    text: isHindi
+                                          ? "सलाह: यदि आपका BIOS 'Fast Boot' चालू है और वह XBOOTLDR (/boot) को छोड़ देता है, तो UEFI सेटअप में Fast Boot बंद करें ताकि systemd-boot विकल्प दिखाई दें।"
+                                          : "Advisory: Some motherboards with UEFI/BIOS Fast Boot skip XBOOTLDR (/boot) partitions during early storage enumeration. Disable Fast Boot in UEFI if Kushagra OS entries do not appear."
+                                }
+
+                                GlassCheckBox {
+                                    id: confirmBox
+                                    Layout.fillWidth: true
+                                    checked: root.confirmChecked
+                                    text: root.selectedTarget && root.selectedTarget.kind === "partition"
+                                          ? (isHindi ? ("मैं पुष्टि करता हूँ कि केवल " + (root.selectedTarget.partPath || "") + " फॉर्मेट हो और इंस्टॉलेशन शुरू हो।") : ("I confirm formatting ONLY " + (root.selectedTarget.partPath || "") + " while preserving all other partitions."))
+                                          : (isHindi ? "मैं जांच किए गए खाली स्थान पर Kushagra OS इंस्टॉल करने की पुष्टि करता हूँ।" : "I confirm installing Kushagra OS into the selected unallocated free space.")
+                                    onToggled: root.confirmChecked = checked
+                                }
+
+                                Item { Layout.fillHeight: true }
                             }
                         }
                     }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Math.max(52, cautionLbl.implicitHeight + 18)
-                        radius: 12
-                        visible: root.selectedTarget !== null && root.selectedTarget.kind === "partition"
-                        color: "#28EF4444"
-                        border.color: "#EF4444"
-                        Text {
-                            id: cautionLbl
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left; anchors.right: parent.right; anchors.margins: 14
-                            color: "#FCA5A5"; font.pixelSize: 12; wrapMode: Text.WordWrap
-                            text: root.selectedTarget
-                                  ? (isHindi
-                                     ? ("चेतावनी: केवल " + (root.selectedTarget.partPath || "") + " पर मौजूद डेटा मिटाकर Btrfs बनाया जाएगा। Windows NTFS व EFI नहीं छेड़े जाएंगे।")
-                                     : ("Caution: Only " + (root.selectedTarget.partPath || "") + " will be formatted for Kushagra OS. Windows NTFS and EFI remain untouched."))
-                                  : ""
-                        }
-                    }
-
-                    GlassCheckBox {
-                        id: sealedBootBox
-                        Layout.fillWidth: true
-                        visible: root.selectedTarget !== null && root.selectedTarget.kind === "unallocated"
-                        checked: root.sealedBootEnabled
-                        text: isHindi
-                              ? "Sealed Verified Boot चुनें (v0.8.0 प्रीव्यू: composefs + XBOOTLDR 1.5 GiB /boot + systemd-boot)"
-                              : "Enable Sealed Verified Boot (v0.8.0 opt-in: composefs + XBOOTLDR 1.5 GiB /boot + systemd-boot)"
-                        onToggled: root.sealedBootEnabled = checked
-                    }
-
-                    Text {
-                        visible: sealedBootBox.visible && root.sealedBootEnabled
-                        Layout.fillWidth: true
-                        wrapMode: Text.WordWrap
-                        color: "#FDE68A"
-                        font.pixelSize: 12
-                        text: isHindi
-                              ? "सलाह: यदि आपका BIOS 'Fast Boot' चालू है और वह XBOOTLDR (/boot) को छोड़ देता है, तो UEFI सेटअप में Fast Boot बंद करें ताकि systemd-boot विकल्प दिखाई दें।"
-                              : "Advisory: Some motherboards with UEFI/BIOS Fast Boot skip XBOOTLDR (/boot) partitions during early storage enumeration. Disable Fast Boot in UEFI if Kushagra OS entries do not appear."
-                    }
-
-                    GlassCheckBox {
-                        id: confirmBox
-                        Layout.fillWidth: true
-                        checked: root.confirmChecked
-                        text: root.selectedTarget && root.selectedTarget.kind === "partition"
-                              ? (isHindi ? ("मैं पुष्टि करता हूँ कि केवल " + (root.selectedTarget.partPath || "") + " फॉर्मेट हो और इंस्टॉलेशन शुरू हो।") : ("I confirm formatting ONLY " + (root.selectedTarget.partPath || "") + " while preserving all other partitions."))
-                              : (isHindi ? "मैं जांच किए गए खाली स्थान पर Kushagra OS इंस्टॉल करने की पुष्टि करता हूँ।" : "I confirm installing Kushagra OS into the selected unallocated free space.")
-                        onToggled: root.confirmChecked = checked
-                    }
-
-                    Item { Layout.fillHeight: true }
-                }
-                }
                 }
 
                 // =============================================================
@@ -944,10 +992,11 @@ Window {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#1FFFFFFF" }
+            Rectangle { visible: root.currentStep > 0; Layout.fillWidth: true; height: 1; color: "#1FFFFFFF" }
 
             // Bottom Navigation Bar
             RowLayout {
+                visible: root.currentStep > 0
                 Layout.fillWidth: true
                 spacing: KushagraTokens.space3
 
