@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Ensure Qt6 CLI tools (kwriteconfig6/kreadconfig6/qdbus) never emit locale warnings on stderr
+# when invoked from clean/minimal environments where LANG/LC_ALL defaults to C/POSIX.
+if [ "${LC_ALL:-}" = "C" ] || [ "${LC_ALL:-}" = "POSIX" ]; then
+    export LC_ALL="C.UTF-8"
+elif [ -z "${LC_ALL:-}" ]; then
+    if [ -z "${LANG:-}" ] || [ "${LANG:-}" = "C" ] || [ "${LANG:-}" = "POSIX" ]; then
+        export LANG="C.UTF-8"
+    fi
+    if [ "${LC_CTYPE:-}" = "C" ] || [ "${LC_CTYPE:-}" = "POSIX" ]; then
+        export LC_CTYPE="C.UTF-8"
+    fi
+fi
+
 # Kushagra OS - Liquid Glass 3-Tier GPU/VRAM Governor, Mica Opacity & Contrast Controller
 # Usage: kushagra-glass-toggle [on|off|auto|force-on|repair-rules|status]
 #        [--tier auto|tier1|tier2|tier3] [--tint tinted|clear]
