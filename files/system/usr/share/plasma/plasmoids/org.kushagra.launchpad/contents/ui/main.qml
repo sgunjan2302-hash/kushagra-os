@@ -130,12 +130,12 @@ PlasmoidItem {
     }
 
     function isRagQuery(raw) {
-        const s = String(raw || "").trimStart();
+        const s = String(raw || "").replace(/^\s+/, "");
         return root.ragFilterEnabled || s.startsWith("?");
     }
 
     function cleanRagQuery(raw) {
-        const s = String(raw || "").trimStart();
+        const s = String(raw || "").replace(/^\s+/, "");
         if (s.startsWith("?")) return s.slice(1).trim();
         return s.trim();
     }

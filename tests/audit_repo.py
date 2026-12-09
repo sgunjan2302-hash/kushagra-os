@@ -936,10 +936,12 @@ try:
         'org.kde.dolphin.desktop',
         'Meta+E',
         'org.kde.krunner.desktop',
-        'Alt+Space',
+        'activate application launcher=Alt+F1',
     ]
     has_shortcuts = (
         all(tok in xdg_sc and tok in skel_sc for tok in required_sc)
+        and 'activate application launcher=Alt+Space' not in xdg_sc
+        and 'activate application launcher=Alt+Space' not in skel_sc
         and 'Edit Tiles' in layout_apply_v3
         and 'Ctrl+Alt+T' in layout_apply_v3
         and 'Ctrl+Shift+Esc' in layout_apply_v3
@@ -2929,14 +2931,21 @@ try:
         and 'auto_clear_otp_seconds' in cc_qml_v13
         and 'pairPhoneDevice' in cc_qml_v13
     )
+    xdg_sc_v13 = open('files/system/etc/xdg/kglobalshortcutsrc', 'r', encoding='utf-8').read()
+    skel_sc_v13 = open('files/system/etc/skel/.config/kglobalshortcutsrc', 'r', encoding='utf-8').read()
+    otp_watch_v13 = open('files/system/usr/libexec/kushagra-otp-watch', 'r', encoding='utf-8').read()
     v13_hud_ok = (
         'ast.parse' in hud_eng_raw
         and 'eval(' not in hud_eng_raw
         and 'RAGD_QUERY_URL' in hud_eng_raw
         and 'kushagra-hud-cli' in lpad_v13
+        and '.trimStart(' not in lpad_v13
+        and '.trimEnd(' not in lpad_v13
         and os.access('files/system/usr/libexec/kushagra-hud-cli', os.X_OK)
-        and 'activate application launcher=Alt+Space' in open('files/system/etc/xdg/kglobalshortcutsrc', 'r', encoding='utf-8').read()
-        and '[services][org.kde.krunner.desktop]\n_launch=Search' in open('files/system/etc/xdg/kglobalshortcutsrc', 'r', encoding='utf-8').read()
+        and 'activate application launcher=Alt+F1' in xdg_sc_v13
+        and 'activate application launcher=Alt+Space' not in xdg_sc_v13
+        and xdg_sc_v13 == skel_sc_v13
+        and '[services][org.kde.krunner.desktop]\n_launch=Search' in xdg_sc_v13
         and 'launchpad.globalShortcut = "Alt+Space"' in open('files/system/usr/share/kushagra-os/layouts/mac-glass.js', 'r', encoding='utf-8').read()
     )
     v13_vram_osd_ok = (
@@ -2946,8 +2955,11 @@ try:
         and os.path.isfile('files/system/usr/lib/systemd/user/kushagra-vram-governor.service')
         and 'systemctl --global enable kushagra-vram-governor.service' in hook04_v13
         and 'enable kushagra-vram-governor.service' in preset_dx
+        and 'enable kushagra-otp-watch.service' in preset_dx
         and 'sync-vram' in glass_v13
         and 'power_saver_stepdown' in glass_v13
+        and 'mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/kushagra-vram-mon.XXXXXX"' in glass_v13
+        and 'is_trusted_reveal_pid' in otp_watch_v13
     )
     if v13_continuity_ok and v13_hud_ok and v13_vram_osd_ok:
         record('v1.3.0 Android Continuity Bridge, Super Command HUD & VRAM Governor Contract', 'PASS', 'OTP Bridge/Pill/QR, Safe AST/GST/RAG HUD (Alt+Space), 14px/8px OSD SVGs & 3-tier VRAM Governor verified')

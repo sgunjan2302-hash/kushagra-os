@@ -636,7 +636,9 @@ fi
 echo -n "Checking Super Command HUD, 14px/8px OSD SVGs & VRAM Governor... "
 if [ -x "/usr/libexec/kushagra-hud-cli" ] \
     && /usr/libexec/kushagra-hud-cli --mode math --query "11800 - 18% gst" --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("value")=="10000"' 2>/dev/null \
-    && grep -q 'Alt+Space' /etc/xdg/kglobalshortcutsrc 2>/dev/null \
+    && ! grep -q '^activate application launcher=.*Alt+Space' /etc/xdg/kglobalshortcutsrc 2>/dev/null \
+    && grep -q '^_launch=Search' /etc/xdg/kglobalshortcutsrc 2>/dev/null \
+    && grep -q 'globalShortcut = "Alt+Space"' /usr/share/kushagra-os/layouts/mac-glass.js 2>/dev/null \
     && [ -f "/usr/share/plasma/desktoptheme/kushagra-spatial/dialogs/background.svgz" ] \
     && [ -f "/usr/share/plasma/desktoptheme/kushagra-spatial/widgets/bar_meter_horizontal.svgz" ] \
     && [ -f "/usr/lib/systemd/user/k-ai-engine.service.d/10-vram-governor.conf" ] \

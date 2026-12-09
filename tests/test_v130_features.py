@@ -15,6 +15,7 @@ Covers:
 from __future__ import annotations
 
 import gzip
+from importlib.machinery import SourceFileLoader
 import importlib.util
 import io
 import json
@@ -146,6 +147,95 @@ class TestAndroidOtpParserAndSecurity(unittest.TestCase):
                     for p in root_dir.rglob("*"):
                         if p.is_file():
                             self.assertNotIn(secret_otp, p.read_text(encoding="utf-8", errors="ignore"))
+
+    def test_reveal_nonce_caller_verification(self) -> None:
+        watch_path = LIBEXEC_DIR / "kushagra-otp-watch"
+        loader = SourceFileLoader("kushagra_otp_watch_mod", str(watch_path))
+        spec = importlib.util.spec_from_loader("kushagra_otp_watch_mod", loader)
+        assert spec is not None
+        watch_mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(watch_mod)
+
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory() as td:
+            proc_root = Path(td)
+            fake_bin = proc_root / "bins"
+            fake_bin.mkdir()
+            plasma_bin = fake_bin / "plasmashell"
+            sh_bin = fake_bin / "sh"
+            py_bin = fake_bin / "python3"
+            bash_bin = fake_bin / "bash"
+            gdbus_bin = fake_bin / "gdbus"
+            for b in (plasma_bin, sh_bin, py_bin, bash_bin, gdbus_bin):
+                b.write_text("", encoding="utf-8")
+
+            def _mk_proc(pid: int, ppid: int, puid: int, exe_target: Path, argv: list[str]) -> None:
+                pdir = proc_root / str(pid)
+                pdir.mkdir()
+                (pdir / "stat").write_text(f"{pid} ({exe_target.name}) S {ppid} 1 1 0\n", encoding="utf-8")
+                (pdir / "status").write_text(f"Name:\t{exe_target.name}\nUid:\t{puid}\t{puid}\t{puid}\t{puid}\n", encoding="utf-8")
+                (pdir / "cmdline").write_bytes(b"\x00".join(a.encode("utf-8") for a in argv) + b"\x00")
+                os.symlink(str(exe_target), str(pdir / "exe"))
+
+            # Direct plasmashell & sh -> plasmashell bridge descendant tree
+            _mk_proc(100, 1, uid, plasma_bin, [str(plasma_bin)])
+            _mk_proc(110, 100, uid, sh_bin, ["sh", "-c", "/usr/libexec/kushagra-otp-bridge --reveal n1 --json"])
+            _mk_proc(120, 110, uid, py_bin, ["python3", "/usr/libexec/kushagra-otp-bridge", "--reveal", "n1", "--json"])
+            # Same-UID non-plasmashell session callers (must be rejected)
+            _mk_proc(200, 1, uid, bash_bin, ["bash"])
+            _mk_proc(210, 200, uid, gdbus_bin, ["gdbus", "call", "--session"])
+            _mk_proc(220, 200, uid, py_bin, ["python3", "/usr/libexec/kushagra-otp-bridge", "--reveal", "n1"])
+            # Mismatched UID caller
+            _mk_proc(300, 1, uid + 1, plasma_bin, [str(plasma_bin)])
+
+            ok_direct, r_direct = watch_mod.is_trusted_reveal_pid(100, expected_uid=uid, proc_root=td)
+            self.assertTrue(ok_direct, r_direct)
+            ok_bridge, r_bridge = watch_mod.is_trusted_reveal_pid(120, expected_uid=uid, proc_root=td)
+            self.assertTrue(ok_bridge, r_bridge)
+
+            for bad_pid in (210, 220, 300, 999999):
+                ok_bad, _ = watch_mod.is_trusted_reveal_pid(bad_pid, expected_uid=uid, proc_root=td)
+                self.assertFalse(ok_bad, f"Unauthorized pid {bad_pid} unexpectedly allowed")
+
+            if watch_mod.HAS_GI and watch_mod.GLib is not None:
+                daemon = object.__new__(watch_mod.OtpWatchDaemon)
+                daemon.config = {"pause_continuity": False}
+                daemon.nonce_store = {
+                    "n1": {
+                        "otp": "654321",
+                        "sha256": "deadbeef",
+                        "masked_otp": "••••••",
+                        "sender": "Test",
+                        "auto_copied": True,
+                        "expires_at": float("inf"),
+                        "expiry_src_id": None,
+                        "notif_id": None,
+                    }
+                }
+                daemon._is_paused = lambda: False  # type: ignore[method-assign]
+                daemon._clear_nonce_entry = lambda _n: False  # type: ignore[method-assign]
+                daemon._verify_reveal_caller = lambda _s: (False, "untrusted_caller_exe")  # type: ignore[method-assign]
+
+                returned: list[Any] = []
+                fake_inv = type("FakeInv", (), {"return_value": lambda _self, v: returned.append(v.unpack())})()
+                out_buf = io.StringIO()
+                old_stdout = sys.stdout
+                sys.stdout = out_buf
+                try:
+                    daemon._on_dbus_method_call(
+                        None,
+                        ":1.999",
+                        "/org/kushagra/OtpBridge",
+                        "org.kushagra.OtpBridge",
+                        "RevealNonce",
+                        watch_mod.GLib.Variant("(s)", ("n1",)),
+                        fake_inv,
+                    )
+                finally:
+                    sys.stdout = old_stdout
+                self.assertEqual(returned, [(False, "")])
+                self.assertNotIn("654321", out_buf.getvalue())
+                self.assertIn("otp_reveal_denied reason=untrusted_caller_exe", out_buf.getvalue())
 
 
 class TestSuperCommandHudAndRagIsolation(unittest.TestCase):
@@ -425,6 +515,82 @@ print("OFFSCREEN_PYQT6_PASS")
             )
             self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
             self.assertIn("OFFSCREEN_PYQT6_PASS", res.stdout)
+
+    def test_launchpad_schedule_hud_query_qt6_v4(self) -> None:
+        """Execute real LAUNCHPAD_QML scheduleHudQuery/isRagQuery/cleanRagQuery in Qt6 QML V4."""
+        q_text = LAUNCHPAD_QML.read_text(encoding="utf-8")
+
+        def _extract_fn(name: str) -> str:
+            m = re.search(rf"^    function {re.escape(name)}\(.*?\n    \}}(?=\n|$)", q_text, re.MULTILINE | re.DOTALL)
+            assert m is not None, f"Could not extract QML function {name}"
+            return m.group(0)
+
+        extracted = "\n".join(_extract_fn(n) for n in ("shellQuote", "isRagQuery", "cleanRagQuery", "scheduleHudQuery", "executeHudQuery"))
+        qml_harness = (
+            "import QtQuick\n\n"
+            "Item {\n"
+            "    id: root\n"
+            '    property string searchQuery: ""\n'
+            "    property bool ragFilterEnabled: false\n"
+            "    property var hudResults: []\n"
+            "    property var hudMath: null\n"
+            '    property string hudHint: ""\n'
+            "    property int selectedHudIdx: 0\n"
+            "    property int cmdSeq: 0\n"
+            "    property int hudSeq: 0\n"
+            "    property int ragRestartCount: 0\n"
+            "    property var lastCommands: []\n"
+            '    property string lastAiPrompt: ""\n'
+            "    QtObject { id: ragDebounceTimer; function stop() {} function restart() { root.ragRestartCount += 1; } }\n"
+            "    QtObject { id: hudSource; function connectSource(cmd) { var a = root.lastCommands.slice(); a.push(cmd); root.lastCommands = a; } }\n"
+            '    function submitKaiPrompt(prompt) { root.lastAiPrompt = String(prompt || ""); }\n'
+            + extracted
+            + "\n}\n"
+        )
+
+        probe_script = r'''
+import os, sys
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+from PyQt6.QtCore import QByteArray, QUrl, qInstallMessageHandler
+from PyQt6.QtGui import QGuiApplication
+from PyQt6.QtQml import QQmlEngine, QQmlComponent
+
+msgs = []
+qInstallMessageHandler(lambda m, c, s: msgs.append(s))
+app = QGuiApplication(["lpad-v4-test"])
+eng = QQmlEngine()
+comp = QQmlComponent(eng)
+comp.setData(QByteArray(sys.argv[1].encode("utf-8")), QUrl("LaunchpadHudHarness.qml"))
+assert not comp.isError(), f"QML compile errors: {[e.toString() for e in comp.errors()]}"
+obj = comp.create()
+assert obj is not None, f"Failed to instantiate harness: {msgs}"
+
+# 1. App search
+obj.setProperty("searchQuery", "firefox")
+obj.scheduleHudQuery()
+# 2. GST Math
+obj.setProperty("searchQuery", "11800 - 18% gst")
+obj.scheduleHudQuery()
+# 3. '?' RAG query with leading whitespace (previously threw trimStart TypeError)
+obj.setProperty("searchQuery", " ? tax")
+obj.scheduleHudQuery()
+assert obj.isRagQuery(" ? tax") is True
+assert obj.cleanRagQuery(" ? tax") == "tax"
+assert obj.property("ragRestartCount") >= 1
+# 4. '@ai' handoff
+obj.setProperty("searchQuery", "@ai summarize")
+obj.scheduleHudQuery()
+raw_cmds = obj.property("lastCommands")
+cmds = raw_cmds.toVariant() if hasattr(raw_cmds, "toVariant") else list(raw_cmds)
+assert any("--mode search --top-k 12 --query 'firefox'" in c for c in cmds), cmds
+assert any("--mode search --top-k 12 --query '11800 - 18% gst'" in c for c in cmds), cmds
+bad = [m for m in msgs if any(k in m for k in ("TypeError", "ReferenceError", "SyntaxError", "trimStart"))]
+assert not bad, f"QML runtime JS errors detected: {bad}"
+print("LAUNCHPAD_V4_PASS")
+'''
+        res = subprocess.run([sys.executable, "-c", probe_script, qml_harness], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+        self.assertIn("LAUNCHPAD_V4_PASS", res.stdout)
 
     def test_no_raw_hex_literals_in_upgraded_qml(self) -> None:
         raw_hex = re.compile(r"['\"]#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})['\"]")

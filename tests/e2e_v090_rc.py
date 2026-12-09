@@ -780,7 +780,8 @@ class V090OfflineUnitTests(unittest.TestCase):
             state_upg = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
             self.assertEqual(state_upg["wallpaper"], "spatial")
             healed_ksc = (cfg / "kglobalshortcutsrc").read_text(encoding="utf-8")
-            self.assertIn("Alt+Space", healed_ksc)
+            self.assertIn("activate application launcher=Alt+F1", healed_ksc)
+            self.assertNotIn("activate application launcher=Alt+Space", healed_ksc)
             self.assertIn("[services][org.kde.krunner.desktop]\n_launch=Search", healed_ksc)
 
             # 5) Simulate v1.2.1 -> v1.2.2 upgrade when ux-version is ALREADY 1.2.0:

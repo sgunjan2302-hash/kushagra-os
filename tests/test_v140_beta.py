@@ -393,6 +393,15 @@ class TestPolkitKwinRuleAndUxMigrate140(unittest.TestCase):
                 "Image=/usr/share/wallpapers/Next/contents/images/1920x1080.png\n",
                 encoding="utf-8",
             )
+            kglobal_f = cfg / "kglobalshortcutsrc"
+            kglobal_f.write_text(
+                "[plasmashell]\n"
+                "activate application launcher=Alt+Space\\tAlt+F1,Alt+Space\\tMeta\\tAlt+F1,Activate Application Launcher\n"
+                "activate widget 1053=Alt+Space,none,Activate Kushagra Launchpad Widget\n\n"
+                "[services][org.kde.krunner.desktop]\n"
+                "_launch=Alt+Space\n",
+                encoding="utf-8",
+            )
 
             env = dict(
                 os.environ,
@@ -420,10 +429,15 @@ class TestPolkitKwinRuleAndUxMigrate140(unittest.TestCase):
                 KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE=str(colorizer_backend),
             )
 
-            # 1) --pre-shell migration heals wallpapers, keeps desktopcontainment, adds polkit rule, preserves custom rule
+            # 1) --pre-shell migration heals wallpapers, dedupes Alt+Space, adds polkit rule, preserves custom rule
             r_pre = subprocess.run([str(UX_MIGRATE_BIN), "--pre-shell"], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_pre.returncode, 0, r_pre.stderr + r_pre.stdout)
             self.assertNotIn("Traceback", r_pre.stderr)
+            kglobal_after = kglobal_f.read_text(encoding="utf-8")
+            self.assertIn("activate application launcher=Alt+F1,Meta\\tAlt+F1,Activate Application Launcher", kglobal_after)
+            self.assertNotIn("activate application launcher=Alt+Space", kglobal_after)
+            self.assertIn("activate widget 1053=Alt+Space,none,Activate Kushagra Launchpad Widget", kglobal_after)
+            self.assertIn("[services][org.kde.krunner.desktop]\n_launch=Search", kglobal_after)
 
             ap_after = applets.read_text(encoding="utf-8")
             self.assertIn("plugin=org.kde.desktopcontainment", ap_after)
@@ -454,12 +468,14 @@ class TestPolkitKwinRuleAndUxMigrate140(unittest.TestCase):
             # 3) Second run (both --pre-shell and online) must be an idempotent no-op
             qdbus_log.unlink()
             kwinrules_before = (cfg / "kwinrulesrc").read_text(encoding="utf-8")
+            kglobal_before = kglobal_f.read_text(encoding="utf-8")
             r_pre2 = subprocess.run([str(UX_MIGRATE_BIN), "--pre-shell"], env=env, capture_output=True, text=True, check=False)
             r_on2 = subprocess.run([str(UX_MIGRATE_BIN)], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_pre2.returncode, 0, r_pre2.stderr)
             self.assertEqual(r_on2.returncode, 0, r_on2.stderr)
             self.assertFalse(qdbus_log.exists(), "Second kushagra-ux-migrate run must be a no-op")
             self.assertEqual((cfg / "kwinrulesrc").read_text(encoding="utf-8"), kwinrules_before)
+            self.assertEqual(kglobal_f.read_text(encoding="utf-8"), kglobal_before)
 
 
 class TestVramGovernorGpuMatrix(unittest.TestCase):

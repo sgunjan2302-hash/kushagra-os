@@ -1539,9 +1539,10 @@ watch_ai_loop() {
     fi
 
     if command -v gdbus >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        local fifo_path
-        fifo_path="$(mktemp -u "/tmp/kushagra-vram-mon.XXXXXX")"
-        if mkfifo "${fifo_path}" 2>/dev/null; then
+        local mon_dir fifo_path
+        mon_dir="$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/kushagra-vram-mon.XXXXXX" 2>/dev/null || true)"
+        fifo_path="${mon_dir}/fifo"
+        if [ -n "${mon_dir}" ] && chmod 700 "${mon_dir}" && mkfifo -m 600 "${fifo_path}" 2>/dev/null; then
             local -a mon_pids=()
             (gdbus monitor --session --dest org.freedesktop.systemd1 --object-path /org/freedesktop/systemd1 2>/dev/null || true) >"${fifo_path}" &
             mon_pids+=("$!")
@@ -1554,7 +1555,7 @@ watch_ai_loop() {
                 for pid in "${mon_pids[@]}"; do
                     kill "${pid}" >/dev/null 2>&1 || true
                 done
-                rm -f "${fifo_path}" >/dev/null 2>&1 || true
+                rm -rf "${mon_dir}" >/dev/null 2>&1 || true
             }
             trap cleanup_vram_mon INT TERM EXIT
             while IFS= read -r _ev_line; do
@@ -1567,6 +1568,8 @@ watch_ai_loop() {
             cleanup_vram_mon
             trap - INT TERM EXIT
             return 0
+        elif [ -n "${mon_dir}" ]; then
+            rm -rf "${mon_dir}" >/dev/null 2>&1 || true
         fi
     fi
 

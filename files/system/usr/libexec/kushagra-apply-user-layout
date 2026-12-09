@@ -77,7 +77,7 @@ reinforce_shortcuts_and_welcome() {
 
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Edit Tiles" "Meta+T,Meta+T,Toggle Tiles Editor" || true
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Show Desktop" "Meta+D,Meta+D,Peek at Desktop" || true
-        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "activate application launcher" $'Alt+Space\tAlt+F1,Alt+Space\tMeta\tAlt+F1,Activate Application Launcher' || true
+        XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "activate application launcher" $'Alt+F1,Meta\tAlt+F1,Activate Application Launcher' || true
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "show-on-mouse-pos" "Meta+V,Meta+V,Show Clipboard Items at Mouse Position" || true
 
         XDG_CONFIG_DIRS=/nonexistent kwriteconfig6 --file kglobalshortcutsrc --group services --group org.kde.plasma-systemmonitor.desktop --key _launch "Ctrl+Shift+Esc" || true

@@ -2,3 +2,4 @@
 enable podman.socket
 enable kushagra-fwupd-notify.timer
 enable kushagra-vram-governor.service
+enable kushagra-otp-watch.service
