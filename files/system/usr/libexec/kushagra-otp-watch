@@ -291,17 +291,88 @@ def _read_proc_uid(pid: int, proc_root: str) -> int | None:
     return None
 
 
-def _read_proc_exe(pid: int, proc_root: str) -> tuple[str | None, str | None]:
+def _read_proc_exe(pid: int, proc_root: str) -> tuple[str | None, str | None, str | None]:
     exe_link = Path(proc_root, str(pid), "exe")
     try:
         target = os.readlink(exe_link)
         if proc_root == "/proc":
             target = os.path.realpath(exe_link)
+    except PermissionError:
+        return None, None, "eperm"
     except OSError:
-        return None, None
+        return None, None, "missing"
     if target.endswith(" (deleted)"):
-        return None, None
-    return target, os.path.basename(target)
+        return None, None, "missing"
+    return target, os.path.basename(target), None
+
+
+def _read_proc_comm(pid: int, proc_root: str) -> str | None:
+    try:
+        return Path(proc_root, str(pid), "comm").read_text(encoding="utf-8", errors="replace").strip() or None
+    except OSError:
+        return None
+
+
+def _read_proc_cmdline(pid: int, proc_root: str) -> list[str] | None:
+    try:
+        raw_cmd = Path(proc_root, str(pid), "cmdline").read_bytes()
+    except OSError:
+        return None
+    return [seg.decode("utf-8", errors="replace") for seg in raw_cmd.split(b"\x00") if seg]
+
+
+def _read_proc_cgroup_paths(pid: int, proc_root: str) -> list[str]:
+    try:
+        raw = Path(proc_root, str(pid), "cgroup").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    paths: list[str] = []
+    for line in raw.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) == 3 and parts[2].strip():
+            paths.append(parts[2].strip())
+    return paths
+
+
+def _is_trusted_plasma_cgroup(pid: int, expected_uid: int, proc_root: str) -> bool:
+    unit_suffixes = (
+        f"/user@{expected_uid}.service/session.slice/plasma-plasmashell.service",
+        f"/user@{expected_uid}.service/plasma-plasmashell.service",
+    )
+    for cg in _read_proc_cgroup_paths(pid, proc_root):
+        norm = cg.rstrip("/")
+        if any(norm.endswith(suffix) for suffix in unit_suffixes):
+            return True
+    return False
+
+
+def _is_python_basename(name: str) -> bool:
+    return name == "python" or name.startswith("python3")
+
+
+def _is_trusted_plasmashell_identity(pid: int, expected_uid: int, proc_root: str) -> tuple[bool, str]:
+    exe_path, exe_base, exe_err = _read_proc_exe(pid, proc_root)
+    if exe_path and exe_base:
+        if exe_base == "plasmashell" and (proc_root != "/proc" or exe_path.startswith("/usr/")):
+            return True, "plasmashell_exe"
+        return False, "untrusted_caller_exe"
+    if exe_err != "eperm":
+        return False, "missing_exe"
+
+    # Under NoNewPrivileges=yes, the kernel blocks readlink(/proc/<pid>/exe) against
+    # plasmashell; fall back to unforgeable systemd cgroup membership + proc identity.
+    if not _is_trusted_plasma_cgroup(pid, expected_uid, proc_root):
+        return False, "untrusted_caller_cgroup"
+    comm = _read_proc_comm(pid, proc_root)
+    argv = _read_proc_cmdline(pid, proc_root)
+    if not argv or comm != "plasmashell":
+        return False, "untrusted_proc_identity"
+    argv0_base = os.path.basename(argv[0])
+    if argv0_base != "plasmashell":
+        return False, "untrusted_proc_identity"
+    if proc_root == "/proc" and argv[0].startswith("/") and not argv[0].startswith("/usr/"):
+        return False, "untrusted_proc_identity"
+    return True, "plasmashell_cgroup"
 
 
 def is_trusted_reveal_pid(
@@ -321,22 +392,35 @@ def is_trusted_reveal_pid(
     if caller_uid is None or caller_uid != expected_uid:
         return False, "uid_mismatch"
 
-    exe_path, exe_base = _read_proc_exe(pid, proc_root)
-    if not exe_path or not exe_base:
-        return False, "missing_exe"
+    direct_ok, direct_reason = _is_trusted_plasmashell_identity(pid, expected_uid, proc_root)
+    if direct_ok:
+        return True, (
+            "direct_plasmashell" if direct_reason == "plasmashell_exe" else "direct_plasmashell_cgroup"
+        )
 
-    if exe_base == "plasmashell" and (proc_root != "/proc" or exe_path.startswith("/usr/")):
-        return True, "direct_plasmashell"
-
-    try:
-        raw_cmd = Path(proc_root, str(pid), "cmdline").read_bytes()
-    except OSError:
+    exe_path, exe_base, exe_err = _read_proc_exe(pid, proc_root)
+    argv = _read_proc_cmdline(pid, proc_root)
+    if argv is None:
         return False, "missing_cmdline"
-    argv = [seg.decode("utf-8", errors="replace") for seg in raw_cmd.split(b"\x00") if seg]
-    is_python = exe_base == "python" or exe_base.startswith("python3")
+
+    if exe_path and exe_base:
+        if not _is_python_basename(exe_base) or (proc_root == "/proc" and not exe_path.startswith("/usr/")):
+            return False, "untrusted_caller_exe"
+    elif exe_err != "eperm":
+        return False, "missing_exe"
+    else:
+        if not _is_trusted_plasma_cgroup(pid, expected_uid, proc_root):
+            return False, "untrusted_caller_cgroup"
+        comm = _read_proc_comm(pid, proc_root) or ""
+        argv0_base = os.path.basename(argv[0]) if argv else ""
+        if not (_is_python_basename(comm) and _is_python_basename(argv0_base)):
+            return False, "untrusted_caller_exe"
+        if proc_root == "/proc" and argv and argv[0].startswith("/") and not argv[0].startswith("/usr/"):
+            return False, "untrusted_caller_exe"
+
     has_bridge_script = any(arg == "/usr/libexec/kushagra-otp-bridge" for arg in argv[:3])
     has_reveal_flag = "--reveal" in argv
-    if not (is_python and has_bridge_script and has_reveal_flag):
+    if not (has_bridge_script and has_reveal_flag):
         return False, "untrusted_caller_exe"
 
     cur = pid
@@ -351,9 +435,13 @@ def is_trusted_reveal_pid(
         p_uid = _read_proc_uid(ppid, proc_root)
         if p_uid is None or p_uid != expected_uid:
             break
-        anc_exe, anc_base = _read_proc_exe(ppid, proc_root)
-        if anc_exe and anc_base == "plasmashell" and (proc_root != "/proc" or anc_exe.startswith("/usr/")):
-            return True, "bridge_under_plasmashell"
+        anc_ok, anc_reason = _is_trusted_plasmashell_identity(ppid, expected_uid, proc_root)
+        if anc_ok:
+            return True, (
+                "bridge_under_plasmashell"
+                if anc_reason == "plasmashell_exe"
+                else "bridge_under_plasmashell_cgroup"
+            )
         cur = ppid
 
     return False, "not_descendant_of_plasmashell"

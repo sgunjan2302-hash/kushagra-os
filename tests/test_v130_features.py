@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -169,33 +170,72 @@ class TestAndroidOtpParserAndSecurity(unittest.TestCase):
             for b in (plasma_bin, sh_bin, py_bin, bash_bin, gdbus_bin):
                 b.write_text("", encoding="utf-8")
 
-            def _mk_proc(pid: int, ppid: int, puid: int, exe_target: Path, argv: list[str]) -> None:
+            def _mk_proc(
+                pid: int,
+                ppid: int,
+                puid: int,
+                exe_target: Path,
+                argv: list[str],
+                *,
+                cgroup: str | None = None,
+                comm: str | None = None,
+            ) -> None:
                 pdir = proc_root / str(pid)
                 pdir.mkdir()
-                (pdir / "stat").write_text(f"{pid} ({exe_target.name}) S {ppid} 1 1 0\n", encoding="utf-8")
-                (pdir / "status").write_text(f"Name:\t{exe_target.name}\nUid:\t{puid}\t{puid}\t{puid}\t{puid}\n", encoding="utf-8")
+                proc_comm = comm or exe_target.name
+                (pdir / "stat").write_text(f"{pid} ({proc_comm}) S {ppid} 1 1 0\n", encoding="utf-8")
+                (pdir / "status").write_text(f"Name:\t{proc_comm}\nUid:\t{puid}\t{puid}\t{puid}\t{puid}\n", encoding="utf-8")
+                (pdir / "comm").write_text(f"{proc_comm}\n", encoding="utf-8")
                 (pdir / "cmdline").write_bytes(b"\x00".join(a.encode("utf-8") for a in argv) + b"\x00")
+                if cgroup is not None:
+                    (pdir / "cgroup").write_text(f"0::{cgroup}\n", encoding="utf-8")
                 os.symlink(str(exe_target), str(pdir / "exe"))
 
+            plasma_cg = f"/user.slice/user-{uid}.slice/user@{uid}.service/session.slice/plasma-plasmashell.service"
+            app_cg = f"/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/app-org.kde.konsole-123.scope"
+
             # Direct plasmashell & sh -> plasmashell bridge descendant tree
-            _mk_proc(100, 1, uid, plasma_bin, [str(plasma_bin)])
-            _mk_proc(110, 100, uid, sh_bin, ["sh", "-c", "/usr/libexec/kushagra-otp-bridge --reveal n1 --json"])
-            _mk_proc(120, 110, uid, py_bin, ["python3", "/usr/libexec/kushagra-otp-bridge", "--reveal", "n1", "--json"])
+            _mk_proc(100, 1, uid, plasma_bin, [str(plasma_bin)], cgroup=plasma_cg)
+            _mk_proc(110, 100, uid, sh_bin, ["sh", "-c", "/usr/libexec/kushagra-otp-bridge --reveal n1 --json"], cgroup=plasma_cg)
+            _mk_proc(120, 110, uid, py_bin, ["python3", "/usr/libexec/kushagra-otp-bridge", "--reveal", "n1", "--json"], cgroup=plasma_cg)
             # Same-UID non-plasmashell session callers (must be rejected)
-            _mk_proc(200, 1, uid, bash_bin, ["bash"])
-            _mk_proc(210, 200, uid, gdbus_bin, ["gdbus", "call", "--session"])
-            _mk_proc(220, 200, uid, py_bin, ["python3", "/usr/libexec/kushagra-otp-bridge", "--reveal", "n1"])
+            _mk_proc(200, 1, uid, bash_bin, ["bash"], cgroup=app_cg)
+            _mk_proc(210, 200, uid, gdbus_bin, ["gdbus", "call", "--session"], cgroup=app_cg)
+            _mk_proc(220, 200, uid, py_bin, ["python3", "/usr/libexec/kushagra-otp-bridge", "--reveal", "n1"], cgroup=app_cg)
+            # Spoofed comm/cmdline inside app.slice must still be rejected in both normal and NoNewPrivileges EPERM modes
+            _mk_proc(230, 1, uid, bash_bin, ["/usr/bin/plasmashell", "--no-respawn"], cgroup=app_cg, comm="plasmashell")
+            # Arbitrary binary inside plasma-plasmashell.service without bridge --reveal must be rejected
+            _mk_proc(240, 100, uid, gdbus_bin, ["gdbus", "call", "--session"], cgroup=plasma_cg)
             # Mismatched UID caller
-            _mk_proc(300, 1, uid + 1, plasma_bin, [str(plasma_bin)])
+            _mk_proc(300, 1, uid + 1, plasma_bin, [str(plasma_bin)], cgroup=plasma_cg)
 
             ok_direct, r_direct = watch_mod.is_trusted_reveal_pid(100, expected_uid=uid, proc_root=td)
             self.assertTrue(ok_direct, r_direct)
             ok_bridge, r_bridge = watch_mod.is_trusted_reveal_pid(120, expected_uid=uid, proc_root=td)
             self.assertTrue(ok_bridge, r_bridge)
 
-            for bad_pid in (210, 220, 300, 999999):
+            for bad_pid in (210, 220, 230, 240, 300, 999999):
                 ok_bad, _ = watch_mod.is_trusted_reveal_pid(bad_pid, expected_uid=uid, proc_root=td)
                 self.assertFalse(ok_bad, f"Unauthorized pid {bad_pid} unexpectedly allowed")
+
+            # Under NoNewPrivileges=yes, readlink(/proc/<pid>/exe) raises PermissionError:
+            # plasma-plasmashell.service cgroup + proc identity must ALLOW plasmashell & Top HUD bridge,
+            # while app.slice callers (even spoofed plasmashell comm/cmdline) must be DENIED.
+            with unittest.mock.patch.object(watch_mod.os, "readlink", side_effect=PermissionError(13, "Permission denied")):
+                ok_cg_plasma, r_cg_plasma = watch_mod.is_trusted_reveal_pid(100, expected_uid=uid, proc_root=td)
+                self.assertTrue(ok_cg_plasma, r_cg_plasma)
+                self.assertEqual(r_cg_plasma, "direct_plasmashell_cgroup")
+
+                ok_cg_bridge, r_cg_bridge = watch_mod.is_trusted_reveal_pid(120, expected_uid=uid, proc_root=td)
+                self.assertTrue(ok_cg_bridge, r_cg_bridge)
+                self.assertEqual(r_cg_bridge, "bridge_under_plasmashell_cgroup")
+
+                for denied_pid in (210, 220, 230, 240, 300):
+                    ok_cg_bad, r_cg_bad = watch_mod.is_trusted_reveal_pid(denied_pid, expected_uid=uid, proc_root=td)
+                    self.assertFalse(ok_cg_bad, f"NoNewPrivileges fallback unexpectedly allowed pid {denied_pid}: {r_cg_bad}")
+                ok_app_bridge, r_app_bridge = watch_mod.is_trusted_reveal_pid(220, expected_uid=uid, proc_root=td)
+                self.assertFalse(ok_app_bridge)
+                self.assertEqual(r_app_bridge, "untrusted_caller_cgroup")
 
             if watch_mod.HAS_GI and watch_mod.GLib is not None:
                 daemon = object.__new__(watch_mod.OtpWatchDaemon)
