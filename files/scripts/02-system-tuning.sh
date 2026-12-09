@@ -112,6 +112,7 @@ for cfg in \
     /etc/xdg/kdeconnect/kushagra-continuity-defaults.conf \
     /etc/kushagra-battery-limit.conf \
     /usr/lib/systemd/system/kushagra-battery-limit.service \
+    /usr/lib/systemd/system/kushagra-esp-guard.service \
     /usr/lib/systemd/user/kushagra-otp-watch.service \
     /usr/lib/systemd/user-preset/86-kushagra-dpi.preset \
     /usr/share/kushagra-os/continuity/README.md \
@@ -345,6 +346,7 @@ for bin in \
     /usr/libexec/kushagra-resolve-setup \
     /usr/libexec/kushagra-winapps-setup \
     /usr/libexec/kushagra-dualboot-grub \
+    /usr/libexec/kushagra-esp-guard \
     /usr/libexec/kushagra-flatpak-verified-init \
     /usr/libexec/kushagra-fwupd-notify \
     /usr/bin/kushagra-mok-enroll \
@@ -441,6 +443,7 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl --global enable kushagra-ux-pre-shell.service 2>/dev/null || true
     systemctl --global mask gnome-keyring-daemon.socket 2>/dev/null || true
     systemctl enable kushagra-dualboot-detect.service 2>/dev/null || true
+    systemctl enable kushagra-esp-guard.service 2>/dev/null || true
     systemctl enable kushagra-flatpak-verified-init.service 2>/dev/null || true
     systemctl enable kushagra-podman6-migrate.service 2>/dev/null || true
     systemctl enable kushagra-battery-limit.service 2>/dev/null || true

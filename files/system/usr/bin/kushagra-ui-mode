@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS v1.2.0 ("Architectural Glass") - Unified UI Mode, Circadian Polarity,
-# Wallpaper, KDecoration3 & Token Controller (KDE Plasma 6.8 Wayland)
+# Kushagra OS v1.4.0 ("Architectural Glass") - Unified UI Mode, Circadian Polarity,
+# Wallpaper, KDecoration3, Cross-Toolkit Live Sync & Fractional Scaling Controller (KDE Plasma 6.8 Wayland)
+# Preserves ELECTRON_OZONE_PLATFORM_HINT=auto (zero global GTK_IM_MODULE/QT_IM_MODULE),
+# valid 19-field Qt6 Inter font strings, and user Wayland scaling (kwinoutputconfig.json).
 # Usage: kushagra-ui-mode [mac-glass|windows-11|wallpaper <name>|theme <light|deep|dark>|circadian <on|off|sync|status>|status]
 #        [--wallpaper spatial|aurora|sunrise|forest|silver] [--mica light|deep|dark]
 #        [--tint tinted|clear] [--reduce-transparency on|off] [--high-contrast on|off]
@@ -22,6 +24,16 @@ fi
 WALLPAPER_SYSTEM_DIR="${KUSHAGRA_WALLPAPER_DIR:-/usr/share/wallpapers}"
 if [ ! -d "${WALLPAPER_SYSTEM_DIR}/KushagraSpatial" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/wallpapers/KushagraSpatial" ]; then
     WALLPAPER_SYSTEM_DIR="${REPO_USR_DIR}/share/wallpapers"
+fi
+
+ICONS_SYSTEM_DIR="${KUSHAGRA_ICON_DIR:-/usr/share/icons}"
+if [ ! -d "${ICONS_SYSTEM_DIR}/KushagraSpatial" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/icons/KushagraSpatial" ]; then
+    ICONS_SYSTEM_DIR="${REPO_USR_DIR}/share/icons"
+fi
+
+PLASMA_THEME_SYSTEM_DIR="${KUSHAGRA_PLASMA_THEME_DIR:-/usr/share/plasma/desktoptheme}"
+if [ ! -d "${PLASMA_THEME_SYSTEM_DIR}/kushagra-spatial" ] && [ -n "${REPO_USR_DIR}" ] && [ -d "${REPO_USR_DIR}/share/plasma/desktoptheme/kushagra-spatial" ]; then
+    PLASMA_THEME_SYSTEM_DIR="${REPO_USR_DIR}/share/plasma/desktoptheme"
 fi
 
 SKEL_CONFIG_DIR="${KUSHAGRA_SKEL_CONFIG_DIR:-/etc/skel/.config}"
@@ -101,6 +113,16 @@ find_qdbus() {
         fi
     done
     return 1
+}
+
+run_with_timeout() {
+    local secs="$1"
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "${secs}" "$@"
+    else
+        "$@"
+    fi
 }
 
 is_graphical_vt_active() {
@@ -237,14 +259,25 @@ enforce_desktop_defaults() {
     local cur_polarity="$1"
     local body_weight="400"
     local accent_csv="59,130,246"
-    local icon_default="KushagraSpatialLight"
+    local icon_default="breeze"
     if [ "${cur_polarity}" = "dark" ] || [ "${cur_polarity}" = "deep" ]; then
         body_weight="500"
         accent_csv="91,156,246"
-        icon_default="KushagraSpatial"
+        if [ -d "${ICONS_SYSTEM_DIR}/KushagraSpatial" ] || [ -d "${DATA_DIR}/icons/KushagraSpatial" ]; then
+            icon_default="KushagraSpatial"
+        else
+            icon_default="breeze-dark"
+        fi
+    else
+        if [ -d "${ICONS_SYSTEM_DIR}/KushagraSpatialLight" ] || [ -d "${DATA_DIR}/icons/KushagraSpatialLight" ]; then
+            icon_default="KushagraSpatialLight"
+        else
+            icon_default="breeze"
+        fi
     fi
 
     # SingleClick=false, 19-field Qt6 Inter typography (Regular 400 Light / Medium 500 Deep), ShowIconsInMenuItems=false, Breeze widget style (zero Union), sound theme kushagra
+    # Fractional scaling invariant (1.25x / 1.5x Wayland): strictly preserve 19-field Qt6 fonts and NEVER write forceFontDPI or touch kwinoutputconfig.json.
     ini_set "${KDEGLOBALS}" "KDE" "SingleClick" "false"
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
     ini_set "${KDEGLOBALS}" "KDE" "ShowIconsInMenuItems" "false"
@@ -261,7 +294,7 @@ enforce_desktop_defaults() {
 
     local cur_icon_theme
     cur_icon_theme="$(ini_get "${KDEGLOBALS}" "Icons" "Theme" "")"
-    if [ -z "${cur_icon_theme}" ] || [ "${cur_icon_theme}" = "Papirus-Dark" ] || [ "${cur_icon_theme}" = "Papirus-Light" ] || [ "${cur_icon_theme}" = "breeze" ] || [ "${cur_icon_theme}" = "breeze-dark" ]; then
+    if [ -z "${cur_icon_theme}" ] || [ "${cur_icon_theme}" = "Papirus-Dark" ] || [ "${cur_icon_theme}" = "Papirus-Light" ] || [ "${cur_icon_theme}" = "breeze" ] || [ "${cur_icon_theme}" = "breeze-dark" ] || [ "${cur_icon_theme}" = "Adwaita" ] || [ "${cur_icon_theme}" = "Adwaita-dark" ]; then
         ini_set "${KDEGLOBALS}" "Icons" "Theme" "${icon_default}"
     fi
 
@@ -528,6 +561,28 @@ PYEOF
     ini_set "${APPEARANCE_CONF}" "Appearance" "Wallpaper" "${wp_key}"
 }
 
+sync_flatpak_overrides() {
+    command -v flatpak >/dev/null 2>&1 || return 0
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ ! -d "${DATA_DIR}/flatpak" ]; then
+        return 0
+    fi
+    local fp_global="${DATA_DIR}/flatpak/overrides/global"
+    if [ -f "${fp_global}" ] \
+        && grep -q 'xdg-config/gtk-4\.0:ro' "${fp_global}" 2>/dev/null \
+        && grep -q 'xdg-config/gtk-3\.0:ro' "${fp_global}" 2>/dev/null \
+        && grep -q 'xdg-data/icons:ro' "${fp_global}" 2>/dev/null \
+        && grep -q 'xdg-data/themes:ro' "${fp_global}" 2>/dev/null \
+        && grep -q 'QT_QPA_PLATFORMTHEME=kde' "${fp_global}" 2>/dev/null; then
+        return 0
+    fi
+    run_with_timeout 2 flatpak override --user \
+        --filesystem=xdg-config/gtk-4.0:ro \
+        --filesystem=xdg-config/gtk-3.0:ro \
+        --filesystem=xdg-data/icons:ro \
+        --filesystem=xdg-data/themes:ro \
+        --env=QT_QPA_PLATFORMTHEME=kde >/dev/null 2>&1 || true
+}
+
 apply_mica_theme() {
     local raw_theme="$1"
     local theme=""
@@ -559,20 +614,30 @@ apply_mica_theme() {
         glass_level="$("${LIQUID_GLASS_BIN}" --get 2>/dev/null || echo 50)"
     fi
 
-    local scheme icon_theme lnf gtk_scheme gtk_dark_val konsole_prof
+    local scheme icon_theme lnf gtk_scheme gtk_dark_val gtk_theme gtk_font konsole_prof
     if [ "${token_mode}" = "light" ]; then
         scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraLightHC" || echo "KushagraLight")
-        icon_theme=$([ -d /usr/share/icons/KushagraSpatialLight ] || [ -d "${DATA_DIR}/icons/KushagraSpatialLight" ] && echo "KushagraSpatialLight" || echo "breeze")
+        icon_theme=$([ -d "${ICONS_SYSTEM_DIR}/KushagraSpatialLight" ] || [ -d "${DATA_DIR}/icons/KushagraSpatialLight" ] && echo "KushagraSpatialLight" || echo "breeze")
         lnf="org.kde.breeze.desktop"
         gtk_scheme="prefer-light"
         gtk_dark_val="false"
+        gtk_theme=$([ -d /usr/share/themes/Breeze ] && echo "Breeze" || echo "Adwaita")
+        gtk_font="Inter 10"
         konsole_prof="KushagraLight.profile"
     else
         scheme=$([ "${hc_enabled}" = "true" ] && echo "KushagraDeepHC" || echo "KushagraDeep")
-        icon_theme=$([ -d /usr/share/icons/KushagraSpatial ] || [ -d "${DATA_DIR}/icons/KushagraSpatial" ] && echo "KushagraSpatial" || echo "breeze-dark")
+        icon_theme=$([ -d "${ICONS_SYSTEM_DIR}/KushagraSpatial" ] || [ -d "${DATA_DIR}/icons/KushagraSpatial" ] && echo "KushagraSpatial" || echo "breeze-dark")
         lnf="org.kde.breezedark.desktop"
         gtk_scheme="prefer-dark"
         gtk_dark_val="true"
+        if [ -d /usr/share/themes/Breeze-Dark ]; then
+            gtk_theme="Breeze-Dark"
+        elif [ -d /usr/share/themes/Breeze ]; then
+            gtk_theme="Breeze"
+        else
+            gtk_theme="Adwaita-dark"
+        fi
+        gtk_font="Inter Medium 10"
         konsole_prof="KushagraDeep.profile"
     fi
 
@@ -590,7 +655,7 @@ apply_mica_theme() {
     fi
 
     if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] && { [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ]; } && command -v plasma-apply-colorscheme >/dev/null 2>&1; then
-        timeout 3 plasma-apply-colorscheme "${scheme}" >/dev/null 2>&1 || true
+        run_with_timeout 3 plasma-apply-colorscheme "${scheme}" >/dev/null 2>&1 || true
     fi
 
     ini_set "${KDEGLOBALS}" "General" "ColorScheme" "${scheme}"
@@ -599,7 +664,7 @@ apply_mica_theme() {
     ini_set "${KDEGLOBALS}" "KDE" "widgetStyle" "Breeze"
     enforce_desktop_defaults "${token_mode}"
 
-    if [ ! -f /usr/share/plasma/desktoptheme/kushagra-spatial/colors ] && { [ -d /usr/share/plasma/desktoptheme/kushagra-spatial ] || [ -d "${DATA_DIR}/plasma/desktoptheme/kushagra-spatial" ]; }; then
+    if [ ! -f "${PLASMA_THEME_SYSTEM_DIR}/kushagra-spatial/colors" ] && { [ -d "${PLASMA_THEME_SYSTEM_DIR}/kushagra-spatial" ] || [ -d "${DATA_DIR}/plasma/desktoptheme/kushagra-spatial" ]; }; then
         ini_set "${CONFIG_DIR}/plasmarc" "Theme" "name" "kushagra-spatial"
     else
         ini_set "${CONFIG_DIR}/plasmarc" "Theme" "name" "default"
@@ -607,33 +672,62 @@ apply_mica_theme() {
 
     local qdbus_bin=""
     qdbus_bin="$(find_qdbus || true)"
-    if [ -n "${qdbus_bin}" ] && { [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
         if command -v dbus-send >/dev/null 2>&1; then
-            # Broadcast KGlobalSettings PaletteChanged(0) and IconChanged(4) so SystemPalette & KIconLoader update live
-            timeout 2 dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 >/dev/null 2>&1 || true
-            timeout 2 dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:4 int32:0 >/dev/null 2>&1 || true
+            # Broadcast KGlobalSettings PaletteChanged(0), IconChanged(4), and KIconLoader iconChanged(0..5) for zero-logout Qt6/KDE refresh
+            run_with_timeout 2 dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0 >/dev/null 2>&1 || true
+            run_with_timeout 2 dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:4 int32:0 >/dev/null 2>&1 || true
+            local icon_grp
+            for icon_grp in 0 1 2 3 4 5; do
+                run_with_timeout 2 dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged "int32:${icon_grp}" >/dev/null 2>&1 || true
+            done
         fi
-        timeout 2 "${qdbus_bin}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+        if [ -n "${qdbus_bin}" ]; then
+            run_with_timeout 2 "${qdbus_bin}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+        fi
     fi
 
     if command -v gsettings >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
-        timeout 2 gsettings set org.gnome.desktop.interface color-scheme "${gtk_scheme}" >/dev/null 2>&1 || true
-        timeout 2 gsettings set org.gnome.desktop.wm.preferences button-layout "menu:minimize,maximize,close" >/dev/null 2>&1 || true
+        run_with_timeout 2 gsettings set org.gnome.desktop.interface color-scheme "${gtk_scheme}" >/dev/null 2>&1 || true
+        run_with_timeout 2 gsettings set org.gnome.desktop.interface icon-theme "${icon_theme}" >/dev/null 2>&1 || true
+        run_with_timeout 2 gsettings set org.gnome.desktop.interface gtk-theme "${gtk_theme}" >/dev/null 2>&1 || true
+        run_with_timeout 2 gsettings set org.gnome.desktop.interface font-name "${gtk_font}" >/dev/null 2>&1 || true
+        run_with_timeout 2 gsettings set org.gnome.desktop.wm.preferences button-layout "menu:minimize,maximize,close" >/dev/null 2>&1 || true
     fi
 
-    local gtk_ver gtk_dir
+    local gtk_ver gtk_dir skel_css
     for gtk_ver in gtk-3.0 gtk-4.0; do
         gtk_dir="${CONFIG_DIR}/${gtk_ver}"
+        skel_css="${SKEL_CONFIG_DIR}/${gtk_ver}/gtk.css"
+        [ -f "${skel_css}" ] || skel_css="/etc/xdg/${gtk_ver}/gtk.css"
         mkdir -p "${gtk_dir}"
         rm -f "${gtk_dir}/kushagra-controls.css" 2>/dev/null || true
-        if [ -f "${SKEL_CONFIG_DIR}/${gtk_ver}/gtk.css" ] && [ ! -f "${gtk_dir}/gtk.css" ]; then
-            cp -f "${SKEL_CONFIG_DIR}/${gtk_ver}/gtk.css" "${gtk_dir}/gtk.css"
+        if [ -f "${skel_css}" ]; then
+            if [ "${gtk_ver}" = "gtk-4.0" ]; then
+                if [ ! -f "${gtk_dir}/gtk.css" ] || grep -qE "kushagra-controls\.css|0A84FF" "${gtk_dir}/gtk.css" 2>/dev/null || ! grep -q "@media (prefers-color-scheme:" "${gtk_dir}/gtk.css" 2>/dev/null; then
+                    cp -f "${skel_css}" "${gtk_dir}/gtk.css"
+                    chmod 0644 "${gtk_dir}/gtk.css" || true
+                fi
+            elif [ ! -f "${gtk_dir}/gtk.css" ] || grep -qE "kushagra-controls\.css|0A84FF" "${gtk_dir}/gtk.css" 2>/dev/null; then
+                cp -f "${skel_css}" "${gtk_dir}/gtk.css"
+                chmod 0644 "${gtk_dir}/gtk.css" || true
+            fi
         fi
         ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-application-prefer-dark-theme" "${gtk_dark_val}"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-theme-name" "${gtk_theme}"
         ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-decoration-layout" "menu:minimize,maximize,close"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-font-name" "${gtk_font}"
         ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-icon-theme-name" "${icon_theme}"
         ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-sound-theme-name" "kushagra"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-cursor-theme-name" "breeze_cursors"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-cursor-theme-size" "24"
+        ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-enable-animations" "true"
+        if [ "${gtk_ver}" = "gtk-3.0" ]; then
+            ini_set "${gtk_dir}/settings.ini" "Settings" "gtk-modules" "colorreload-gtk-module:appmenu-gtk-module"
+        fi
     done
+
+    sync_flatpak_overrides
 
     local data_konsole="${DATA_DIR}/konsole"
     local sys_konsole="${KUSHAGRA_SYSTEM_KONSOLE_DIR:-/usr/share/konsole}"
@@ -1046,7 +1140,18 @@ if [ "${SEED_DESKTOP}" -eq 0 ] && [ -z "${MODE_ARG}" ] && [ -z "${WALLPAPER_ARG}
 fi
 
 seed_panel_colorizer_presets
-cur_pol_hint="${MICA_ARG:-$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "light")}"
+cur_pol_hint="${MICA_ARG}"
+if [ -z "${cur_pol_hint}" ]; then
+    cur_pol_hint="$(ini_get "${APPEARANCE_CONF}" "Appearance" "MicaTheme" "")"
+fi
+if [ -z "${cur_pol_hint}" ]; then
+    _kg_scheme="$(ini_get "${KDEGLOBALS}" "General" "ColorScheme" "")"
+    if [[ "${_kg_scheme}" == *Deep* ]] || [[ "${_kg_scheme}" == *Dark* ]]; then
+        cur_pol_hint="deep"
+    else
+        cur_pol_hint="light"
+    fi
+fi
 enforce_desktop_defaults "${cur_pol_hint}"
 if [ "${SEED_DESKTOP}" -eq 1 ]; then
     seed_desktop_shortcuts

@@ -26,6 +26,7 @@ GUARD_STATUS_FILE="${STATE_DIR}/kushagra-glass-guard.status"
 MEMINFO_FILE="${KUSHAGRA_MEMINFO_FILE:-/proc/meminfo}"
 SYS_DRM_DIR="${KUSHAGRA_SYS_DRM_DIR:-/sys/class/drm}"
 SYS_POWER_DIR="${KUSHAGRA_SYS_POWER_DIR:-/sys/class/power_supply}"
+NVIDIA_SMI_BIN="${KUSHAGRA_NVIDIA_SMI_BIN:-nvidia-smi}"
 
 LOW_RAM_THRESHOLD_KB=3670016 # 3.5 GiB in KiB
 VRAM_TIER1_MIN_MIB=4096      # >= 4 GiB VRAM required for Tier 1 (<= 4 GiB falls to Tier 2)
@@ -320,6 +321,24 @@ detect_ram_kb() {
     printf '%s' "${kb}"
 }
 
+read_sysfs_token() {
+    local fpath="$1"
+    [ -f "${fpath}" ] && [ -r "${fpath}" ] || return 1
+    { tr -d '[:space:]' < "${fpath}"; } 2>/dev/null || return 1
+}
+
+read_card_driver() {
+    local card_dir="$1"
+    local drv=""
+    if [ -f "${card_dir}/device/uevent" ] && [ -r "${card_dir}/device/uevent" ]; then
+        drv="$({ awk -F= '/^DRIVER=/{print $2; exit}' "${card_dir}/device/uevent"; } 2>/dev/null | tr -d '[:space:]' || true)"
+    fi
+    if [ -z "${drv}" ] && [ -L "${card_dir}/device/driver" ]; then
+        drv="$(basename "$(readlink -f "${card_dir}/device/driver" 2>/dev/null || true)" 2>/dev/null || true)"
+    fi
+    printf '%s' "${drv}"
+}
+
 detect_sw_renderer() {
     case "$(printf '%s' "${KUSHAGRA_SW_RENDER:-}" | tr '[:upper:]' '[:lower:]')" in
         1|true|yes) printf 'true'; return 0 ;;
@@ -336,7 +355,7 @@ detect_sw_renderer() {
         printf 'true'
         return 0
     fi
-    if [ -f "${GUARD_STATUS_FILE}" ]; then
+    if [ -f "${GUARD_STATUS_FILE}" ] && [ "${SYS_DRM_DIR}" = "/sys/class/drm" ]; then
         local guard_sw
         guard_sw="$(awk -F= '/^software_renderer=/{print $2; exit}' "${GUARD_STATUS_FILE}" 2>/dev/null | tr -d '\r' || true)"
         if [ "${guard_sw}" = "true" ]; then
@@ -344,7 +363,7 @@ detect_sw_renderer() {
             return 0
         fi
     fi
-    if command -v vulkaninfo >/dev/null 2>&1; then
+    if [ "${SYS_DRM_DIR}" = "/sys/class/drm" ] && command -v vulkaninfo >/dev/null 2>&1; then
         local vk_out=""
         vk_out="$(timeout 2 vulkaninfo --summary 2>/dev/null || true)"
         if [ -n "${vk_out}" ]; then
@@ -358,17 +377,26 @@ detect_sw_renderer() {
         fi
     fi
     if [ -d "${SYS_DRM_DIR}" ]; then
-        local has_hw=0 has_virtio=0 has_sw=0 has_render=0 drv="" card_dir=""
+        local has_hw=0 has_virtio=0 has_sw=0 has_render=0 drv="" vendor_hex="" card_dir=""
         shopt -s nullglob
         for _ in "${SYS_DRM_DIR}"/renderD*; do
             has_render=1
             break
         done
         for card_dir in "${SYS_DRM_DIR}"/card[0-9]*; do
+            [[ "$(basename "${card_dir}")" =~ ^card[0-9]+$ ]] || continue
             [ -d "${card_dir}/device" ] || continue
-            drv=""
-            if [ -f "${card_dir}/device/uevent" ]; then
-                drv="$(awk -F= '/^DRIVER=/{print $2; exit}' "${card_dir}/device/uevent" 2>/dev/null || true)"
+            drv="$(read_card_driver "${card_dir}")"
+            if [ -z "${drv}" ]; then
+                vendor_hex="$(read_sysfs_token "${card_dir}/device/vendor" || true)"
+                vendor_hex="$(printf '%s' "${vendor_hex}" | tr '[:upper:]' '[:lower:]')"
+                if [ -f "${card_dir}/device/mem_info_vram_total" ] || [ -f "${card_dir}/device/mem_info_lmem_total" ]; then
+                    case "${vendor_hex}" in
+                        0x1002) drv="amdgpu" ;;
+                        0x8086) drv="i915" ;;
+                        0x10de) drv="nvidia" ;;
+                    esac
+                fi
             fi
             case "${drv}" in
                 i915|xe|amdgpu|radeon|nouveau|nvidia|panfrost|lima|etnaviv|msm|tegra|v3d|vc4) has_hw=1 ;;
@@ -391,38 +419,197 @@ detect_sw_renderer() {
     printf 'false'
 }
 
+detect_gpu_profile() {
+    local max_mib=0
+    local best_vendor="unknown"
+    local best_backend="unknown"
+    local has_nvidia_card=0
+    local -a summaries=()
+
+    if [ -d "${SYS_DRM_DIR}" ]; then
+        local card_dir="" drv="" vendor_hex="" vf="" raw_bytes="" cand_mib=0 card_mib=0
+        local c_vendor="" c_backend=""
+        shopt -s nullglob
+        for card_dir in "${SYS_DRM_DIR}"/card[0-9]*; do
+            [[ "$(basename "${card_dir}")" =~ ^card[0-9]+$ ]] || continue
+            [ -d "${card_dir}/device" ] || continue
+            drv="$(read_card_driver "${card_dir}")"
+            vendor_hex="$(read_sysfs_token "${card_dir}/device/vendor" || true)"
+            vendor_hex="$(printf '%s' "${vendor_hex}" | tr '[:upper:]' '[:lower:]')"
+            card_mib=0
+            for vf in "${card_dir}/device/mem_info_vram_total" "${card_dir}/device/mem_info_lmem_total"; do
+                raw_bytes="$(read_sysfs_token "${vf}" || true)"
+                if [[ "${raw_bytes}" =~ ^[0-9]+$ ]] && [ "${raw_bytes}" -gt 0 ]; then
+                    cand_mib=$((raw_bytes / 1048576))
+                    if [ "${cand_mib}" -gt "${card_mib}" ]; then
+                        card_mib="${cand_mib}"
+                    fi
+                fi
+            done
+
+            c_vendor=""
+            c_backend="${drv:-unknown}"
+            case "${drv}" in
+                amdgpu|radeon)
+                    c_vendor="amd"
+                    if [ "${card_mib}" -gt 0 ]; then
+                        summaries+=("${c_backend} (${card_mib} MiB)")
+                    else
+                        summaries+=("${c_backend} (shared/unreported VRAM)")
+                    fi
+                    ;;
+                i915|xe)
+                    if [ "${card_mib}" -gt 0 ]; then
+                        c_vendor="intel-dgpu"
+                        summaries+=("${c_backend} (${card_mib} MiB)")
+                    else
+                        c_vendor="intel-igpu"
+                        summaries+=("${c_backend} (shared UMA)")
+                    fi
+                    ;;
+                nvidia|nouveau)
+                    c_vendor="nvidia"
+                    [ "${c_backend}" = "nvidia" ] && has_nvidia_card=1
+                    if [ "${card_mib}" -gt 0 ]; then
+                        summaries+=("${c_backend} (${card_mib} MiB)")
+                    elif [ "${c_backend}" = "nouveau" ]; then
+                        summaries+=("nouveau (unreported VRAM)")
+                    fi
+                    ;;
+                panfrost|lima|etnaviv|msm|tegra|v3d|vc4)
+                    c_vendor="arm-soc"
+                    summaries+=("${c_backend} (shared UMA)")
+                    ;;
+                virtio-pci|virtio_gpu|vmwgfx)
+                    c_vendor="virtual"
+                    ;;
+                bochs-drm|simple-framebuffer|efifb|vesafb|cirrus|mgag200|qxl|vkms|udl)
+                    c_vendor="software"
+                    ;;
+                "")
+                    case "${vendor_hex}" in
+                        0x1002)
+                            c_vendor="amd"
+                            c_backend="amdgpu"
+                            [ "${card_mib}" -gt 0 ] && summaries+=("amdgpu (${card_mib} MiB)")
+                            ;;
+                        0x8086)
+                            if [ "${card_mib}" -gt 0 ]; then
+                                c_vendor="intel-dgpu"
+                                c_backend="xe"
+                                summaries+=("xe (${card_mib} MiB)")
+                            elif [ -f "${card_dir}/device/mem_info_vram_total" ] || [ -f "${card_dir}/device/mem_info_lmem_total" ]; then
+                                c_vendor="intel-igpu"
+                                c_backend="i915"
+                                summaries+=("i915 (shared UMA)")
+                            fi
+                            ;;
+                        0x10de)
+                            c_vendor="nvidia"
+                            c_backend="nvidia"
+                            has_nvidia_card=1
+                            [ "${card_mib}" -gt 0 ] && summaries+=("nvidia (${card_mib} MiB)")
+                            ;;
+                    esac
+                    ;;
+            esac
+
+            if [ "${card_mib}" -gt "${max_mib}" ] && [ -n "${c_vendor}" ]; then
+                max_mib="${card_mib}"
+                best_vendor="${c_vendor}"
+                best_backend="${c_backend}"
+            elif [ "${max_mib}" -eq 0 ] && [ -n "${c_vendor}" ]; then
+                case "${c_vendor}" in
+                    amd|intel-dgpu|intel-igpu|nvidia|arm-soc)
+                        case "${best_vendor}" in
+                            unknown|software|virtual)
+                                best_vendor="${c_vendor}"
+                                best_backend="${c_backend}"
+                                ;;
+                        esac
+                        ;;
+                    virtual|software)
+                        if [ "${best_vendor}" = "unknown" ]; then
+                            best_vendor="${c_vendor}"
+                            best_backend="${c_backend}"
+                        fi
+                        ;;
+                esac
+            fi
+        done
+        shopt -u nullglob
+    fi
+
+    if [ "${max_mib}" -eq 0 ] && command -v "${NVIDIA_SMI_BIN}" >/dev/null 2>&1; then
+        if [ "${has_nvidia_card}" -eq 1 ] || [ "${SYS_DRM_DIR}" = "/sys/class/drm" ] || [ -n "${KUSHAGRA_NVIDIA_SMI_BIN:-}" ]; then
+            local nv_line="" nv_max=0
+            local -a nv_cmd=("${NVIDIA_SMI_BIN}" --query-gpu=memory.total --format=csv,noheader,nounits)
+            if command -v timeout >/dev/null 2>&1; then
+                nv_cmd=(timeout 2 "${nv_cmd[@]}")
+            fi
+            while IFS= read -r nv_line || [ -n "${nv_line}" ]; do
+                nv_line="$(printf '%s' "${nv_line}" | tr -d '[:space:]')"
+                if [[ "${nv_line}" =~ ^[0-9]+$ ]] && [ "${nv_line}" -gt "${nv_max}" ]; then
+                    nv_max="${nv_line}"
+                fi
+            done < <("${nv_cmd[@]}" 2>/dev/null || true)
+            if [ "${nv_max}" -gt "${max_mib}" ]; then
+                max_mib="${nv_max}"
+                best_vendor="nvidia"
+                best_backend="nvidia"
+                summaries+=("nvidia (${nv_max} MiB)")
+            elif [ "${has_nvidia_card}" -eq 1 ]; then
+                summaries+=("nvidia (unreported VRAM)")
+            fi
+        fi
+    elif [ "${max_mib}" -eq 0 ] && [ "${has_nvidia_card}" -eq 1 ]; then
+        summaries+=("${best_backend} (unreported VRAM)")
+    fi
+
+    if [[ "${KUSHAGRA_VRAM_MIB:-}" =~ ^[0-9]+$ ]]; then
+        max_mib="${KUSHAGRA_VRAM_MIB}"
+    fi
+
+    if [ "${best_vendor}" = "unknown" ]; then
+        local sw_chk=""
+        sw_chk="$(detect_sw_renderer)"
+        if [ "${sw_chk}" = "true" ]; then
+            best_vendor="software"
+            best_backend="${MESA_LOADER_DRIVER_OVERRIDE:-llvmpipe}"
+            summaries+=("${best_backend}")
+        fi
+    fi
+
+    local summary_text="${best_backend}"
+    if [ "${#summaries[@]}" -gt 0 ]; then
+        local joined="" item=""
+        for item in "${summaries[@]}"; do
+            if [ -z "${joined}" ]; then
+                joined="${item}"
+            else
+                joined="${joined}, ${item}"
+            fi
+        done
+        summary_text="${joined}"
+    fi
+    summary_text="${summary_text//|//}"
+
+    printf '%s|%s|%s|%s' "${max_mib}" "${best_vendor}" "${best_backend}" "${summary_text}"
+}
+
 detect_vram_mib() {
     if [[ "${KUSHAGRA_VRAM_MIB:-}" =~ ^[0-9]+$ ]]; then
         printf '%s' "${KUSHAGRA_VRAM_MIB}"
         return 0
     fi
 
-    local max_mib=0
-    if [ -d "${SYS_DRM_DIR}" ]; then
-        local fpath="" raw_bytes=0 mib=0
-        shopt -s nullglob
-        for fpath in "${SYS_DRM_DIR}"/card[0-9]*/device/mem_info_vram_total "${SYS_DRM_DIR}"/card[0-9]*/device/mem_info_lmem_total; do
-            [ -r "${fpath}" ] || continue
-            raw_bytes="$(tr -d '[:space:]' < "${fpath}" 2>/dev/null || echo 0)"
-            if [[ "${raw_bytes}" =~ ^[0-9]+$ ]] && [ "${raw_bytes}" -gt 0 ]; then
-                mib=$((raw_bytes / 1048576))
-                if [ "${mib}" -gt "${max_mib}" ]; then
-                    max_mib="${mib}"
-                fi
-            fi
-        done
-        shopt -u nullglob
+    local prof="" v_mib="0"
+    prof="$(detect_gpu_profile)"
+    IFS='|' read -r v_mib _ _ _ <<< "${prof}"
+    if ! [[ "${v_mib}" =~ ^[0-9]+$ ]]; then
+        v_mib=0
     fi
-
-    if [ "${max_mib}" -eq 0 ] && command -v nvidia-smi >/dev/null 2>&1; then
-        local nv_mib=0
-        nv_mib="$(timeout 2 nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | awk 'NR==1 && $1 ~ /^[0-9]+$/ {print $1}' || true)"
-        if [[ "${nv_mib}" =~ ^[0-9]+$ ]] && [ "${nv_mib}" -gt "${max_mib}" ]; then
-            max_mib="${nv_mib}"
-        fi
-    fi
-
-    printf '%s' "${max_mib}"
+    printf '%s' "${v_mib}"
 }
 
 detect_display_max_height() {
@@ -763,6 +950,7 @@ repair_kwinrulesrc() {
 import configparser
 import os
 import sys
+import tempfile
 
 user_path, sys_path = sys.argv[1:3]
 os.makedirs(os.path.dirname(user_path), exist_ok=True)
@@ -786,6 +974,13 @@ for sec in scp.sections():
         ucp.add_section(sec)
         for k, v in scp.items(sec):
             ucp.set(sec, k, v)
+    elif sec == "kushagra-polkit-auth":
+        for k, v in scp.items(sec):
+            ucp.set(sec, k, v)
+    else:
+        for k, v in scp.items(sec):
+            if not ucp.has_option(sec, k):
+                ucp.set(sec, k, v)
 
 if not ucp.has_section("General"):
     ucp.add_section("General")
@@ -819,8 +1014,18 @@ ucp.set("General", "Order", csv)
 ucp.set("General", "rules", csv)
 ucp.set("General", "count", str(len(ordered)))
 
-with open(user_path, "w", encoding="utf-8", newline="\n") as fp:
-    ucp.write(fp, space_around_delimiters=False)
+fd, tmp_path = tempfile.mkstemp(prefix=".kwinrulesrc.", dir=os.path.dirname(user_path))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fp:
+        ucp.write(fp, space_around_delimiters=False)
+    os.chmod(tmp_path, 0o644)
+    os.replace(tmp_path, user_path)
+except Exception:
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    raise
 PYEOF
 }
 
@@ -1089,7 +1294,7 @@ print_status() {
     local json_mode="$1"
     local mode blur_cfg plugin_cfg translucency_cfg blur_strength noise_strength enabled guard_reason guard_action
     local tint contrast brightness saturation blur_decorations blur_docks blur_menus reduce_transparency high_contrast color_scheme mica_active mica_inactive
-    local active_tier tier_mode tier_label precision vram_est tier_reason vram_mib max_h on_bat ai_active
+    local active_tier tier_mode tier_label precision vram_est tier_reason vram_mib gpu_vendor gpu_backend gpu_summary gpu_prof max_h on_bat ai_active
 
     mode="$(read_mode_pref)"
     blur_cfg="$(kwinrc_get "Plugins" "blurEnabled" "false")"
@@ -1108,7 +1313,12 @@ print_status() {
 
     active_tier="$(read_active_tier)"
     tier_mode="$(read_tier_pref)"
-    vram_mib="$(detect_vram_mib)"
+    gpu_prof="$(detect_gpu_profile)"
+    IFS='|' read -r vram_mib gpu_vendor gpu_backend gpu_summary <<< "${gpu_prof}"
+    if [[ "${KUSHAGRA_VRAM_MIB:-}" =~ ^[0-9]+$ ]]; then
+        vram_mib="${KUSHAGRA_VRAM_MIB}"
+    fi
+    [[ "${vram_mib}" =~ ^[0-9]+$ ]] || vram_mib=0
     max_h="$(detect_display_max_height)"
     on_bat="$(detect_on_battery)"
     ai_active="$(detect_ai_engine_active)"
@@ -1160,7 +1370,7 @@ print_status() {
                 "${KWINRC}" "${tint}" "${contrast}" "${brightness}" "${saturation}" "${blur_decorations}" \
                 "${blur_docks}" "${blur_menus}" "${reduce_transparency}" "${high_contrast}" "${color_scheme}" \
                 "${mica_active}" "${mica_inactive}" "${active_tier}" "${tier_mode}" "${tier_label}" \
-                "${precision}" "${vram_est}" "${tier_reason}" "${vram_mib}" "${max_h}" "${on_bat}" "${ai_active}" <<'PYEOF'
+                "${precision}" "${vram_est}" "${tier_reason}" "${vram_mib}" "${gpu_vendor}" "${gpu_backend}" "${gpu_summary}" "${max_h}" "${on_bat}" "${ai_active}" <<'PYEOF'
 import json
 import sys
 
@@ -1196,10 +1406,13 @@ import sys
     vram_est,
     tier_reason,
     vram_mib,
+    gpu_vendor,
+    gpu_backend,
+    gpu_summary,
     max_h,
     on_bat,
     ai_active,
-) = sys.argv[1:35]
+) = sys.argv[1:38]
 
 def to_int(val, fallback):
     try:
@@ -1225,6 +1438,9 @@ payload = {
     "tier_vram_estimate_mib": to_float(vram_est, 0.0),
     "tier_reason": tier_reason,
     "vram_mib": to_int(vram_mib, 0),
+    "gpu_vendor": gpu_vendor or "unknown",
+    "gpu_backend": gpu_backend or "unknown",
+    "gpu_summary": gpu_summary or "unknown",
     "display_max_height": to_int(max_h, 1080),
     "on_battery": on_bat == "true",
     "ai_engine_active": ai_active == "true",
@@ -1254,8 +1470,9 @@ payload = {
 print(json.dumps(payload, indent=2))
 PYEOF
         else
-            printf '{"enabled":%s,"mode":"%s","tier":"%s","tier_label":"%s","backend":"%s","plugin":"%s","blur_enabled_config":"%s","translucency_disabled":%s,"blur_strength":%s,"noise_strength":%s,"tint":"%s","contrast":%s,"reduce_transparency":%s,"high_contrast":%s}\n' \
+            printf '{"enabled":%s,"mode":"%s","tier":"%s","tier_label":"%s","backend":"%s","plugin":"%s","vram_mib":%s,"gpu_vendor":"%s","gpu_backend":"%s","blur_enabled_config":"%s","translucency_disabled":%s,"blur_strength":%s,"noise_strength":%s,"tint":"%s","contrast":%s,"reduce_transparency":%s,"high_contrast":%s}\n' \
                 "${enabled}" "${mode}" "${active_tier}" "${tier_label}" "${BACKEND_NAME}" "${BACKEND_PLUGIN}" \
+                "${vram_mib}" "${gpu_vendor}" "${gpu_backend}" \
                 "${blur_cfg}" "$([ "${translucency_cfg}" = "false" ] && printf 'true' || printf 'false')" \
                 "${blur_strength}" "${noise_strength}" "${tint}" "${contrast}" "${reduce_transparency}" "${high_contrast}"
         fi
@@ -1263,7 +1480,7 @@ PYEOF
         echo "=== Kushagra OS Liquid Glass Status ==="
         echo "State:               $([ "${enabled}" = "true" ] && echo "ENABLED" || echo "DISABLED") (glassEnabled=${plugin_cfg}, blurEnabled=${blur_cfg})"
         echo "GPU/VRAM Tier:       ${active_tier} (${tier_label}, ~${vram_est} MiB, policy=${tier_mode}, reason=${tier_reason})"
-        echo "Telemetry:           VRAM=${vram_mib} MiB, MaxDisplay=${max_h}p, OnBattery=${on_bat}, K-AI=${ai_active}"
+        echo "Telemetry:           GPU=${gpu_summary} [${gpu_vendor}/${gpu_backend}], VRAM=${vram_mib} MiB, MaxDisplay=${max_h}p, OnBattery=${on_bat}, K-AI=${ai_active}"
         echo "User Mode:           ${mode} (${MODE_FILE})"
         echo "Backend:             ${BACKEND_NAME}$([ -n "${BACKEND_PLUGIN}" ] && echo " [plugin: ${BACKEND_PLUGIN}]" || true)"
         echo "Blur Settings:       BlurStrength=${blur_strength}, NoiseStrength=${noise_strength}, Contrast=${contrast}, Saturation=${saturation} (tint=${tint})"

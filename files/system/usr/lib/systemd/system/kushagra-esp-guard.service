@@ -1,0 +1,15 @@
+[Unit]
+Description=Kushagra OS Windows Dual-Boot ESP EFI/Linux BLS Guard
+ConditionKernelCommandLine=!rd.live.image
+After=local-fs.target
+Before=systemd-user-sessions.service bootc-fetch-apply-updates.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/kushagra-esp-guard
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.3.0)
-# Safely upgrades v1.0.x / v1.1.x / v1.2.x users into v1.3.0 4-plasmoid spatial architecture,
-# Super Command HUD Alt+Space shortcut binding, Android Continuity, 19-field Qt6 Inter typography,
-# KushagraSpatial / KushagraSpatialLight G2 icons, native C++ org.kushagra.decoration KDecoration3,
-# unified @media GTK3/4 CSS, KushagraLight/Deep Konsole defaults, sound theme kushagra, and clean plasma caches.
+# Kushagra OS - One-Shot Post-Upgrade User UX Migrator (v1.4.0)
+# Safely upgrades v1.0.x / v1.1.x / v1.2.x / v1.3.x users into v1.4.0:
+#   - 1.3.0 -> 1.4.0: Polkit Keep-Above & Centered KWin rule ([kushagra-polkit-auth]),
+#     Multi-GPU/VRAM governor hardening, and live cross-toolkit Light/Deep parity
+#   - 4-plasmoid spatial architecture, Super Command HUD Alt+Space shortcut binding,
+#     Android Continuity, 19-field Qt6 Inter typography, KushagraSpatial / KushagraSpatialLight G2 icons,
+#     native C++ org.kushagra.decoration KDecoration3, unified @media GTK3/4 CSS,
+#     KushagraLight/Deep Konsole defaults, sound theme kushagra, and clean plasma caches.
 
-TARGET_UX_VERSION="1.3.0"
+TARGET_UX_VERSION="1.4.0"
 PRE_SHELL=0
 if [ "${1:-}" = "--pre-shell" ]; then
     PRE_SHELL=1
@@ -18,7 +21,15 @@ CACHE_DIR="${XDG_CACHE_HOME:-${HOME}/.cache}"
 STATE_DIR="${CONFIG_DIR}/kushagra"
 STAMP_FILE="${STATE_DIR}/ux-version"
 UI_MODE_BIN="${KUSHAGRA_UI_MODE_BIN:-/usr/bin/kushagra-ui-mode}"
+if [ ! -x "${UI_MODE_BIN}" ] && [ -z "${KUSHAGRA_UI_MODE_BIN:-}" ]; then
+    _cand_ui="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/bin/kushagra-ui-mode"
+    [ -x "${_cand_ui}" ] && UI_MODE_BIN="${_cand_ui}"
+fi
 GLASS_TOGGLE_BIN="${KUSHAGRA_GLASS_TOGGLE_BIN:-/usr/bin/kushagra-glass-toggle}"
+if [ ! -x "${GLASS_TOGGLE_BIN}" ] && [ -z "${KUSHAGRA_GLASS_TOGGLE_BIN:-}" ]; then
+    _cand_glass="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)/bin/kushagra-glass-toggle"
+    [ -x "${_cand_glass}" ] && GLASS_TOGGLE_BIN="${_cand_glass}"
+fi
 OOBE_PENDING_FILE="${KUSHAGRA_OOBE_PENDING_FILE:-/var/lib/kushagra-oobe-pending}"
 SKEL_PRESETS_DIR="${KUSHAGRA_SKEL_PRESETS_DIR:-/etc/skel/.config/panel-colorizer/presets}"
 SKEL_KXMLGUI_DIR="${KUSHAGRA_SKEL_KXMLGUI_DIR:-/etc/skel/.local/share/kxmlgui6}"
@@ -760,6 +771,7 @@ esac
 if [ -x "${GLASS_TOGGLE_BIN}" ]; then
     "${GLASS_TOGGLE_BIN}" repair-rules >/dev/null 2>&1 || true
 fi
+"${QDBUS_BIN}" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
 
 rm -f "${HOME}/Desktop/liveinst.desktop" 2>/dev/null || true
 

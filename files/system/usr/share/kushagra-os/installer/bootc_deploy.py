@@ -1125,6 +1125,8 @@ def deploy_system(
         grub_logs = [ln.strip() for ln in grub_res.stdout.splitlines() if ln.strip()]
         _emit(emit_progress, 92, "Configured update-safe GRUB2 dual-boot custom.cfg.", grub_logs)
 
+        os.makedirs(os.path.join(sysroot_efi, "EFI", "Linux"), mode=0o755, exist_ok=True)
+
         if ms_manifest:
             verify_dir = _find_microsoft_efi_dir(sysroot_efi) or os.path.join(sysroot_efi, "EFI", ms_efi_rel_name)
             _verify_or_restore_windows_efi(verify_dir, EFI_BACKUP_DIR, ms_manifest, emit_progress)

@@ -158,6 +158,7 @@ if [ ! -e /boot/efi/EFI/BOOT/BOOTX64.EFI ]; then
         cp -fL /boot/efi/EFI/fedora/grubx64.efi /boot/efi/EFI/BOOT/grubx64.efi
     fi
 fi
+mkdir -p /boot/efi/EFI/Linux
 
 echo "KUSHAGRA_POST: generating GRUB2 boot config and grubenv"
 ROOT_UUID="$(findmnt -n -o UUID / | head -n1 || true)"

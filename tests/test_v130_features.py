@@ -328,6 +328,8 @@ class TestOffscreenPyQt6Surfaces(unittest.TestCase):
     """Run PyQt6 offscreen E2E across Light/Deep & en_IN/hi_IN with 0 QML warnings/binding loops."""
 
     def test_control_center_continuity_and_plasmoids_offscreen(self) -> None:
+        import shutil
+
         probe_script = r'''
 import os, sys, json
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -380,23 +382,49 @@ bad_msgs = [
 assert not bad_msgs, f"QML runtime warnings detected: {bad_msgs}"
 print("OFFSCREEN_PYQT6_PASS")
 '''
-        res = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                probe_script,
-                str(CONTROL_CENTER_DIR),
-                str(TOPHUD_QML),
-                str(LAUNCHPAD_QML),
-                str(REPO_ROOT / "files/system/usr/share/kushagra-os/ui"),
-                str(REPO_ROOT / "files/system/usr/share/kushagra-os"),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
-        self.assertIn("OFFSCREEN_PYQT6_PASS", res.stdout)
+        with tempfile.TemporaryDirectory() as td:
+            def _resolve_qml(qp: Path, label: str) -> Path:
+                tt = qp.parent / "ThemeTokens.js"
+                if tt.is_file() and not tt.is_symlink():
+                    stub = tt.read_text(encoding="utf-8", errors="ignore").strip()
+                    if "\n" not in stub and stub.startswith("../"):
+                        target = (tt.parent / stub).resolve()
+                        if target.is_file():
+                            staged_ui = Path(td) / label / "ui"
+                            shutil.copytree(qp.parent, staged_ui)
+                            staged_tt = staged_ui / "ThemeTokens.js"
+                            staged_tt.unlink()
+                            os.symlink(str(target), str(staged_tt))
+                            return staged_ui / qp.name
+                return qp
+
+            tophud_probe = _resolve_qml(TOPHUD_QML, "tophud")
+            launchpad_probe = _resolve_qml(LAUNCHPAD_QML, "launchpad")
+            probe_env = dict(os.environ)
+            probe_env["HOME"] = td
+            probe_env["XDG_CONFIG_HOME"] = str(Path(td) / ".config")
+            probe_env["XDG_DATA_HOME"] = str(Path(td) / ".local/share")
+            probe_env["XDG_CACHE_HOME"] = str(Path(td) / ".cache")
+            probe_env["XDG_STATE_HOME"] = str(Path(td) / ".local/state")
+            probe_env.setdefault("XDG_RUNTIME_DIR", td)
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    probe_script,
+                    str(CONTROL_CENTER_DIR),
+                    str(tophud_probe),
+                    str(launchpad_probe),
+                    str(REPO_ROOT / "files/system/usr/share/kushagra-os/ui"),
+                    str(REPO_ROOT / "files/system/usr/share/kushagra-os"),
+                ],
+                env=probe_env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+            self.assertIn("OFFSCREEN_PYQT6_PASS", res.stdout)
 
     def test_no_raw_hex_literals_in_upgraded_qml(self) -> None:
         raw_hex = re.compile(r"['\"]#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})['\"]")

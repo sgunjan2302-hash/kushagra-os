@@ -877,6 +877,7 @@ def deploy_sealed_system(target: dict, emit_progress=None) -> None:
             ms_manifest = base._backup_windows_efi(ms_efi_dir, base.EFI_BACKUP_DIR)
 
         _install_systemd_boot(sysroot_efi, sysroot_boot, emit_progress)
+        os.makedirs(os.path.join(sysroot_efi, "EFI", "Linux"), mode=0o755, exist_ok=True)
         _mirror_esp_bootc_metadata(sysroot_efi, sysroot_boot, emit_progress)
         dual_boot_mode = bool(ms_manifest) or bool(existing_esp_path)
         uki_default = (

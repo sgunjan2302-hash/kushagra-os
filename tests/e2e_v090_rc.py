@@ -100,6 +100,11 @@ class V090OfflineUnitTests(unittest.TestCase):
                 "KUSHAGRA_PANEL_COLORIZER_BACKEND_FILE": str(colorizer_backend),
                 "KUSHAGRA_SYSTEM_KWINRULESRC": str(SYSTEM_DIR / "etc/xdg/kwinrulesrc"),
                 "KUSHAGRA_SYSTEM_KDEGLOBALS": str(SYSTEM_DIR / "etc/xdg/kdeglobals"),
+                "KUSHAGRA_SW_RENDER": "false",
+                "KUSHAGRA_VRAM_MIB": "8192",
+                "KUSHAGRA_ON_BATTERY": "false",
+                "KUSHAGRA_POWER_PROFILE": "balanced",
+                "KUSHAGRA_AI_ACTIVE": "false",
             }
         )
         return env
@@ -241,12 +246,20 @@ class V090OfflineUnitTests(unittest.TestCase):
             st_rep = json.loads(r_rep.stdout)
             self.assertTrue(st_rep.get("blur_docks"), st_rep)
             kwinrules_user = (Path(env["HOME"]) / ".config/kwinrulesrc").read_text(encoding="utf-8")
-            self.assertIn("Order=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps", kwinrules_user)
+            self.assertIn("Order=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps,kushagra-polkit-auth", kwinrules_user)
+            self.assertIn("[kushagra-polkit-auth]", kwinrules_user)
+            self.assertIn("above=true", kwinrules_user)
+            self.assertIn("placement=5", kwinrules_user)
+            self.assertIn("fsplevel=0", kwinrules_user)
 
             kwinrules = (SYSTEM_DIR / "etc/xdg/kwinrulesrc").read_text(encoding="utf-8")
             self.assertIn("[kushagra-mica-apps]", kwinrules)
             self.assertIn("opacityactive=95", kwinrules)
             self.assertIn("opacityactive=100", kwinrules)
+            self.assertIn("[kushagra-polkit-auth]", kwinrules)
+            self.assertIn("above=true", kwinrules)
+            self.assertIn("placement=5", kwinrules)
+            self.assertIn("fsplevel=0", kwinrules)
 
             kwinrc_user = (Path(env["HOME"]) / ".config/kwinrc").read_text(encoding="utf-8")
             self.assertIn("DockCornerRadius=20", kwinrc_user)
@@ -315,36 +328,55 @@ class V090OfflineUnitTests(unittest.TestCase):
         self.assertNotIn("Union", qml_txt)
 
         # Offscreen QQmlComponent compile gate when PyQt6 is present on host
-        qml_probe = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                (
-                    "import os, sys; os.environ['QT_QPA_PLATFORM']='offscreen'; "
-                    "os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'; "
-                    "from PyQt6.QtCore import QUrl; from PyQt6.QtGui import QGuiApplication; "
-                    "from PyQt6.QtQml import QQmlEngine, QQmlComponent; "
-                    "app = QGuiApplication(sys.argv); eng = QQmlEngine(); "
-                    "[eng.addImportPath(p) for p in ('/usr/lib64/qt6/qml', '/usr/lib/qt6/qml') if os.path.isdir(p)]; "
-                    "bad = []; "
-                    "[bad.append((p, [e.toString() for e in c.errors()])) for p in sys.argv[1:] for c in [QQmlComponent(eng, QUrl.fromLocalFile(p))] if c.isError()]; "
-                    "assert not bad, bad"
-                ),
-                str(main_qml),
-                str(SYSTEM_DIR / "usr/share/kushagra-os/this-pc/Main.qml"),
-                str(SYSTEM_DIR / "usr/share/kushagra-os/kai/Main.qml"),
-                str(SYSTEM_DIR / "usr/share/kushagra-os/oobe/Main.qml"),
-                str(SYSTEM_DIR / "usr/share/kushagra-os/installer/Main.qml"),
-                str(SYSTEM_DIR / "usr/share/kushagra-os/ui/KushagraMotion.qml"),
-                str(SYSTEM_DIR / "usr/share/kushagra-os/ui/KushagraTokens.qml"),
-                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml"),
-                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml"),
-                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.launchpad/contents/ui/main.qml"),
-                str(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.dock/contents/ui/main.qml"),
-            ],
-            capture_output=True, text=True, check=False,
-        )
-        self.assertEqual(qml_probe.returncode, 0, qml_probe.stderr + qml_probe.stdout)
+        with tempfile.TemporaryDirectory() as td_qml:
+            def _stage_qml_if_stub(qp: Path, label: str) -> str:
+                tt = qp.parent / "ThemeTokens.js"
+                if tt.is_file() and not tt.is_symlink():
+                    stub = tt.read_text(encoding="utf-8", errors="ignore").strip()
+                    if "\n" not in stub and stub.startswith("../"):
+                        target = (tt.parent / stub).resolve()
+                        if target.is_file():
+                            staged_ui = Path(td_qml) / label / "ui"
+                            shutil.copytree(qp.parent, staged_ui)
+                            staged_tt = staged_ui / "ThemeTokens.js"
+                            staged_tt.unlink()
+                            os.symlink(str(target), str(staged_tt))
+                            return str(staged_ui / qp.name)
+                return str(qp)
+
+            qml_probe_env = dict(os.environ)
+            qml_probe_env.setdefault("XDG_RUNTIME_DIR", td_qml)
+            qml_probe = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    (
+                        "import os, sys; os.environ['QT_QPA_PLATFORM']='offscreen'; "
+                        "os.environ['QT_QUICK_CONTROLS_STYLE']='Basic'; "
+                        "from PyQt6.QtCore import QUrl; from PyQt6.QtGui import QGuiApplication; "
+                        "from PyQt6.QtQml import QQmlEngine, QQmlComponent; "
+                        "app = QGuiApplication(sys.argv); eng = QQmlEngine(); "
+                        "[eng.addImportPath(p) for p in ('/usr/lib64/qt6/qml', '/usr/lib/qt6/qml') if os.path.isdir(p)]; "
+                        "bad = []; "
+                        "[bad.append((p, [e.toString() for e in c.errors()])) for p in sys.argv[1:] for c in [QQmlComponent(eng, QUrl.fromLocalFile(p))] if c.isError()]; "
+                        "assert not bad, bad"
+                    ),
+                    str(main_qml),
+                    str(SYSTEM_DIR / "usr/share/kushagra-os/this-pc/Main.qml"),
+                    str(SYSTEM_DIR / "usr/share/kushagra-os/kai/Main.qml"),
+                    str(SYSTEM_DIR / "usr/share/kushagra-os/oobe/Main.qml"),
+                    str(SYSTEM_DIR / "usr/share/kushagra-os/installer/Main.qml"),
+                    str(SYSTEM_DIR / "usr/share/kushagra-os/ui/KushagraMotion.qml"),
+                    str(SYSTEM_DIR / "usr/share/kushagra-os/ui/KushagraTokens.qml"),
+                    _stage_qml_if_stub(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.tophud/contents/ui/main.qml", "tophud"),
+                    _stage_qml_if_stub(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.controlpill/contents/ui/main.qml", "controlpill"),
+                    _stage_qml_if_stub(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.launchpad/contents/ui/main.qml", "launchpad"),
+                    _stage_qml_if_stub(SYSTEM_DIR / "usr/share/plasma/plasmoids/org.kushagra.dock/contents/ui/main.qml", "dock"),
+                ],
+                env=qml_probe_env,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(qml_probe.returncode, 0, qml_probe.stderr + qml_probe.stdout)
 
         mod = _load_py_module("kushagra_cc_test", main_py)
         with tempfile.TemporaryDirectory() as td:
@@ -655,7 +687,12 @@ class V090OfflineUnitTests(unittest.TestCase):
             r1 = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
 
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.3.0")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.4.0")
+            kwinrules_mig = (cfg / "kwinrulesrc").read_text(encoding="utf-8")
+            self.assertIn("[kushagra-polkit-auth]", kwinrules_mig)
+            self.assertIn("above=true", kwinrules_mig)
+            self.assertIn("placement=5", kwinrules_mig)
+            self.assertIn("fsplevel=0", kwinrules_mig)
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-TopHUD/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-FloatingDock/settings.json").is_file())
             self.assertTrue((cfg / "panel-colorizer/presets/Kushagra-DockedBar/settings.json").is_file())
@@ -739,7 +776,7 @@ class V090OfflineUnitTests(unittest.TestCase):
 
             r_upg = subprocess.run([migrate_bin], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(r_upg.returncode, 0, r_upg.stderr + r_upg.stdout)
-            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.3.0")
+            self.assertEqual((cfg / "kushagra/ux-version").read_text(encoding="utf-8").strip(), "1.4.0")
             state_upg = json.loads((cfg / "kushagra-ui-mode.json").read_text(encoding="utf-8"))
             self.assertEqual(state_upg["wallpaper"], "spatial")
             healed_ksc = (cfg / "kglobalshortcutsrc").read_text(encoding="utf-8")
@@ -776,7 +813,7 @@ class V090OfflineUnitTests(unittest.TestCase):
                 "Image=/usr/share/wallpapers/Next/contents/images/1920x1080.png\n",
                 encoding="utf-8",
             )
-            (kcfg_dir / "ux-version").write_text("1.3.0\n", encoding="utf-8")
+            (kcfg_dir / "ux-version").write_text("1.4.0\n", encoding="utf-8")
             (kcfg_dir / "ui-appearance.conf").write_text("[Appearance]\nUiMode=mac-glass\nWallpaper=spatial\nMicaTheme=dark\nGlassTint=tinted\n", encoding="utf-8")
 
             r_wp = subprocess.run([migrate_bin, "--pre-shell"], env=env_wp, capture_output=True, text=True, check=False)
@@ -791,7 +828,7 @@ class V090OfflineUnitTests(unittest.TestCase):
 
         apply_txt = (LIBEXEC_DIR / "kushagra-apply-user-layout").read_text(encoding="utf-8")
         self.assertIn("--mica light --tint tinted --wallpaper spatial --seed-desktop", apply_txt)
-        self.assertIn("1.3.0", apply_txt)
+        self.assertIn("1.4.0", apply_txt)
 
         desktop_icons = {}
         for name in ("kushagra-control-center.desktop", "k-ai-drawer.desktop", "k-ai-followalong.desktop", "k-ai-ocr.desktop"):

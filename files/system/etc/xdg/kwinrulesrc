@@ -1,7 +1,7 @@
 [General]
-Order=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps
-count=4
-rules=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps
+Order=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps,kushagra-polkit-auth
+count=5
+rules=kushagra-gtk4,kushagra-chromium-electron,kushagra-flatpak-apps,kushagra-mica-apps,kushagra-polkit-auth
 
 [kushagra-gtk4]
 Description=Kushagra Glass: GTK4 / Libadwaita opaque text interiors and uniform framing
@@ -52,5 +52,20 @@ opacityinactive=96
 opacityinactiverule=2
 types=1
 wmclass=^(dolphin|org\\.kde\\.dolphin|konsole|org\\.kde\\.konsole|systemsettings|org\\.kde\\.systemsettings|kushagra-control-center|kushagra-this-pc)$
+wmclasscomplete=false
+wmclassmatch=3
+
+[kushagra-polkit-auth]
+Description=Kushagra Auth: Keep Polkit authentication dialogs centered, focused, and above other windows
+above=true
+aboverule=2
+acceptfocus=true
+acceptfocusrule=2
+fsplevel=0
+fsplevelrule=2
+placement=5
+placementrule=2
+types=1
+wmclass=^(polkit-kde-authentication-agent-1|org\\.kde\\.polkit-kde-authentication-agent-1)$
 wmclasscomplete=false
 wmclassmatch=3

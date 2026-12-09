@@ -2453,7 +2453,7 @@ try:
         'files/system/usr/share/kushagra-os/icons/squircle/systemsettings.svg',
     ]
     has_migration_v101 = (
-        'TARGET_UX_VERSION="1.3.0"' in ux_mig_src
+        'TARGET_UX_VERSION="1.4.0"' in ux_mig_src
         and 'org.kde.desktopcontainment' in ux_mig_src
         and 'Containment=org.kde.desktopcontainment' in tuning_v102
         and 'Containment=org.kde.plasma.desktop' not in tuning_v102
@@ -2955,5 +2955,142 @@ try:
         record('v1.3.0 Android Continuity Bridge, Super Command HUD & VRAM Governor Contract', 'FAIL', f'continuity={v13_continuity_ok}, hud={v13_hud_ok}, vram_osd={v13_vram_osd_ok}')
 except Exception as e:
     record('v1.3.0 Android Continuity Bridge, Super Command HUD & VRAM Governor Contract', 'FAIL', str(e))
+
+# 37. v1.4.0 Public Beta ESP Hardening, Polkit Always-On-Top, GPU Matrix, Docs & Portability Contract
+try:
+    import configparser as _cp_v14
+
+    esp_guard_path = 'files/system/usr/libexec/kushagra-esp-guard'
+    esp_svc_path = 'files/system/usr/lib/systemd/system/kushagra-esp-guard.service'
+    esp_guard_exists = os.path.isfile(esp_guard_path) and os.access(esp_guard_path, os.X_OK)
+    esp_guard_raw = open(esp_guard_path, 'r', encoding='utf-8').read() if os.path.isfile(esp_guard_path) else ''
+    esp_svc_raw = open(esp_svc_path, 'r', encoding='utf-8').read() if os.path.isfile(esp_svc_path) else ''
+    rec_v14 = yaml.safe_load(open('recipes/recipe.yml', 'r', encoding='utf-8'))
+    systemd_enabled_v14 = []
+    for _mod_v14 in (rec_v14 or {}).get('modules', []):
+        if isinstance(_mod_v14, dict) and _mod_v14.get('type') == 'systemd':
+            systemd_enabled_v14.extend(((_mod_v14.get('system') or {}).get('enabled') or []))
+    preset_80_raw = open('files/system/usr/lib/systemd/system-preset/80-kushagra-desktop.preset', 'r', encoding='utf-8').read()
+    tuning_v14 = open('files/scripts/02-system-tuning.sh', 'r', encoding='utf-8').read()
+    bootc_dep_raw = open('files/system/usr/share/kushagra-os/installer/bootc_deploy.py', 'r', encoding='utf-8').read()
+    sealed_dep_raw = open('files/system/usr/share/kushagra-os/installer/sealed_deploy.py', 'r', encoding='utf-8').read()
+    ks_bld_raw = open('files/system/usr/share/kushagra-os/installer/ks_builder.py', 'r', encoding='utf-8').read()
+    hc_v14 = open('files/system/usr/bin/kushagra-health-check', 'r', encoding='utf-8').read()
+
+    esp_hardening_ok = (
+        esp_guard_exists
+        and all(tok in esp_guard_raw for tok in ('KUSHAGRA_FINDMNT_BIN', 'EFI/Linux', 'vfat|fat|msdos', '--check', '--json'))
+        and all(tok in esp_svc_raw for tok in ('ConditionKernelCommandLine=!rd.live.image', 'ExecStart=/usr/libexec/kushagra-esp-guard', 'bootc-fetch-apply-updates.service'))
+        and 'kushagra-esp-guard.service' in systemd_enabled_v14
+        and 'enable kushagra-esp-guard.service' in preset_80_raw
+        and '/usr/lib/systemd/system/kushagra-esp-guard.service' in tuning_v14
+        and '/usr/libexec/kushagra-esp-guard' in tuning_v14
+        and 'systemctl enable kushagra-esp-guard.service' in tuning_v14
+        and 'os.path.join(sysroot_efi, "EFI", "Linux")' in bootc_dep_raw
+        and 'os.path.join(sysroot_efi, "EFI", "Linux")' in sealed_dep_raw
+        and 'mkdir -p /boot/efi/EFI/Linux' in ks_bld_raw
+        and 'Check #41' in hc_v14
+        and 'kushagra-esp-guard' in hc_v14
+        and 'EFI/Linux' in hc_v14
+    )
+
+    _kr_v14 = _cp_v14.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
+    _kr_v14.optionxform = str
+    _kr_v14.read('files/system/etc/xdg/kwinrulesrc', encoding='utf-8')
+    ux_mig_v14 = open('files/system/usr/libexec/kushagra-ux-migrate', 'r', encoding='utf-8').read()
+    apply_layout_v14 = open('files/system/usr/libexec/kushagra-apply-user-layout', 'r', encoding='utf-8').read()
+    polkit_top_ok = (
+        _kr_v14.get('General', 'count', fallback='') == '5'
+        and 'kushagra-polkit-auth' in _kr_v14.get('General', 'Order', fallback='')
+        and 'kushagra-polkit-auth' in _kr_v14.get('General', 'rules', fallback='')
+        and _kr_v14.get('kushagra-polkit-auth', 'above', fallback='') == 'true'
+        and _kr_v14.get('kushagra-polkit-auth', 'aboverule', fallback='') == '2'
+        and _kr_v14.get('kushagra-polkit-auth', 'acceptfocus', fallback='') == 'true'
+        and _kr_v14.get('kushagra-polkit-auth', 'fsplevel', fallback='') == '0'
+        and _kr_v14.get('kushagra-polkit-auth', 'placement', fallback='') == '5'
+        and 'TARGET_UX_VERSION="1.4.0"' in ux_mig_v14
+        and 'heal_missing_wallpapers' in ux_mig_v14
+        and 'org.kde.desktopcontainment' in ux_mig_v14
+        and '1.4.0' in apply_layout_v14
+    )
+
+    glass_t_v14 = open('files/system/usr/bin/kushagra-glass-toggle', 'r', encoding='utf-8').read()
+    glass_g_v14 = open('files/system/usr/bin/kushagra-glass-guard', 'r', encoding='utf-8').read()
+    ui_mode_v14 = open('files/system/usr/bin/kushagra-ui-mode', 'r', encoding='utf-8').read()
+    gpu_matrix_ok = (
+        all(tok in glass_t_v14 for tok in ('mem_info_vram_total', 'mem_info_lmem_total', 'nvidia-smi', 'intel-igpu', 'repair_kwinrulesrc'))
+        and all(tok in glass_g_v14 for tok in ('mem_info_vram_total', 'mem_info_lmem_total', 'i915|xe|amdgpu|radeon|nouveau|nvidia'))
+        and all(tok in ui_mode_v14 for tok in ('notifyChange', 'iconChanged', 'gtk-3.0', 'gtk-4.0', 'flatpak override --user', 'build_ui_tokens.py'))
+    )
+
+    pub_v14 = open('files/scripts/publish-iso-release.sh', 'r', encoding='utf-8').read()
+    iso_v14 = open('.github/workflows/iso.yml', 'r', encoding='utf-8').read()
+    iso_release_v14_ok = (
+        all(tok in pub_v14 for tok in ('copy /b', 'certutil -hashfile', 'cat ', 'sha256sum -c SHA256SUMS', 'R2_BUCKET', 'R2_PUBLIC_URL', 'R2_UPLOAD_ROOT', 'SECTION_MARKER'))
+        and all(tok in iso_v14 for tok in ('files/scripts/publish-iso-release.sh', 'R2_BUCKET', 'R2_PUBLIC_URL', 'R2_ACCOUNT_ID'))
+    )
+
+    doc_dual_raw = open('docs/INSTALL_WINDOWS_DUALBOOT.md', 'r', encoding='utf-8').read() if os.path.isfile('docs/INSTALL_WINDOWS_DUALBOOT.md') else ''
+    doc_hw_raw = open('docs/HARDWARE_COMPATIBILITY.md', 'r', encoding='utf-8').read() if os.path.isfile('docs/HARDWARE_COMPATIBILITY.md') else ''
+    doc_india_raw = open('docs/INDIA_WORKFLOWS.md', 'r', encoding='utf-8').read() if os.path.isfile('docs/INDIA_WORKFLOWS.md') else ''
+    readme_v14 = open('README.md', 'r', encoding='utf-8').read()
+    dev_boot_path = 'scripts/dev-bootstrap.sh'
+    dev_boot_raw = open(dev_boot_path, 'r', encoding='utf-8').read() if os.path.isfile(dev_boot_path) else ''
+    docs_bootstrap_ok = (
+        all(tok in doc_dual_raw for tok in ('copy /b', 'certutil', 'Rufus', 'EFI/Linux', 'kushagra-esp-guard', 'manage-bde'))
+        and all(tok in doc_hw_raw for tok in ('RX 570', 'Intel Integrated', 'NVIDIA', 'kushagra-bug-report'))
+        and all(tok in doc_india_raw for tok in ('kushagra-otp-watch', 'Alt+Space', 'kushagra-hud-cli', '0 MB', 'TallyPrime', 'PKCS#11'))
+        and all(tok in readme_v14 for tok in ('v1.4.0', 'INSTALL_WINDOWS_DUALBOOT.md', 'HARDWARE_COMPATIBILITY.md', 'INDIA_WORKFLOWS.md'))
+        and os.path.isfile(dev_boot_path)
+        and os.access(dev_boot_path, os.X_OK)
+        and all(tok in dev_boot_raw for tok in ('core.autocrlf', 'core.eol', 'rev-parse --show-toplevel'))
+    )
+
+    _personal_rx = re.compile(
+        '(?:'
+        + '/home/' + 'ri' + 'dhvi'
+        + '|/var/home/' + 'ri' + 'dhvi'
+        + '|/home/' + 'gu' + 'njan'
+        + '|/var/home/' + 'gu' + 'njan'
+        + r'|\b' + 'ri' + r'dhvi\b'
+        + '|' + 'sgun' + r'j(?!an2302-hash)'
+        + '|' + 'F:' + r'\\KUSHAGRA ' + 'OS'
+        + '|' + 'f:/' + 'KUSHAGRA OS'
+        + '|' + '/mnt/f/' + 'KUSHAGRA OS'
+        + '|' + 'C:' + r'\\Users\\' + 'sgun' + 'j'
+        + '|' + '/mnt/c/Users/' + 'sgun' + 'j'
+        + ')',
+        re.IGNORECASE,
+    )
+    personal_path_hits = []
+    for _scan_root in ('files', 'recipes', 'tests', '.github', 'docs', 'scripts'):
+        if not os.path.exists(_scan_root):
+            continue
+        for _dp, _dn, _fns in os.walk(_scan_root):
+            for _fn in _fns:
+                _fp = os.path.join(_dp, _fn)
+                if _fp.endswith(('.png', '.jpg', '.jpeg', '.svgz', '.webp', '.woff2', '.ttf', '.oga', '.rcc', '.qmlc', '.jsc', '.so', '.pyc')):
+                    continue
+                try:
+                    _txt = open(_fp, 'r', encoding='utf-8').read()
+                except Exception:
+                    continue
+                if _personal_rx.search(_txt):
+                    personal_path_hits.append(_fp)
+
+    if esp_hardening_ok and polkit_top_ok and gpu_matrix_ok and iso_release_v14_ok and docs_bootstrap_ok and not personal_path_hits:
+        record(
+            'v1.4.0 Public Beta ESP Hardening, Polkit Always-On-Top, GPU Matrix, Docs & Portability Contract',
+            'PASS',
+            'ESP guard/Check #41, Polkit keep-above rule & ux-migrate 1.4.0, multi-GPU VRAM matrix & cross-toolkit sync, split ISO release, Beta docs/dev-bootstrap & zero personal paths verified',
+        )
+    else:
+        record(
+            'v1.4.0 Public Beta ESP Hardening, Polkit Always-On-Top, GPU Matrix, Docs & Portability Contract',
+            'FAIL',
+            f'esp={esp_hardening_ok}, polkit={polkit_top_ok}, gpu={gpu_matrix_ok}, iso_rel={iso_release_v14_ok}, docs={docs_bootstrap_ok}, personal_hits={personal_path_hits}',
+        )
+except Exception as e:
+    record('v1.4.0 Public Beta ESP Hardening, Polkit Always-On-Top, GPU Matrix, Docs & Portability Contract', 'FAIL', str(e))
 
 sys.exit(0 if all(r['status'] == 'PASS' for r in results) else 1)

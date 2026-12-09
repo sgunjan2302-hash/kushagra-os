@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# One-shot first-login hook executed inside the new user's Plasma 6.8 Wayland session (v1.3.0)
+# One-shot first-login hook executed inside the new user's Plasma 6.8 Wayland session (v1.4.0)
 RAW_STYLE="${1:-mac-glass}"
 case "${RAW_STYLE}" in
     classic|familiar|windows|windows-11)
@@ -117,7 +117,7 @@ reinforce_shortcuts_and_welcome || true
 if [ -x /usr/bin/kushagra-ui-mode ]; then
     if /usr/bin/kushagra-ui-mode "${STYLE}" --mica light --tint tinted --wallpaper spatial --seed-desktop >/dev/null 2>&1; then
         mkdir -p "${HOME}/.config/kushagra" || true
-        printf '1.3.0\n' > "${HOME}/.config/kushagra/ux-version"
+        printf '1.4.0\n' > "${HOME}/.config/kushagra/ux-version"
         rm -f "${AUTOSTART_HOOK}"
         exit 0
     fi

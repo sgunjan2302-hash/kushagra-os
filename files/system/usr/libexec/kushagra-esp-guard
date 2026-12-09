@@ -1,0 +1,306 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Kushagra OS - Safe Windows Dual-Boot ESP EFI/Linux BLS Directory Guard
+# Fixes real-world bootc upgrade failure:
+#   "Opening EFI/Linux: No such file or directory (os error 2)"
+# Safety invariants:
+#   - NEVER blindly mkdir -p on an unmounted /boot/efi or /efi directory
+#   - Verify active mountpoint + vfat/fat/msdos filesystem + read-write options via findmnt
+#   - NEVER alter, delete, or overwrite EFI/Microsoft, EFI/BOOT, or existing ESP files
+#   - Never crash boot in apply mode on read-only, unmounted, or write-protected ESPs
+
+export PATH="${PATH}:/usr/sbin:/usr/bin:/sbin:/bin"
+
+MODE="apply"
+JSON_OUTPUT=0
+EXPLICIT_DIRS=()
+FINDMNT_BIN="${KUSHAGRA_FINDMNT_BIN:-findmnt}"
+DEFAULT_CANDIDATES="/boot/efi /efi"
+
+usage() {
+    cat <<'EOF'
+Usage: kushagra-esp-guard [OPTIONS]
+
+Options:
+  --check            Inspect ESP mountpoints without creating directories
+                     (exits non-zero ONLY if a mounted rw vfat/msdos ESP lacks EFI/Linux)
+  --json             Emit machine-readable JSON output
+  --esp-dir <DIR>    Check/guard explicit ESP directory instead of default candidates
+  -h, --help         Show this help message
+
+Environment overrides (testing / diagnostics):
+  KUSHAGRA_ESP_CANDIDATES   Colon- or space-separated ESP candidate paths (default: "/boot/efi /efi")
+  KUSHAGRA_FINDMNT_BIN      Path or name of findmnt binary (default: "findmnt")
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --check)
+            MODE="check"
+            shift
+            ;;
+        --json)
+            JSON_OUTPUT=1
+            shift
+            ;;
+        --esp-dir)
+            if [ $# -lt 2 ] || [ -z "${2:-}" ]; then
+                echo "ERROR: --esp-dir requires a non-empty directory path." >&2
+                exit 1
+            fi
+            EXPLICIT_DIRS+=("$2")
+            shift 2
+            ;;
+        --esp-dir=*)
+            val="${1#--esp-dir=}"
+            if [ -z "$val" ]; then
+                echo "ERROR: --esp-dir cannot be empty." >&2
+                exit 1
+            fi
+            EXPLICIT_DIRS+=("$val")
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "ERROR: Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+normalize_dir() {
+    local d="$1"
+    if [ "$d" = "/" ]; then
+        printf '/\n'
+    else
+        while [[ "$d" == */ ]] && [ "$d" != "/" ]; do
+            d="${d%/}"
+        done
+        printf '%s\n' "$d"
+    fi
+}
+
+CANDIDATES=()
+add_candidate() {
+    local norm existing
+    [ -n "$1" ] || return 0
+    norm="$(normalize_dir "$1")"
+    for existing in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
+        if [ "$existing" = "$norm" ]; then
+            return 0
+        fi
+    done
+    CANDIDATES+=("$norm")
+}
+
+if [ "${#EXPLICIT_DIRS[@]}" -gt 0 ]; then
+    for dir_item in "${EXPLICIT_DIRS[@]}"; do
+        add_candidate "$dir_item"
+    done
+else
+    raw_cands="${KUSHAGRA_ESP_CANDIDATES:-$DEFAULT_CANDIDATES}"
+    if [[ "$raw_cands" == *:* ]]; then
+        IFS=':' read -r -a parsed_cands <<< "$raw_cands"
+    else
+        read -r -a parsed_cands <<< "$raw_cands"
+    fi
+    for dir_item in ${parsed_cands[@]+"${parsed_cands[@]}"}; do
+        add_candidate "$dir_item"
+    done
+fi
+
+have_findmnt() {
+    if [[ "$FINDMNT_BIN" == */* ]]; then
+        [ -x "$FINDMNT_BIN" ]
+    else
+        command -v "$FINDMNT_BIN" >/dev/null 2>&1
+    fi
+}
+
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/\\r}"
+    s="${s//$'\t'/\\t}"
+    printf '"%s"' "$s"
+}
+
+json_string_array() {
+    local first=1 item
+    printf '['
+    for item in "$@"; do
+        if [ "$first" -eq 0 ]; then
+            printf ', '
+        fi
+        json_escape "$item"
+        first=0
+    done
+    printf ']'
+}
+
+ready_esps=()
+created_esps=()
+missing_esps=()
+readonly_esps=()
+unreadable_esps=()
+failed_esps=()
+result_json_items=()
+text_lines=()
+mounted_esp_count=0
+findmnt_available=1
+
+if ! have_findmnt; then
+    findmnt_available=0
+    text_lines+=("[WARN] findmnt (${FINDMNT_BIN}) not available; skipping ESP EFI/Linux guard safely.")
+else
+    for esp in ${CANDIDATES[@]+"${CANDIDATES[@]}"}; do
+        esp_prefix="$esp"
+        [ "$esp_prefix" = "/" ] && esp_prefix=""
+        target_dir="${esp_prefix}/EFI/Linux"
+
+        fm_out="$("$FINDMNT_BIN" -n -o FSTYPE,OPTIONS -M "$esp" 2>/dev/null || true)"
+        top_line="$(printf '%s\n' "$fm_out" | awk 'NF {line=$0} END {print line}')"
+
+        mounted=0
+        fstype=""
+        options=""
+        read_only=0
+        readable=1
+        efi_linux_exists=0
+        status="unmounted"
+
+        if [ -z "$top_line" ]; then
+            text_lines+=("[INFO] ${esp}: not an active mountpoint (skipped safely)")
+        else
+            mounted=1
+            read -r raw_fstype raw_options _ <<< "$top_line"
+            fstype="${raw_fstype,,}"
+            options="${raw_options:-}"
+
+            case "$fstype" in
+                vfat|fat|msdos)
+                    mounted_esp_count=$((mounted_esp_count + 1))
+
+                    IFS=',' read -r -a opt_tokens <<< "$options"
+                    for tok in ${opt_tokens[@]+"${opt_tokens[@]}"}; do
+                        if [ "$tok" = "ro" ]; then
+                            read_only=1
+                            break
+                        fi
+                    done
+
+                    if [ ! -r "$esp" ] || [ ! -x "$esp" ]; then
+                        readable=0
+                    fi
+
+                    if [ "$read_only" -eq 1 ]; then
+                        readonly_esps+=("$esp")
+                        status="readonly"
+                        if [ "$readable" -eq 1 ] && [ -d "$target_dir" ]; then
+                            efi_linux_exists=1
+                        fi
+                        text_lines+=("[WARN] ${esp}: mounted ${fstype} read-only (${options}); skipping write")
+                    elif [ "$readable" -eq 0 ]; then
+                        unreadable_esps+=("$esp")
+                        status="unreadable"
+                        text_lines+=("[WARN] ${esp}: mounted ${fstype} rw but unreadable by uid=$(id -u); run as root to verify/create EFI/Linux")
+                    else
+                        if [ -d "$target_dir" ]; then
+                            efi_linux_exists=1
+                            ready_esps+=("$esp")
+                            status="present"
+                            text_lines+=("[PASS] ${esp}: mounted ${fstype} rw with ${target_dir} present")
+                        elif [ -e "$target_dir" ]; then
+                            status="invalid_non_dir"
+                            if [ "$MODE" = "check" ]; then
+                                missing_esps+=("$esp")
+                                text_lines+=("[FAIL] ${esp}: ${target_dir} exists as a non-directory")
+                            else
+                                failed_esps+=("$esp")
+                                text_lines+=("[WARN] ${esp}: ${target_dir} exists as a non-directory; leaving untouched")
+                            fi
+                        else
+                            if [ "$MODE" = "check" ]; then
+                                missing_esps+=("$esp")
+                                status="missing"
+                                text_lines+=("[FAIL] ${esp}: mounted ${fstype} rw but lacks ${target_dir}")
+                            else
+                                mkdir_err=""
+                                if mkdir_err="$(mkdir -p -- "$target_dir" 2>&1)"; then
+                                    efi_linux_exists=1
+                                    created_esps+=("$esp")
+                                    ready_esps+=("$esp")
+                                    status="created"
+                                    text_lines+=("[PASS] ${esp}: created ${target_dir}")
+                                else
+                                    failed_esps+=("$esp")
+                                    status="write_failed"
+                                    text_lines+=("[WARN] ${esp}: failed to create ${target_dir} (${mkdir_err:-write error}); continuing boot")
+                                fi
+                            fi
+                        fi
+                    fi
+                    ;;
+                *)
+                    status="not_vfat"
+                    text_lines+=("[INFO] ${esp}: mounted fstype '${fstype}' is not vfat/fat/msdos (skipped safely)")
+                    ;;
+            esac
+        fi
+
+        mounted_bool="false"; [ "$mounted" -eq 1 ] && mounted_bool="true"
+        ro_bool="false"; [ "$read_only" -eq 1 ] && ro_bool="true"
+        readable_bool="false"; [ "$readable" -eq 1 ] && readable_bool="true"
+        efi_bool="false"; [ "$efi_linux_exists" -eq 1 ] && efi_bool="true"
+
+        item_json="{\"path\": $(json_escape "$esp"), \"mounted\": ${mounted_bool}, \"fstype\": $(json_escape "$fstype"), \"options\": $(json_escape "$options"), \"read_only\": ${ro_bool}, \"readable\": ${readable_bool}, \"efi_linux_exists\": ${efi_bool}, \"status\": $(json_escape "$status")}"
+        result_json_items+=("$item_json")
+    done
+fi
+
+overall_ok="true"
+if [ "${#missing_esps[@]}" -gt 0 ] || [ "${#readonly_esps[@]}" -gt 0 ] || [ "${#failed_esps[@]}" -gt 0 ]; then
+    overall_ok="false"
+fi
+
+if [ "$JSON_OUTPUT" -eq 1 ]; then
+    findmnt_bool="false"; [ "$findmnt_available" -eq 1 ] && findmnt_bool="true"
+    printf '{\n'
+    printf '  "ok": %s,\n' "$overall_ok"
+    printf '  "mode": %s,\n' "$(json_escape "$MODE")"
+    printf '  "findmnt_available": %s,\n' "$findmnt_bool"
+    printf '  "mounted_esp_count": %d,\n' "$mounted_esp_count"
+    printf '  "ready_esps": %s,\n' "$(json_string_array ${ready_esps[@]+"${ready_esps[@]}"})"
+    printf '  "created_esps": %s,\n' "$(json_string_array ${created_esps[@]+"${created_esps[@]}"})"
+    printf '  "missing_esps": %s,\n' "$(json_string_array ${missing_esps[@]+"${missing_esps[@]}"})"
+    printf '  "readonly_esps": %s,\n' "$(json_string_array ${readonly_esps[@]+"${readonly_esps[@]}"})"
+    printf '  "unreadable_esps": %s,\n' "$(json_string_array ${unreadable_esps[@]+"${unreadable_esps[@]}"})"
+    printf '  "failed_esps": %s,\n' "$(json_string_array ${failed_esps[@]+"${failed_esps[@]}"})"
+    printf '  "results": ['
+    first_item=1
+    for item in ${result_json_items[@]+"${result_json_items[@]}"}; do
+        if [ "$first_item" -eq 0 ]; then
+            printf ', '
+        fi
+        printf '%s' "$item"
+        first_item=0
+    done
+    printf ']\n}\n'
+else
+    for ln in ${text_lines[@]+"${text_lines[@]}"}; do
+        printf '%s\n' "$ln"
+    done
+fi
+
+if [ "$MODE" = "check" ] && [ "${#missing_esps[@]}" -gt 0 ]; then
+    exit 1
+fi
+exit 0

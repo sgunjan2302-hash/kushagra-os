@@ -45,6 +45,7 @@ modules:
         - livesys-late.service
         - kushagra-oobe.service
         - kushagra-dualboot-detect.service
+        - kushagra-esp-guard.service
         - kushagra-flatpak-verified-init.service
         - kushagra-podman6-migrate.service
         - kushagra-battery-limit.service

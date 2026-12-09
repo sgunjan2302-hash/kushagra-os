@@ -1,2 +1,4 @@
 # Avoid unnecessary boot delay waiting for full network connectivity on desktop laptops
 disable NetworkManager-wait-online.service
+# Keep composefs/BLS EFI/Linux guard active on Windows dual-boot ESPs
+enable kushagra-esp-guard.service

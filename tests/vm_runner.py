@@ -5,18 +5,25 @@ import time
 import socket
 import subprocess
 import shutil
+import tempfile
+from pathlib import Path
 from PIL import Image
 
-REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-raw_iso = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else os.path.join(REPO_ROOT, "build", "v0.1.6", "KushagraOS-44.iso")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+default_iso = REPO_ROOT / "build" / "KushagraOS-45.iso"
+if not default_iso.exists():
+    legacy_iso = REPO_ROOT / "build" / "v0.1.6" / "KushagraOS-44.iso"
+    if legacy_iso.exists():
+        default_iso = legacy_iso
+raw_iso = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("--") else str(default_iso)
 VERBOSE_GRUB = "--verbose" in sys.argv
 ISO_PATH = os.path.abspath(raw_iso)
 BUILD_DIR = os.path.dirname(ISO_PATH)
-QEMU_DIR = os.path.join(REPO_ROOT, "build", "qemu")
+QEMU_DIR = str(REPO_ROOT / "build" / "qemu")
 QEMU_BIN = os.path.join(QEMU_DIR, "qemu-system-x86_64.exe")
 SERIAL_LOG = os.path.join(BUILD_DIR, "serial.log")
 QEMU_PPM = os.path.join(QEMU_DIR, "screen.ppm")
-ARTIFACT_DIR = r"C:\Users\sgunj\.gemini\antigravity\brain\282037fa-b7e1-44d0-be26-2adfcb5e1f34"
+ARTIFACT_DIR = os.environ.get("KUSHAGRA_ARTIFACTS_DIR", tempfile.gettempdir())
 
 print(f"=== Kushagra OS LiveCD VM Boot Test (enforcing=0) ===")
 print(f"ISO: {ISO_PATH} ({os.path.getsize(ISO_PATH):,} bytes)")

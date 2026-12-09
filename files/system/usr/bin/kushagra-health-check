@@ -646,6 +646,68 @@ else
     record_fail "Super Command HUD / OSD SVGs / VRAM Governor check failed"
 fi
 
+# 38. Check #41: Windows Dual-Boot ESP Mount Health & EFI/Linux BLS Directory Guard
+echo -n "Checking Windows Dual-Boot ESP mount & EFI/Linux BLS guard... "
+esp_guard_bin="${KUSHAGRA_ESP_GUARD_BIN:-/usr/libexec/kushagra-esp-guard}"
+esp_guard_unit="${KUSHAGRA_ESP_GUARD_UNIT:-/usr/lib/systemd/system/kushagra-esp-guard.service}"
+esp_sys_efi_dir="${KUSHAGRA_SYS_EFI_DIR:-/sys/firmware/efi}"
+if [ ! -x "$esp_guard_bin" ] || [ ! -f "$esp_guard_unit" ]; then
+    record_fail "kushagra-esp-guard helper or systemd unit missing (${esp_guard_bin}, ${esp_guard_unit}) — Run: sudo systemctl start kushagra-esp-guard.service"
+else
+    esp_guard_rc=0
+    esp_guard_json="$("$esp_guard_bin" --check --json 2>/dev/null)" || esp_guard_rc=$?
+    esp_check_state="$(printf '%s' "$esp_guard_json" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    print("parse_error|")
+    sys.exit(0)
+if not d.get("findmnt_available", True):
+    print("no_findmnt|")
+elif d.get("missing_esps"):
+    print("missing|" + ",".join(d["missing_esps"]))
+elif d.get("readonly_esps"):
+    print("readonly|" + ",".join(d["readonly_esps"]))
+elif d.get("unreadable_esps"):
+    print("unreadable|" + ",".join(d["unreadable_esps"]))
+elif int(d.get("mounted_esp_count", 0)) > 0:
+    print("ready|" + ",".join(d.get("ready_esps", [])))
+else:
+    print("no_mount|")
+' 2>/dev/null || echo "parse_error|")"
+    esp_state="${esp_check_state%%|*}"
+    esp_paths="${esp_check_state#*|}"
+    first_esp="${esp_paths%%,*}"
+    case "$esp_state" in
+        ready)
+            record_pass "Windows Dual-Boot ESP (${esp_paths}) healthy with EFI/Linux BLS dir & kushagra-esp-guard.service staged"
+            ;;
+        missing)
+            record_fail "Mounted ESP (${esp_paths}) lacks EFI/Linux (breaks bootc composefs upgrades) — Run: sudo mkdir -p ${first_esp}/EFI/Linux or sudo systemctl start kushagra-esp-guard.service"
+            ;;
+        readonly)
+            record_fail "ESP (${esp_paths}) mounted read-only (blocks bootc/BLS updates) — Run: sudo systemctl start kushagra-esp-guard.service after remounting rw"
+            ;;
+        unreadable)
+            record_warn "ESP mounted at ${esp_paths} (0700 root-only); run with sudo to verify ${first_esp}/EFI/Linux"
+            ;;
+        no_findmnt)
+            record_warn "findmnt unavailable; kushagra-esp-guard & kushagra-esp-guard.service staged cleanly"
+            ;;
+        no_mount)
+            if [ -d "$esp_sys_efi_dir" ] && ! grep -qw "rd.live.image" /proc/cmdline 2>/dev/null; then
+                record_warn "UEFI system booted without mounted vfat ESP (${KUSHAGRA_ESP_CANDIDATES:-/boot/efi /efi}); kushagra-esp-guard & unit staged"
+            else
+                record_pass "kushagra-esp-guard & kushagra-esp-guard.service staged cleanly (no active ESP mount in container/non-EFI environment)"
+            fi
+            ;;
+        *)
+            record_fail "kushagra-esp-guard --check failed (rc=${esp_guard_rc}) — Run: sudo systemctl start kushagra-esp-guard.service"
+            ;;
+    esac
+fi
+
 echo "================================================================================"
 echo "Health Verification Summary: PASS: $pass_count | WARN: $warn_count | FAIL: $fail_count"
 echo "================================================================================"

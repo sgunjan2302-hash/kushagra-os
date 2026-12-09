@@ -54,7 +54,10 @@ if not iso_art:
 art_id = iso_art['id']
 print(f"Found artifact ID: {art_id} ({iso_art['size_in_bytes']} bytes)")
 
-out_dir = r'F:\KUSHAGRA OS\build\v0.1.8'
+out_dir = os.environ.get(
+    'KUSHAGRA_ISO_OUT_DIR',
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'build', 'v0.1.8'),
+)
 os.makedirs(out_dir, exist_ok=True)
 zip_path = os.path.join(out_dir, 'KushagraOS-44-iso.zip')
 

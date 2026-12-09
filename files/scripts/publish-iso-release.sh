@@ -12,8 +12,9 @@ set -euo pipefail
 #   CHECKSUM_FILE         Path to checksum file (default: ${ISO_FILE}-CHECKSUM)
 #   RELEASE_TAG           Git tag / release tag (e.g. v1.2.0 or refs/tags/v1.2.0)
 #   GITHUB_REPOSITORY     owner/repo override for gh CLI
-#   R2_ACCOUNT_ID         Cloudflare R2 account ID (used if R2_ENDPOINT unset)
+#   R2_ACCOUNT_ID         Cloudflare R2 account ID (used if R2_ENDPOINT/AWS_ENDPOINT_URL unset)
 #   R2_ENDPOINT           Optional custom S3-compatible endpoint URL
+#   AWS_ENDPOINT_URL      Optional fallback S3-compatible endpoint URL if R2_ENDPOINT unset
 #   R2_BUCKET             Cloudflare R2 / S3 bucket name
 #   R2_PUBLIC_URL         Optional public HTTPS base URL for R2 bucket downloads
 #   R2_UPLOAD_ROOT        Set to 0 to skip mirroring root <ISO_BASENAME> (default: 1)
@@ -97,19 +98,23 @@ printf '%s  %s\n' "${ISO_SHA256}" "${ISO_BASENAME}" > "${STAGED_CHECKSUM}"
 # Path A: Optional Cloudflare R2 / S3-Compatible Direct Upload ($0 Egress)
 # ---------------------------------------------------------------------------
 R2_UPLOADED=0
-R2_ISO_PUBLIC_URL=""
-R2_CHECKSUM_PUBLIC_URL=""
+R2_ISO_PUBLIC_URL="${R2_ISO_PUBLIC_URL:-}"
+R2_CHECKSUM_PUBLIC_URL="${R2_CHECKSUM_PUBLIC_URL:-}"
+R2_RELEASE_PREFIX="releases/${RELEASE_TAG:-latest}"
+R2_EFFECTIVE_ENDPOINT="${R2_ENDPOINT:-${AWS_ENDPOINT_URL:-}}"
+if [ -z "${R2_EFFECTIVE_ENDPOINT}" ] && [ -n "${R2_ACCOUNT_ID:-}" ]; then
+    R2_EFFECTIVE_ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+fi
 
 if [ -n "${R2_BUCKET:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ] \
-    && { [ -n "${R2_ENDPOINT:-}" ] || [ -n "${R2_ACCOUNT_ID:-}" ]; }; then
+    && [ -n "${R2_EFFECTIVE_ENDPOINT}" ]; then
     if ! command -v aws >/dev/null 2>&1; then
         echo "[FAIL] Cloudflare R2 credentials configured, but 'aws' CLI is not installed." >&2
         exit 1
     fi
 
     export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-auto}"
-    ENDPOINT="${R2_ENDPOINT:-https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com}"
-    R2_RELEASE_PREFIX="releases/${RELEASE_TAG:-latest}"
+    ENDPOINT="${R2_EFFECTIVE_ENDPOINT}"
 
     echo "==> Uploading ${ISO_BASENAME} and ${CHECKSUM_BASENAME} to S3/R2 (${ENDPOINT})..."
     aws s3 cp "${ISO_ABS_PATH}" "s3://${R2_BUCKET}/${R2_RELEASE_PREFIX}/${ISO_BASENAME}" --endpoint-url "${ENDPOINT}"
@@ -131,7 +136,11 @@ if [ -n "${R2_BUCKET:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SEC
         echo "[PASS] Uploaded to s3://${R2_BUCKET}/${R2_RELEASE_PREFIX}/${ISO_BASENAME} (set R2_PUBLIC_URL to emit HTTPS download links)"
     fi
 else
-    echo "[SKIP] Cloudflare R2 credentials not configured; skipping direct R2 upload."
+    if [ -n "${R2_PUBLIC_URL:-}" ] && [ -n "${R2_EFFECTIVE_ENDPOINT}" ] && [ -z "${R2_ISO_PUBLIC_URL}" ]; then
+        echo "[SKIP] R2_PUBLIC_URL/endpoint set without bucket or S3 credentials; skipping direct R2 upload."
+    else
+        echo "[SKIP] Cloudflare R2 credentials not configured; skipping direct R2 upload."
+    fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -203,6 +212,17 @@ if [ -n "${IMAGE_REF:-}" ]; then
     fi
 fi
 
+WINDOWS_PARTS_JOINED=""
+for part in "${PART_FILES[@]}"; do
+    part_base="$(basename "${part}")"
+    if [ -z "${WINDOWS_PARTS_JOINED}" ]; then
+        WINDOWS_PARTS_JOINED="${part_base}"
+    else
+        WINDOWS_PARTS_JOINED="${WINDOWS_PARTS_JOINED} + ${part_base}"
+    fi
+done
+WINDOWS_REASSEMBLE_CMD="copy /b ${WINDOWS_PARTS_JOINED} ${ISO_BASENAME}"
+WINDOWS_VERIFY_CMD="certutil -hashfile ${ISO_BASENAME} SHA256"
 REASSEMBLE_CMD="cat ${ISO_BASENAME}.part.* > ${ISO_BASENAME} && sha256sum -c SHA256SUMS"
 NOTES_FILE="${WORK_DIR}/release-notes.md"
 SECTION_MARKER="<!-- kushagra-iso-distribution -->"
@@ -215,19 +235,39 @@ SECTION_MARKER="<!-- kushagra-iso-distribution -->"
     echo "- **ISO SHA-256:** \`${ISO_SHA256}\`"
     echo "- **Split Chunks:** ${#PART_FILES[@]} archive part(s) (< 2 GiB each)"
     echo "- **Container Signature Status:** ${COSIGN_STATUS}"
-    if [ "${R2_UPLOADED}" -eq 1 ] && [ -n "${R2_ISO_PUBLIC_URL}" ]; then
-        echo ""
-        echo "### Direct Single-File Download (Cloudflare R2)"
-        echo "- ISO: ${R2_ISO_PUBLIC_URL}"
-        echo "- Checksum: ${R2_CHECKSUM_PUBLIC_URL}"
+    echo ""
+    echo "### Direct Single-File \`.iso\` Mirror (Cloudflare R2 / S3)"
+    if [ -n "${R2_ISO_PUBLIC_URL}" ]; then
+        echo "- **Direct ISO:** ${R2_ISO_PUBLIC_URL}"
+        if [ -n "${R2_CHECKSUM_PUBLIC_URL}" ]; then
+            echo "- **SHA-256 Checksum:** ${R2_CHECKSUM_PUBLIC_URL}"
+        else
+            echo "- **SHA-256 Checksum:** Use attached \`${CHECKSUM_BASENAME}\` (\`${ISO_SHA256}\`)"
+        fi
+    elif [ "${R2_UPLOADED}" -eq 1 ]; then
+        echo "- Uploaded to \`s3://${R2_BUCKET}/${R2_RELEASE_PREFIX}/${ISO_BASENAME}\` (configure \`R2_PUBLIC_URL\` to emit public HTTPS download links)."
+    else
+        echo "- Not configured for this build; use the zero-login GitHub Release split parts below."
     fi
     echo ""
-    echo "### Reassemble & Verify GitHub Release Parts (No Login Required)"
+    echo "### Windows 1-Step Reassembly & SHA-256 Verification"
+    echo "Download all \`${ISO_BASENAME}.part.*\` parts, \`${CHECKSUM_BASENAME}\`, and \`SHA256SUMS\` into the same folder, open **Command Prompt (\`cmd.exe\`)** in that folder, and run:"
+    echo ""
+    echo '```cmd'
+    echo "${WINDOWS_REASSEMBLE_CMD}"
+    echo "${WINDOWS_VERIFY_CMD}"
+    echo '```'
+    echo ""
+    echo "Compare the SHA-256 digest from \`certutil\` with \`${CHECKSUM_BASENAME}\` / \`SHA256SUMS\` (\`${ISO_SHA256}\`), then write to an 8 GB+ USB drive using **Rufus in DD Image mode** (NOT ISO mode) — see \`docs/INSTALL_WINDOWS_DUALBOOT.md\`."
+    echo ""
+    echo "### Linux / macOS 1-Step Reassembly"
     echo "Download all \`${ISO_BASENAME}.part.*\` files and \`SHA256SUMS\` into the same directory, then run:"
     echo ""
     echo '```bash'
     echo "${REASSEMBLE_CMD}"
     echo '```'
+    echo ""
+    echo "> macOS users without GNU \`sha256sum\` can verify with \`shasum -a 256 -c SHA256SUMS\`."
     if [ -n "${STAGED_COSIGN_PUB}" ] && [ -n "${IMAGE_REF:-}" ]; then
         echo ""
         echo "Verify the underlying OCI image signature with the attached \`cosign.pub\`:"
@@ -301,7 +341,8 @@ else
         echo "[DRY-RUN] 'gh' CLI not available; skipping GitHub Release upload for '${RELEASE_TAG}'."
     fi
     echo "[INFO] Staged ${#UPLOAD_ASSETS[@]} asset(s) that would publish for a tagged release."
-    echo "[INFO] Reassembly command: ${REASSEMBLE_CMD}"
+    echo "[INFO] Windows reassembly command   : ${WINDOWS_REASSEMBLE_CMD}"
+    echo "[INFO] Linux/macOS reassembly command: ${REASSEMBLE_CMD}"
 fi
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

@@ -128,12 +128,14 @@ detect_gpu_renderer() {
     fi
 
     local qdbus_bin="" candidate=""
-    for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
-        if command -v "${candidate}" >/dev/null 2>&1; then
-            qdbus_bin="${candidate}"
-            break
-        fi
-    done
+    if [ "${SYS_DRM_DIR}" = "/sys/class/drm" ]; then
+        for candidate in qdbus-qt6 /usr/lib64/qt6/bin/qdbus qdbus6 qdbus; do
+            if command -v "${candidate}" >/dev/null 2>&1; then
+                qdbus_bin="${candidate}"
+                break
+            fi
+        done
+    fi
     if [ -n "${qdbus_bin}" ]; then
         local kwin_info="" kwin_renderer="" kwin_comp="" kwin_wait=0 attempt=0
         kwin_info="$(run_with_timeout "${qdbus_bin}" org.kde.KWin /KWin supportInformation 2>/dev/null || true)"
@@ -166,7 +168,7 @@ detect_gpu_renderer() {
         fi
     fi
 
-    if [ -n "${DISPLAY:-}" ] && command -v glxinfo >/dev/null 2>&1; then
+    if [ "${SYS_DRM_DIR}" = "/sys/class/drm" ] && [ -n "${DISPLAY:-}" ] && command -v glxinfo >/dev/null 2>&1; then
         local glx_renderer=""
         glx_renderer="$(run_with_timeout glxinfo -B 2>/dev/null | awk -F: '/OpenGL renderer string/ { sub(/^[^:]+:[[:space:]]*/, ""); print; exit }' || true)"
         if [ -n "${glx_renderer}" ]; then
@@ -180,7 +182,7 @@ detect_gpu_renderer() {
         fi
     fi
 
-    if command -v eglinfo >/dev/null 2>&1; then
+    if [ "${SYS_DRM_DIR}" = "/sys/class/drm" ] && command -v eglinfo >/dev/null 2>&1; then
         local egl_out="" egl_renderer=""
         egl_out="$(run_with_timeout eglinfo -B 2>/dev/null || true)"
         egl_renderer="$(printf '%s\n' "${egl_out}" | awk '
@@ -202,7 +204,7 @@ detect_gpu_renderer() {
         fi
     fi
 
-    if command -v vulkaninfo >/dev/null 2>&1; then
+    if [ "${SYS_DRM_DIR}" = "/sys/class/drm" ] && command -v vulkaninfo >/dev/null 2>&1; then
         local vk_out="" has_hw_vk=0 has_cpu_vk=0 cpu_name=""
         vk_out="$(run_with_timeout vulkaninfo --summary 2>/dev/null || true)"
         if printf '%s\n' "${vk_out}" | grep -qE 'PHYSICAL_DEVICE_TYPE_(INTEGRATED|DISCRETE|VIRTUAL)_GPU'; then
@@ -225,35 +227,46 @@ detect_gpu_renderer() {
 
     if [ -d "${SYS_DRM_DIR}" ]; then
         local has_hw_drm=0 has_virtio_drm=0 has_sw_drm=0 has_render_node=0
-        local drv="" card_dir=""
+        local drv="" vendor_hex="" card_dir="" hw_renderer="" virt_renderer="" sw_renderer=""
         shopt -s nullglob
         for _ in "${SYS_DRM_DIR}"/renderD*; do
             has_render_node=1
             break
         done
         for card_dir in "${SYS_DRM_DIR}"/card[0-9]*; do
+            [[ "$(basename "${card_dir}")" =~ ^card[0-9]+$ ]] || continue
             [ -d "${card_dir}/device" ] || continue
             drv=""
-            if [ -f "${card_dir}/device/uevent" ]; then
-                drv="$(awk -F= '/^DRIVER=/{print $2; exit}' "${card_dir}/device/uevent" 2>/dev/null || true)"
+            if [ -f "${card_dir}/device/uevent" ] && [ -r "${card_dir}/device/uevent" ]; then
+                drv="$({ awk -F= '/^DRIVER=/{print $2; exit}' "${card_dir}/device/uevent"; } 2>/dev/null | tr -d '[:space:]' || true)"
             fi
             if [ -z "${drv}" ] && [ -L "${card_dir}/device/driver" ]; then
-                drv="$(basename "$(readlink -f "${card_dir}/device/driver")" 2>/dev/null || true)"
+                drv="$(basename "$(readlink -f "${card_dir}/device/driver" 2>/dev/null || true)" 2>/dev/null || true)"
+            fi
+            if [ -z "${drv}" ] && { [ -f "${card_dir}/device/mem_info_vram_total" ] || [ -f "${card_dir}/device/mem_info_lmem_total" ]; }; then
+                vendor_hex="$({ tr -d '[:space:]' < "${card_dir}/device/vendor"; } 2>/dev/null | tr '[:upper:]' '[:lower:]' || true)"
+                case "${vendor_hex}" in
+                    0x1002) drv="amdgpu" ;;
+                    0x8086) drv="i915" ;;
+                    0x10de) drv="nvidia" ;;
+                esac
             fi
             case "${drv}" in
                 i915|xe|amdgpu|radeon|nouveau|nvidia|panfrost|lima|etnaviv|msm|tegra|v3d|vc4)
                     has_hw_drm=1
-                    RENDERER="drm:${drv}"
+                    if [ -z "${hw_renderer}" ]; then
+                        hw_renderer="drm:${drv}"
+                    elif [ "${hw_renderer}" != "drm:${drv}" ]; then
+                        hw_renderer="${hw_renderer},${drv}"
+                    fi
                     ;;
                 virtio-pci|virtio_gpu|vmwgfx)
                     has_virtio_drm=1
-                    RENDERER="drm:${drv}"
+                    [ -z "${virt_renderer}" ] && virt_renderer="drm:${drv}"
                     ;;
                 bochs-drm|simple-framebuffer|efifb|vesafb|cirrus|mgag200|qxl|vkms|udl)
                     has_sw_drm=1
-                    if [ "${RENDERER}" = "unknown" ]; then
-                        RENDERER="drm:${drv}"
-                    fi
+                    [ -z "${sw_renderer}" ] && sw_renderer="drm:${drv}"
                     ;;
             esac
         done
@@ -261,15 +274,18 @@ detect_gpu_renderer() {
 
         if [ "${has_hw_drm}" -eq 1 ]; then
             SW_RENDER="false"
+            RENDERER="${hw_renderer}"
         elif [ "${has_virtio_drm}" -eq 1 ]; then
             if [ "${has_render_node}" -eq 1 ]; then
                 SW_RENDER="false"
+                RENDERER="${virt_renderer}"
             else
                 SW_RENDER="true"
-                RENDERER="${RENDERER} (no render node -> llvmpipe)"
+                RENDERER="${virt_renderer} (no render node -> llvmpipe)"
             fi
         elif [ "${has_sw_drm}" -eq 1 ]; then
             SW_RENDER="true"
+            RENDERER="${sw_renderer}"
         fi
     fi
 }
@@ -315,10 +331,10 @@ evaluate_once() {
         fi
     fi
 
-    local status_json="" active_tier="tier2" tier_label="Balanced Frost RGBA8" vram_mib="0" max_h="1080" on_bat="false" ai_active="false"
+    local status_json="" active_tier="tier2" tier_label="Balanced Frost RGBA8" vram_mib="0" gpu_vendor="unknown" gpu_backend="unknown" max_h="1080" on_bat="false" ai_active="false"
     status_json="$(KUSHAGRA_SW_RENDER="${SW_RENDER}" "${TOGGLE_BIN}" status --json 2>/dev/null || true)"
     if [ -n "${status_json}" ] && command -v python3 >/dev/null 2>&1; then
-        read -r active_tier tier_label vram_mib max_h on_bat ai_active < <(python3 - "${status_json}" <<'PYEOF'
+        read -r active_tier tier_label vram_mib gpu_vendor gpu_backend max_h on_bat ai_active < <(python3 - "${status_json}" <<'PYEOF'
 import json, sys
 try:
     d = json.loads(sys.argv[1])
@@ -326,12 +342,14 @@ try:
         d.get("tier", "tier2"),
         d.get("tier_label", "Balanced Frost RGBA8").replace(" ", "_"),
         d.get("vram_mib", 0),
+        str(d.get("gpu_vendor", "unknown")).replace(" ", "_"),
+        str(d.get("gpu_backend", "unknown")).replace(" ", "_"),
         d.get("display_max_height", 1080),
         "true" if d.get("on_battery") else "false",
         "true" if d.get("ai_engine_active") else "false",
     )
 except Exception:
-    print("tier2 Balanced_Frost_RGBA8 0 1080 false false")
+    print("tier2 Balanced_Frost_RGBA8 0 unknown unknown 1080 false false")
 PYEOF
         )
         tier_label="${tier_label//_/ }"
@@ -347,6 +365,8 @@ reason=${REASON}
 tier=${active_tier}
 tier_label=${tier_label}
 vram_mib=${vram_mib}
+gpu_vendor=${gpu_vendor}
+gpu_backend=${gpu_backend}
 display_max_height=${max_h}
 on_battery=${on_bat}
 ai_engine_active=${ai_active}
@@ -359,7 +379,7 @@ EOF
     if [ "${JSON_OUTPUT}" -eq 1 ]; then
         printf '%s\n' "${status_json}"
     else
-        echo "kushagra-glass-guard: mode=${MODE} action=${ACTION} tier=${active_tier} (${tier_label}) reason=${REASON} mem_kb=${MEM_TOTAL_KB} low_ram=${LOW_RAM} sw_render=${SW_RENDER} renderer='${RENDERER}'"
+        echo "kushagra-glass-guard: mode=${MODE} action=${ACTION} tier=${active_tier} (${tier_label}) reason=${REASON} mem_kb=${MEM_TOTAL_KB} low_ram=${LOW_RAM} sw_render=${SW_RENDER} gpu=${gpu_vendor}/${gpu_backend} vram_mib=${vram_mib} renderer='${RENDERER}'"
     fi
 }
 

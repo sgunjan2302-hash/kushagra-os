@@ -3,12 +3,14 @@ set -euo pipefail
 
 for s in \
     files/scripts/*.sh \
+    scripts/*.sh \
     files/system/usr/bin/kushagra-* \
     files/system/usr/bin/k-ai-drawer \
     files/system/usr/libexec/kushagra-setup-bootutil \
     files/system/usr/libexec/kushagra-oobe-apply \
     files/system/usr/libexec/kushagra-apply-user-layout \
     files/system/usr/libexec/kushagra-ux-migrate \
+    files/system/usr/libexec/kushagra-esp-guard \
     files/system/usr/libexec/kushagra-installer-autostart \
     files/system/usr/libexec/kushagra-dualboot-grub \
     files/system/usr/libexec/kushagra-flatpak-verified-init \
@@ -88,7 +90,8 @@ for py in \
     tests/e2e_v070_india_dpi.py \
     tests/e2e_v080_sealed_boot.py \
     tests/e2e_v090_rc.py \
-    tests/test_v130_features.py; do
+    tests/test_v130_features.py \
+    tests/test_v140_beta.py; do
     "$PY_BIN" -m py_compile "$py"
     echo "PASS py_compile: $py"
 done

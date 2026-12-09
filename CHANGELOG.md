@@ -4,6 +4,35 @@ All notable releases and engineering milestones of Kushagra OS (Fedora Atomic Ki
 
 ---
 
+## `v1.4.0` (Public Beta, Pre-Tag) — Windows Dual-Boot ESP Hardening, Polkit Always-On-Top, GPU Matrix & Beta Docs
+
+- **Windows Dual-Boot ESP/BLS Hardening (`kushagra-esp-guard` + `K-Installer` + Health Check `#41`):**
+  - Added boot-time fail-safe root service `kushagra-esp-guard.service` -> `/usr/libexec/kushagra-esp-guard` verifying active `vfat`/`msdos` rw ESP mounts (`/boot/efi` or `/efi` via `findmnt`) and idempotently creating `<ESP>/EFI/Linux` while never altering `EFI/Microsoft` or `EFI/BOOT`.
+  - Integrated `<ESP>/EFI/Linux` creation directly into `K-Installer` (`bootc_deploy.py`, `sealed_deploy.py`, `ks_builder.py`) and added Check `#41` to `/usr/bin/kushagra-health-check` (`PASS: 41 | WARN: 0 | FAIL: 0` target).
+  - Removed hardcoded personal/host paths from repository tooling & tests, added `scripts/dev-bootstrap.sh`, and added repository-wide portability enforcement to `tests/audit_repo.py` and `tests/test_v140_beta.py`.
+- **Multi-Hardware UX Polish:**
+  - Added `[kushagra-polkit-auth]` to `/etc/xdg/kwinrulesrc` (`above=true`, `aboverule=2`, `acceptfocus=true`, `fsplevel=0`, `placement=5`, `count=5`) and bumped `kushagra-ux-migrate` + `kushagra-apply-user-layout` (`1.3.0 -> 1.4.0`, preserving `heal_missing_wallpapers` and `org.kde.desktopcontainment`).
+  - Hardened `kushagra-glass-toggle` and `kushagra-glass-guard` multi-GPU detection (`amdgpu`/`radeon` `mem_info_vram_total`, Intel `i915`/`xe` iGPU UMA & `mem_info_lmem_total`, `nvidia-smi` fallback with zero secondary-card/sysfs errors) and cross-toolkit Light/Deep live syncing + fractional scaling safety in `kushagra-ui-mode`.
+- **Public Beta Release Pipeline & Documentation:**
+  - Upgraded `files/scripts/publish-iso-release.sh` and `.github/workflows/iso.yml` with Windows 1-step `copy /b` + `certutil -hashfile ... SHA256`, Linux/macOS `cat` + `sha256sum`, and Cloudflare R2 single-file ISO links.
+  - Added `docs/INSTALL_WINDOWS_DUALBOOT.md`, `docs/HARDWARE_COMPATIBILITY.md`, `docs/INDIA_WORKFLOWS.md`, and refreshed root `README.md`.
+
+---
+
+## `v1.3.0` — Android Continuity Bridge, Super Command HUD (`Alt+Space`), OSD Craft & VRAM Governor
+
+- **Android Continuity Bridge:** Added zero-disk-logging Indian/Global OTP parser (`kushagra_otp_parser.py`), `kushagra-otp-bridge` (`org.kushagra.OtpBridge`), Top HUD OTP pill with auto-clear timer & Wayland clipboard hygiene, and Control Center KDE Connect QR pairing.
+- **Super Command HUD (`Alt+Space`) & Graphics:** Added `hud_engine.py` / `kushagra-hud-cli` (safe AST math, Indian GST/reverse-GST, unit conversion, `0 MB` idle RAG trigger), `14px`/`8px` OSD SVGs, and global `kushagra-vram-governor.service`.
+
+---
+
+## `v1.2.1` – `v1.2.2` — LiveCD ISO Slimming, Split Releases, Bug-Report Redaction & Installer Layout Fix
+
+- **`v1.2.2`:** Slimmed Titanoboa LiveCD ISO (`mksquashfs -comp zstd -Xcompression-level 22 -b 1M` options ordered before `-e`), added split `<2 GiB` release publisher, zero-PII `kushagra-bug-report`, `abi-canary.yml`, `heal_missing_wallpapers`, and `tests/kvm_iso_smoke.sh`.
+- **`v1.2.1`:** Prevented K-Installer / OOBE card button overflow at `1280x800` and fixed `AsyncStepLoader` binding loops.
+
+---
+
 ## `v1.2.0` — Architectural Glass, Fitts's Law Floating Dock, Native C++ `KDecoration3` & Dual-Polarity Circadian UI
 
 - **Single-Source Token Compiler & Dual-Polarity Palette (`build_ui_tokens.py` + `tokens.json`):**
