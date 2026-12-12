@@ -792,10 +792,13 @@ def evaluate_expression(expr: str) -> dict[str, Any] | None:
 
 def _clean_exec_line(raw_exec: str, *, terminal: bool = False) -> str:
     tokens = shlex.split(raw_exec, posix=True) if raw_exec else []
+    field_codes = ("%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%i", "%c", "%k", "%v", "%m")
+    flatpak_markers = {"--file-forwarding", "@@", "@@u", "@@U", "@@f", "@@F"}
     cleaned = [
         tok
         for tok in tokens
-        if tok not in ("%f", "%F", "%u", "%U", "%d", "%D", "%n", "%N", "%i", "%c", "%k", "%v", "%m")
+        if tok not in field_codes
+        and tok not in flatpak_markers
         and not any(code in tok for code in ("%f", "%F", "%u", "%U"))
     ]
     if not cleaned:

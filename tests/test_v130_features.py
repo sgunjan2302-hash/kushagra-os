@@ -352,6 +352,14 @@ class TestSuperCommandHudAndRagIsolation(unittest.TestCase):
         s_theme = hud_engine.search("Switch Light", top_k=5)
         self.assertIn("Switch Light/Deep Mode", [r["title"] for r in s_theme["results"]])
 
+        cleaned_fp = hud_engine._clean_exec_line(
+            "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=bazaar-daemon --file-forwarding io.github.kolunmi.Bazaar @@u %u @@"
+        )
+        self.assertEqual(
+            cleaned_fp,
+            "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=bazaar-daemon io.github.kolunmi.Bazaar",
+        )
+
         # Spy listener on ephemeral port verifying search() NEVER connects unless mode=="rag"
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
             srv.bind(("127.0.0.1", 0))
@@ -565,7 +573,20 @@ print("OFFSCREEN_PYQT6_PASS")
             assert m is not None, f"Could not extract QML function {name}"
             return m.group(0)
 
-        extracted = "\n".join(_extract_fn(n) for n in ("shellQuote", "isRagQuery", "cleanRagQuery", "scheduleHudQuery", "executeHudQuery"))
+        extracted = "\n".join(
+            _extract_fn(n)
+            for n in (
+                "shellQuote",
+                "runDetached",
+                "isRagQuery",
+                "cleanRagQuery",
+                "cleanAiPrompt",
+                "submitKaiPrompt",
+                "activateHudItem",
+                "scheduleHudQuery",
+                "executeHudQuery",
+            )
+        )
         qml_harness = (
             "import QtQuick\n\n"
             "Item {\n"
@@ -580,10 +601,12 @@ print("OFFSCREEN_PYQT6_PASS")
             "    property int hudSeq: 0\n"
             "    property int ragRestartCount: 0\n"
             "    property var lastCommands: []\n"
+            "    property var detachedCommands: []\n"
             '    property string lastAiPrompt: ""\n'
+            "    QtObject { id: launchpadPopup; property bool visible: true }\n"
             "    QtObject { id: ragDebounceTimer; function stop() {} function restart() { root.ragRestartCount += 1; } }\n"
             "    QtObject { id: hudSource; function connectSource(cmd) { var a = root.lastCommands.slice(); a.push(cmd); root.lastCommands = a; } }\n"
-            '    function submitKaiPrompt(prompt) { root.lastAiPrompt = String(prompt || ""); }\n'
+            "    QtObject { id: execSource; function connectSource(cmd) { var a = root.detachedCommands.slice(); a.push(cmd); root.detachedCommands = a; } }\n"
             + extracted
             + "\n}\n"
         )
@@ -617,13 +640,22 @@ obj.scheduleHudQuery()
 assert obj.isRagQuery(" ? tax") is True
 assert obj.cleanRagQuery(" ? tax") == "tax"
 assert obj.property("ragRestartCount") >= 1
-# 4. '@ai' handoff
+# 4. '@ai' handoff (both empty and non-empty prompts)
 obj.setProperty("searchQuery", "@ai summarize")
 obj.scheduleHudQuery()
+assert obj.cleanAiPrompt("  @ai summarize") == "summarize"
+obj.activateHudItem({"kind": "ai", "prompt": ""})
+obj.activateHudItem({"kind": "file", "path": "/tmp/invoice.pdf"})
+obj.activateHudItem({"kind": "action", "action": "toggle-theme"})
 raw_cmds = obj.property("lastCommands")
 cmds = raw_cmds.toVariant() if hasattr(raw_cmds, "toVariant") else list(raw_cmds)
+raw_det = obj.property("detachedCommands")
+det = raw_det.toVariant() if hasattr(raw_det, "toVariant") else list(raw_det)
 assert any("--mode search --top-k 12 --query 'firefox'" in c for c in cmds), cmds
 assert any("--mode search --top-k 12 --query '11800 - 18% gst'" in c for c in cmds), cmds
+assert any("/usr/bin/k-ai-drawer" in c for c in det), det
+assert any("/usr/bin/xdg-open '/tmp/invoice.pdf'" in c for c in det), det
+assert any("/usr/libexec/kushagra-hud-cli --action 'toggle-theme'" in c for c in det), det
 bad = [m for m in msgs if any(k in m for k in ("TypeError", "ReferenceError", "SyntaxError", "trimStart"))]
 assert not bad, f"QML runtime JS errors detected: {bad}"
 print("LAUNCHPAD_V4_PASS")
@@ -631,6 +663,113 @@ print("LAUNCHPAD_V4_PASS")
         res = subprocess.run([sys.executable, "-c", probe_script, qml_harness], capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
         self.assertIn("LAUNCHPAD_V4_PASS", res.stdout)
+
+    def test_launchpad_responsive_zero_overflow(self) -> None:
+        """Instantiate real LAUNCHPAD_QML across 1920x1080 & 1280x800 and assert 0 layout overflows."""
+        probe = r'''
+import os, sys, tempfile, shutil
+from pathlib import Path
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["QT_QUICK_CONTROLS_STYLE"] = "org.kde.desktop"
+from PyQt6.QtCore import QUrl, QTimer, QSize
+from PyQt6.QtGui import QGuiApplication, QFont, QPalette, QColor
+from PyQt6.QtQuick import QQuickWindow, QQuickItem
+from PyQt6.QtQml import QQmlApplicationEngine
+
+qml_dir = Path(sys.argv[1])
+with tempfile.TemporaryDirectory() as td:
+    td_p = Path(td)
+    ui_dir = td_p / "ui"
+    ui_dir.mkdir()
+    shutil.copy2(qml_dir / "ThemeTokens.js", ui_dir / "ThemeTokens.js")
+    imp = td_p / "mocks"
+    mdir = imp / "KushagraMock/Plasma"
+    mdir.mkdir(parents=True)
+    for fname, content in {
+        "qmldir": "module KushagraMock.Plasma\nPlasmoidItem 2.0 PlasmoidItem.qml\nPlasmoid 2.0 Plasmoid.qml\nTypes 2.0 Types.qml\nDialog 2.0 Dialog.qml\nRootModel 2.0 RootModel.qml\nDataSource 2.0 DataSource.qml\n",
+        "PlasmoidItem.qml": "import QtQuick\nItem { property var preferredRepresentation: null; property var fullRepresentation: null; property real clickBounce: 0 }\n",
+        "Plasmoid.qml": "pragma Singleton\nimport QtQuick\nQtObject { property int backgroundHints: 0; signal activated() }\n",
+        "Types.qml": "pragma Singleton\nimport QtQuick\nQtObject { property int NoBackground: 0; property int BottomEdge: 4; property int Tooltip: 1 }\n",
+        "Dialog.qml": "import QtQuick\nQtObject { property int type: 0; property bool outputOnly: false; property int location: 0; property var visualParent: null; property int backgroundHints: 0; property bool visible: false; property var mainItem: null }\n",
+        "RootModel.qml": "import QtQuick\nQtObject { property bool autoPopulate: true; property bool flat: false; property bool sorted: true; property bool showSeparators: false; property bool showAllApps: true; property bool showAllAppsCategorized: false; property bool showTopLevelItems: true; property bool showRecentApps: false; property bool showRecentDocs: false; property bool showPowerSession: false; property var appletInterface: null; property int count: 1; signal modelReset(); signal rowsInserted(); signal rowsRemoved(); function modelForRow(r) { return { count: 8, index: function(i,c){return i;}, data: function(i,role){return role===Qt.DisplayRole?(\"App \"+i):\"applications-system\";}, trigger: function(){} }; } function index(i,c){return i;} function data(i,r){return \"All Applications\";} }\n",
+        "DataSource.qml": "import QtQuick\nQtObject { property string engine: \"\"; property var connectedSources: []; signal newData(string s, var d); function connectSource(s){} function disconnectSource(s){} }\n",
+    }.items():
+        (mdir / fname).write_text(content, encoding="utf-8")
+
+    out_lines = []
+    for ln in (qml_dir / "main.qml").read_text(encoding="utf-8").splitlines():
+        if ln.startswith("import org.kde.plasma.plasmoid"):
+            ln = "import KushagraMock.Plasma as KP"
+        elif ln.startswith(("import org.kde.plasma.core", "import org.kde.layershell", "import org.kde.plasma.private.kicker", "import org.kde.plasma.plasma5support")):
+            ln = "// stripped"
+        elif "LayerShell.Window." in ln:
+            continue
+        elif "PlasmoidItem {" in ln:
+            ln = ln.replace("PlasmoidItem {", "KP.PlasmoidItem {")
+        elif "Plasmoid.backgroundHints:" in ln or "Plasmoid.onActivated:" in ln:
+            ln = "// stripped"
+        elif "PlasmaCore.Dialog." in ln:
+            ln = ln.replace("PlasmaCore.Dialog.", "KP.Types.")
+        elif "PlasmaCore.Types." in ln:
+            ln = ln.replace("PlasmaCore.Types.", "KP.Types.")
+        elif "PlasmaCore.Dialog" in ln:
+            ln = ln.replace("PlasmaCore.Dialog", "KP.Dialog")
+        elif "P5Support.DataSource" in ln:
+            ln = ln.replace("P5Support.DataSource", "KP.DataSource")
+        elif "Kicker.RootModel" in ln:
+            ln = ln.replace("Kicker.RootModel", "KP.RootModel")
+        out_lines.append(ln)
+    (ui_dir / "main.qml").write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+
+    app = QGuiApplication(["lpad-layout-check"])
+    app.setFont(QFont("Inter", 10))
+    eng = QQmlApplicationEngine()
+    eng.addImportPath(str(imp))
+    for p in ("/usr/lib64/qt6/qml", "/usr/lib/qt6/qml"):
+        if os.path.isdir(p):
+            eng.addImportPath(p)
+    eng.load(QUrl.fromLocalFile(str(ui_dir / "main.qml")))
+    assert eng.rootObjects()
+    root = eng.rootObjects()[0]
+    win = root.findChildren(QQuickWindow)[0]
+    root.setProperty("hudResults", [{"id": "a1", "kind": "action", "title": "Switch Light/Deep Mode", "subtitle": "Test", "icon": "weather-clear-night"}])
+    win.setProperty("visible", True)
+    win.setProperty("openAnim", True)
+
+    def check_res(w, h, mode):
+        root.setProperty("hudMode", mode)
+        win.resize(QSize(w, h))
+        win.contentItem().setWidth(w)
+        win.contentItem().setHeight(h)
+        for ch in win.contentItem().childItems():
+            ch.setWidth(w)
+            ch.setHeight(h)
+        QTimer.singleShot(120, app.quit)
+        app.exec()
+        def walk(it):
+            res = [it] if isinstance(it, QQuickItem) else []
+            for c in it.childItems():
+                res.extend(walk(c))
+            return res
+        main_col = [it for it in walk(win.contentItem()) if "ColumnLayout" in it.metaObject().className() and it.width() > 400][0]
+        assert main_col.implicitWidth() <= main_col.width(), f"Header implicitWidth overflow at {w}x{h} ({mode}): {main_col.implicitWidth()} > {main_col.width()}"
+        for ch in main_col.childItems():
+            if isinstance(ch, QQuickItem) and ch.isVisible() and ch.width() > 0:
+                assert round(ch.x() + ch.width(), 1) <= round(main_col.width(), 1) + 0.5, f"Child overflow at {w}x{h} ({mode})"
+
+    for dark in (False, True):
+        if dark:
+            dp = QPalette()
+            dp.setColor(QPalette.ColorRole.Window, QColor("#0D111A"))
+            app.setPalette(dp)
+        for mode in ("hud", "apps"):
+            check_res(1920, 1080, mode)
+            check_res(1280, 800, mode)
+print("LAUNCHPAD_LAYOUT_PASS")
+'''
+        res = subprocess.run([sys.executable, "-c", probe, str(LAUNCHPAD_QML.parent)], capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stdout + "\n" + res.stderr)
+        self.assertIn("LAUNCHPAD_LAYOUT_PASS", res.stdout)
 
     def test_no_raw_hex_literals_in_upgraded_qml(self) -> None:
         raw_hex = re.compile(r"['\"]#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})['\"]")
